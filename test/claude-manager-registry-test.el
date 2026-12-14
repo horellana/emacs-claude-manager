@@ -227,6 +227,127 @@ The directory is created; the file is not."
         (should (equal junk (claude-manager-registry-test--bytes bad)))
         (should (= 1 (length (claude-manager-registry-test--bad-files))))))))
 
+;;; Type validation of entries (T142-T144)
+
+(defun claude-manager-registry-test--entry (&rest overrides)
+  "A valid entry plist; OVERRIDES is a plist, the value `:absent' drops the key."
+  (let ((entry (list :id "e1" :claude-session-id "c1" :dir "/home/u/a"
+                     :name "n" :title "t" :tags '("a" "b") :created 1.5)))
+    (cl-loop for (k v) on overrides by #'cddr
+             do (setq entry (cl-loop for (ek ev) on entry by #'cddr
+                                     unless (eq ek k) append (list ek ev)))
+             unless (eq v :absent)
+             do (setq entry (append entry (list k v))))
+    entry))
+
+(defun claude-manager-registry-test--file-text (&rest entries)
+  (prin1-to-string (list :version 1 :sessions entries)))
+
+(ert-deftest claude-manager-registry-entry-with-a-wrongly-typed-field-is-quarantined ()
+  "T142: every required field must be present with its type; otherwise the file is moved aside."
+  (dolist (case '((:dir :absent) (:dir nil) (:dir 5)
+                  (:claude-session-id :absent) (:claude-session-id nil)
+                  (:claude-session-id 5)
+                  (:name 5) (:name ("x"))
+                  (:title 5) (:title sym)
+                  (:tags "a") (:tags ("a" 1)) (:tags ("a" . "b")) (:tags (a b))
+                  (:created :absent) (:created nil) (:created "1.0")))
+    (ert-info ((format "%S" case))
+      (claude-manager-registry-test--assert-quarantined
+       (claude-manager-registry-test--file-text
+        (claude-manager-registry-test--entry (car case) (cadr case)))))))
+
+(ert-deftest claude-manager-registry-one-invalid-entry-quarantines-the-whole-file ()
+  "T143: valid neighbours do not save a file that holds an invalid entry."
+  (claude-manager-registry-test--assert-quarantined
+   (claude-manager-registry-test--file-text
+    (claude-manager-registry-test--entry :id "e1")
+    (claude-manager-registry-test--entry :id "e2" :created "yesterday")
+    (claude-manager-registry-test--entry :id "e3"))))
+
+(ert-deftest claude-manager-registry-valid-edge-entries-load-without-warning ()
+  "T144: nil or absent name/title/tags, an empty name, created 0 and a float are all fine."
+  (claude-manager-registry-test--with-file
+    (let ((path (claude-manager-registry-test--path)))
+      (claude-manager-registry-test--write
+       path
+       (claude-manager-registry-test--file-text
+        (claude-manager-registry-test--entry :id "e1" :name nil :title nil)
+        (claude-manager-registry-test--entry :id "e2" :name :absent :title :absent)
+        (claude-manager-registry-test--entry :id "e3" :name "")
+        (claude-manager-registry-test--entry :id "e4" :tags nil)
+        (claude-manager-registry-test--entry :id "e5" :tags :absent)
+        (claude-manager-registry-test--entry :id "e6" :created 0)
+        (claude-manager-registry-test--entry :id "e7" :created 1700000000.25)))
+      (claude-manager-registry-test--capturing-warnings warnings
+        (let ((sessions (claude-manager-registry-load)))
+          (should (equal '("e1" "e2" "e3" "e4" "e5" "e6" "e7")
+                         (mapcar #'claude-manager-session-id sessions)))
+          (should (null warnings))))
+      (should (file-exists-p path))
+      (should-not (claude-manager-registry-test--bad-files)))))
+
+;;; Unreadable file is not corruption (T145, T146)
+
+(defmacro claude-manager-registry-test--with-unreadable-file (original &rest body)
+  "Run BODY with a valid registry file of mode 000 at the registry path.
+ORIGINAL is bound to the bytes of the file.  The mode is restored and a load
+that succeeds is done afterwards, so no \"unreadable\" state leaks out."
+  (declare (indent 1))
+  `(claude-manager-registry-test--with-file
+     (when (zerop (user-uid)) (ert-skip "root reads files whatever their mode"))
+     (let ((path (claude-manager-registry-test--path)))
+       (claude-manager-registry-save (claude-manager-registry-test--sample))
+       (let ((,original (claude-manager-registry-test--bytes path)))
+         (set-file-modes path #o000)
+         (unwind-protect (progn ,@body)
+           (dolist (f (directory-files (claude-manager-registry-test--dir) t
+                                       "\\`sessions\\.eld"))
+             (ignore-errors (set-file-modes f #o600)))
+           (claude-manager-registry-test--capturing-warnings _ignored
+             (ignore-errors (claude-manager-registry-load))))))))
+
+(ert-deftest claude-manager-registry-permission-error-warns-with-the-cause-and-keeps-the-file ()
+  "T145: no read permission: load gives nil, one warning naming the cause, file stays put."
+  (claude-manager-registry-test--with-unreadable-file original
+    (let ((path (claude-manager-registry-test--path)))
+      (claude-manager-registry-test--capturing-warnings warnings
+        (should (null (claude-manager-registry-load)))
+        (should (= 1 (length warnings)))
+        (let ((case-fold-search t))
+          (should (string-match-p "permission" (car warnings))))
+        (should-not (string-match-p "\\.bad-" (car warnings))))
+      (should (file-exists-p path))
+      (should-not (claude-manager-registry-test--bad-files))
+      (set-file-modes path #o600)
+      (should (equal original (claude-manager-registry-test--bytes path))))))
+
+(ert-deftest claude-manager-registry-saves-are-skipped-until-a-load-succeeds ()
+  "T146: after a read error the unreadable file keeps its bytes; saves resume after a good load."
+  (claude-manager-registry-test--with-unreadable-file original
+    (let* ((path (claude-manager-registry-test--path))
+           (other (list (claude-manager-registry-test--session
+                         "zz" :claude-session-id "cz" :dir "/zzz" :created 9.0))))
+      (claude-manager-registry-test--capturing-warnings _ignored
+        (should (null (claude-manager-registry-load))))
+      (claude-manager-registry-test--capturing-warnings warnings
+        (should-not (condition-case err
+                        (progn (claude-manager-registry-save other) nil)
+                      (error err)))
+        (should (>= (length warnings) 1)))
+      (set-file-modes path #o600)
+      (should (equal original (claude-manager-registry-test--bytes path)))
+      (should-not (cl-remove-if-not
+                   (lambda (f) (string-match-p "\\.tmp" f))
+                   (directory-files (claude-manager-registry-test--dir) nil
+                                    directory-files-no-dot-files-regexp)))
+      ;; Permission fixed: a load that succeeds re-enables saving.
+      (should (= 2 (length (claude-manager-registry-load))))
+      (claude-manager-registry-save other)
+      (should (equal '("zz")
+                     (mapcar #'claude-manager-session-id
+                             (claude-manager-registry-load)))))))
+
 ;;; Atomic writes
 
 (ert-deftest claude-manager-registry-failed-rename-keeps-previous-file-intact ()
@@ -307,7 +428,8 @@ The directory is created; the file is not."
   (claude-manager-registry-test--with-file
     (claude-manager-registry-save
      (list (claude-manager-registry-test--session
-            "e1" :dir "/a" :name nil :title "Diseño automático")))
+            "e1" :claude-session-id "c1" :dir "/a" :name nil
+            :title "Diseño automático" :created 1.0)))
     (let ((s (car (claude-manager-registry-load))))
       (should (equal "Diseño automático" (claude-manager-session-title s)))
       (should (null (claude-manager-session-name s))))))

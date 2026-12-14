@@ -88,11 +88,16 @@
     (dolist (state '(needs-permission working idle dead))
       (should (eq state (claude-manager-state-test--next state ev))))))
 
-(ert-deftest claude-manager-state-session-end-and-process-exit-kill-live-sessions ()
+(ert-deftest claude-manager-state-session-end-never-changes-a-live-state ()
+  (dolist (reason '("prompt_input_exit" "clear" "resume" "logout" "other" "zzz" nil))
+    (dolist (state claude-manager-state-test--live)
+      (ert-info ((format "%s %S" state reason))
+        (should (eq state (claude-manager-state-test--next
+                           state (claude-manager-state-test--hook
+                                  "SessionEnd" :reason reason))))))))
+
+(ert-deftest claude-manager-state-process-exit-kills-every-live-state ()
   (dolist (state claude-manager-state-test--live)
-    (should (eq 'dead (claude-manager-state-test--next
-                       state (claude-manager-state-test--hook
-                              "SessionEnd" :reason "prompt_input_exit"))))
     (should (eq 'dead (claude-manager-state-test--next
                        state (claude-manager-state-test--pseudo 'process-exit))))))
 
@@ -162,8 +167,12 @@
             ("Interrupt unknown" ,(funcall h "Interrupt" :reason "zzz")
              idle idle idle idle dead)
             ("SessionEnd exit" ,(funcall h "SessionEnd" :reason "prompt_input_exit")
-             dead dead dead dead dead)
+             needs-permission done working idle dead)
             ("SessionEnd clear" ,(funcall h "SessionEnd" :reason "clear")
+             needs-permission done working idle dead)
+            ("SessionEnd resume" ,(funcall h "SessionEnd" :reason "resume")
+             needs-permission done working idle dead)
+            ("SessionEnd no reason" ,(funcall h "SessionEnd")
              needs-permission done working idle dead)
             ("visit" ,(funcall p 'visit)
              needs-permission idle working idle dead)

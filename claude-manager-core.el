@@ -30,8 +30,8 @@ The default adapter sets it when it is loaded.")
 (defvar claude-manager-core--started nil
   "Non-nil once `claude-manager-startup' has run.")
 
-(defvar claude-manager-core--saved-claude-ids (make-hash-table :test 'equal)
-  "Hash table from session id to the Claude session id last written to disk.")
+(defvar claude-manager-core--save-timer nil
+  "The pending deferred registry save timer, or nil.")
 
 (defconst claude-manager-core--title-delay 0.5
   "Seconds of idle time before a transcript is read for its title.")
@@ -57,12 +57,24 @@ The default adapter sets it when it is loaded.")
 
 (defun claude-manager-core--save ()
   "Write every session to the registry file."
-  (let ((sessions (claude-manager-sessions)))
-    (claude-manager-registry-save sessions)
-    (dolist (s sessions)
-      (puthash (claude-manager-session-id s)
-               (claude-manager-session-claude-session-id s)
-               claude-manager-core--saved-claude-ids))))
+  (claude-manager-registry-save (claude-manager-sessions)))
+
+(defun claude-manager-core--save-now ()
+  "Write the registry as it is now, for the deferred save timer."
+  (setq claude-manager-core--save-timer nil)
+  (condition-case err
+      (claude-manager-core--save)
+    (error (display-warning 'claude-manager
+                            (format "Cannot save the session registry: %s"
+                                    (error-message-string err))
+                            :warning))))
+
+(defun claude-manager-core--schedule-save ()
+  "Save the registry from a timer; do nothing if one is already pending."
+  (unless (and claude-manager-core--save-timer
+               (memq claude-manager-core--save-timer timer-list))
+    (setq claude-manager-core--save-timer
+          (run-with-timer 0 nil #'claude-manager-core--save-now))))
 
 (defun claude-manager-core--manual-name-p (session)
   "Return non-nil if the user gave SESSION a name."
@@ -75,13 +87,15 @@ The default adapter sets it when it is loaded.")
     (server-start)
     (message "Started the Emacs server (servidor) for Claude hooks")))
 
-(defun claude-manager-core--launch (session args &optional extra)
+(defun claude-manager-core--launch (session programs args &optional extra)
   "Start SESSION's process with ARGS, the hook settings, then EXTRA.
+PROGRAMS is the plist of `claude-manager-hooks-programs'.
 Wire its exit; signal `user-error' if it cannot start."
   (let* ((id (claude-manager-session-id session))
          (all (append args (list "--settings"
                                  (claude-manager-hooks-settings-json
-                                  id (claude-manager-hooks-socket)))
+                                  id (claude-manager-hooks-socket)
+                                  programs))
                       extra))
          (handle (condition-case err
                      (claude-manager-host-start
@@ -103,14 +117,15 @@ Wire its exit; signal `user-error' if it cannot start."
   (let ((dir (directory-file-name (expand-file-name dir))))
     (unless (file-directory-p dir)
       (user-error "No such directory: %s" dir))
-    (claude-manager-ensure-server)
-    (let* ((id (claude-manager-uuid))
+    (let* ((programs (claude-manager-hooks-programs))
+           (id (claude-manager-uuid))
            (now (claude-manager-now))
            (session (make-claude-manager-session
                      :id id :claude-session-id id :dir dir
                      :tags (claude-manager-naming-tags dir)
                      :state 'idle :changed-at now :created now)))
-      (claude-manager-core--launch session (list "--session-id" id))
+      (claude-manager-ensure-server)
+      (claude-manager-core--launch session programs (list "--session-id" id))
       (claude-manager-session-register session)
       (claude-manager-core--save)
       (claude-manager-events-schedule-redraw)
@@ -126,11 +141,8 @@ Wire its exit; signal `user-error' if it cannot start."
       (user-error "Session has no conversation to resume"))
     (unless (file-directory-p (or (claude-manager-session-dir session) ""))
       (error "Directory no longer exists: %s" (claude-manager-session-dir session)))
-    ;; SessionEnd can mark a session dead while its process still runs.
-    (when-let* ((old (claude-manager-session-handle session)))
-      (claude-manager-host-kill old))
     (claude-manager-core--launch
-     session
+     session (claude-manager-hooks-programs)
      (list "--resume" claude-id)
      (and (claude-manager-core--manual-name-p session)
           (list "--name" (claude-manager-session-name session))))
@@ -150,7 +162,6 @@ Wire its exit; signal `user-error' if it cannot start."
     (when (claude-manager-core--live-p session)
       (user-error "Session is still running; kill it first"))
     (claude-manager-session-remove id)
-    (remhash id claude-manager-core--saved-claude-ids)
     (claude-manager-core--save)
     (claude-manager-events-schedule-redraw)))
 
@@ -182,11 +193,9 @@ Wire its exit; signal `user-error' if it cannot start."
 
 (defun claude-manager-core--on-event (session event)
   "Follow EVENT of SESSION: persist a new Claude id, schedule a title read."
-  (let ((sid (plist-get event :session-id))
-        (path (plist-get event :transcript-path)))
-    (when (and sid (not (equal sid (gethash (claude-manager-session-id session)
-                                            claude-manager-core--saved-claude-ids))))
-      (claude-manager-core--save))
+  (let ((path (plist-get event :transcript-path)))
+    (when (plist-get event :claude-id-changed)
+      (claude-manager-core--schedule-save))
     (when (and (member (plist-get event :name) '("Stop" "StopFailure"))
                (stringp path)
                (not (claude-manager-core--manual-name-p session)))
@@ -198,10 +207,7 @@ Wire its exit; signal `user-error' if it cannot start."
   (unless claude-manager-core--started
     (setq claude-manager-core--started t)
     (dolist (s (claude-manager-registry-load))
-      (claude-manager-session-register s)
-      (puthash (claude-manager-session-id s)
-               (claude-manager-session-claude-session-id s)
-               claude-manager-core--saved-claude-ids))
+      (claude-manager-session-register s))
     (setq claude-manager-panel-name-function #'claude-manager-naming-effective-name)
     (add-hook 'claude-manager-session-event-functions #'claude-manager-core--on-event)
     (claude-manager-events-install)))

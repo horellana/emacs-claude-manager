@@ -80,6 +80,47 @@
                         claude-manager-test--cleanup-dirs))
          (ignore-errors (delete-directory d t))))))
 
+;;; Hiding programs from `exec-path'
+;;
+;; `executable-find' is never stubbed: the test builds real directories of
+;; symlinks, so the code under test sees a genuinely different `exec-path'.
+
+(defconst claude-manager-test-programs '("claude" "jq" "emacsclient" "base64" "timeout")
+  "The external programs the manager needs, by name.")
+
+(defun claude-manager-test-exec-path-without (hidden)
+  "Return a copy of `exec-path' in which the program names in HIDDEN are absent.
+Each existing directory of `exec-path' is mirrored by a new directory under
+`claude-manager-test-root' holding a symlink to every entry of the original
+except the names in HIDDEN.  Must run inside `claude-manager-test-with-env'."
+  (let (mirrors)
+    (dolist (dir exec-path)
+      (when (and (stringp dir) (file-directory-p dir))
+        (let ((mirror (make-temp-file
+                       (expand-file-name "mirror-" claude-manager-test-root) t)))
+          (dolist (name (directory-files dir nil directory-files-no-dot-files-regexp))
+            (unless (member name hidden)
+              (make-symbolic-link (expand-file-name name dir)
+                                  (expand-file-name name mirror))))
+          (push mirror mirrors))))
+    (nreverse mirrors)))
+
+(defmacro claude-manager-test-with-hidden-programs (hidden &rest body)
+  "Run BODY with the program names HIDDEN (a list) invisible to `executable-find'."
+  (declare (indent 1))
+  `(let ((exec-path (claude-manager-test-exec-path-without ,hidden)))
+     ,@body))
+
+(defun claude-manager-test-link-programs (dir &optional names)
+  "Create DIR holding a symlink to each program in NAMES (default: all five).
+The targets are what `executable-find' returns now.  Return DIR."
+  (make-directory dir t)
+  (dolist (name (or names claude-manager-test-programs))
+    (let ((found (executable-find name)))
+      (unless found (error "Test setup: %s is not installed" name))
+      (make-symbolic-link found (expand-file-name name dir))))
+  dir)
+
 (defmacro claude-manager-test-with-clock (time &rest body)
   "Run BODY with `claude-manager-clock-function' fixed at TIME (a float).
 Inside BODY, (claude-manager-test-set-clock X) moves the clock."

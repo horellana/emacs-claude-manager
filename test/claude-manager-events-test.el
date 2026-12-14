@@ -110,7 +110,7 @@
                     ("stop" working done)
                     ("interrupt-stop" working idle)
                     ("interrupt-permission-denied" needs-permission idle)
-                    ("session-end" working dead)
+                    ("session-end" working working)
                     ("session-start" working working)))
       (let ((s (claude-manager-events-test--session (nth 1 case))))
         (should-not (claude-manager-events-test--send-fixture s (nth 0 case)))
@@ -154,6 +154,27 @@
       (should (eq 'working (claude-manager-session-state s)))
       (should (equal "after-clear-id"
                      (claude-manager-session-claude-session-id s))))))
+
+(ert-deftest claude-manager-events-session-end-on-exit-leaves-the-session-untouched-and-it-keeps-working ()
+  "T120: SessionEnd does not kill, stamp, notify or unregister; a later Stop still applies."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working))
+          (calls 0))
+      (add-hook 'claude-manager-session-event-functions
+                (lambda (&rest _) (cl-incf calls)))
+      (claude-manager-test-set-clock 250.0)
+      (claude-manager-events-test--send s "SessionEnd" :reason "prompt_input_exit")
+      (should (eq 'working (claude-manager-session-state s)))
+      (should (= 1.0 (claude-manager-session-changed-at s)))
+      (should (eq s (claude-manager-session-get (claude-manager-session-id s))))
+      (should (memq s (claude-manager-sessions)))
+      (should (= 0 calls))
+      (claude-manager-test-set-clock 260.0)
+      (claude-manager-events-test--send s "Stop")
+      (should (eq 'done (claude-manager-session-state s)))
+      (should (= 260.0 (claude-manager-session-changed-at s)))
+      (should (eq s (claude-manager-session-get (claude-manager-session-id s))))
+      (should (= 1 calls)))))
 
 (ert-deftest claude-manager-events-dead-session-ignores-hook-events ()
   (claude-manager-events-test--with-env
@@ -337,7 +358,7 @@
                    (("UserPromptSubmit") ("PreToolUse")
                     ("Notification" :notification-type "permission_prompt")
                     ("PostToolUse"))))
-           (expected '(done idle dead working)))
+           (expected '(done idle working working)))
       (dotimes (step 4)
         (cl-loop for s in sessions for seq in seqs
                  do (apply #'claude-manager-events-test--send s (nth step seq))))

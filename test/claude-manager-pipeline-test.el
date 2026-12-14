@@ -157,7 +157,8 @@
         (should (equal (list "--session-id" id
                              "--settings"
                              (claude-manager-hooks-settings-json
-                              id (claude-manager-hooks-socket)))
+                              id (claude-manager-hooks-socket)
+                              (claude-manager-hooks-programs)))
                        args))
         (should (string-match-p "claude-manager-hook" (nth 3 args))))
       (claude-manager-core-test-flush)

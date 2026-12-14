@@ -4,7 +4,8 @@
 
 ;; A pure transition function.  The resulting state depends only on the
 ;; event, from any live state (design D4), so a lost event is corrected by the
-;; next one.  States: `needs-permission', `done', `working', `idle', `dead'.
+;; next one.  SessionEnd never changes the state: only the exit of the
+;; process (`process-exit') marks a session dead.  States: `needs-permission', `done', `working', `idle', `dead'.
 ;;
 ;; An event is a plist whose `:name' is a hook event name (a string, with
 ;; optional `:notification-type' and `:reason') or one of the pseudo-events
@@ -29,8 +30,6 @@ which makes Stop events go straight to `idle' instead of `done'."
         state))
      ((member name '("Stop" "StopFailure")) (if visible 'idle 'done))
      ((equal name "Interrupt") 'idle)
-     ((equal name "SessionEnd")
-      (if (equal (plist-get event :reason) "clear") state 'dead))
      ((eq name 'process-exit) 'dead)
      ((eq name 'visit) (if (eq state 'done) 'idle state))
      (t state))))
