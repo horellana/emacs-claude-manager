@@ -20,4 +20,4 @@
 
 ## 4. Prueba contra el host real
 
-- [ ] 4.1 Con `claude` real en local y en `mac`: crear, mostrar, dividir y unir la ventana, `S-RET`, `RET`, `C-g`, `k` y `R`. Verificación: en cada paso, `stty -f` sobre la tty del `claude` remoto da las mismas filas y columnas que `eat-term-size`; la línea de estado queda visible bajo el input y el input no salta al redibujar. El resultado queda registrado en design.md. Si el input salta, se añade la función de desplazamiento de D3 con su propio test.
+- [x] 4.1 Con `claude` real en local y en `mac`: crear, mostrar, dividir y unir la ventana, `S-RET`, `RET`, `C-g`, `k` y `R`. Verificación: en cada paso, `stty -f` sobre la tty del `claude` remoto da las mismas filas y columnas que `eat-term-size`; la línea de estado queda visible bajo el input y el input no salta al redibujar. El resultado queda registrado en design.md. Si el input salta, se añade la función de desplazamiento de D3 con su propio test.

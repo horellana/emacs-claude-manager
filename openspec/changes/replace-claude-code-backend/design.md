@@ -74,6 +74,26 @@ Resultado (2026-12-14, antes de quitar claude-code.el del manifest): el test `cl
 - [Sin la función de desplazamiento de claude-code.el, eat podría desplazar la ventana distinto al redibujar.] → Se comprueba contra `mac` en la prueba manual. La función se añade solo si hace falta (D3).
 - [Las sesiones vivas al actualizar siguen con el código cargado antes.] → Solo hasta reiniciar Emacs. El registro no guarda nada del backend.
 
+## Prueba contra el host real (tarea 4.1)
+
+Ejecutada el 2026-12-14 con `claude` 2.1.346 real, en Emacs `-nw` bajo `script` (terminal de 50×160). Un script de prueba ejecutó los pasos con los comandos del paquete (`claude-manager-create`, `-kill`, `-resume`) y con las teclas enviadas por `execute-kbd-macro`. Usó un registro y un servidor de Emacs propios. Sesión local en `~/Projects/cv-maker` y remota en `/ssh:mac:/Users/hector/work/synapse`. El tamaño del proceso se midió con `stty -F` sobre su tty en local y con `stty -f` sobre la tty del `claude` remoto en `mac`.
+
+| Paso | Local: proceso / eat / ventana | `mac`: proceso / eat / ventana |
+|------|--------------------------------|--------------------------------|
+| Crear sin mostrar, luego mostrar | 47×158 en los tres | 47×158 en los tres |
+| Dividir la ventana (solo alto) | 23×158 en los tres | 23×158 en los tres |
+| Unir | 47×158 en los tres | 47×158 en los tres |
+| Dividir a lo ancho | 47×77 en los tres | 47×77 en los tres |
+| Unir | 47×158 en los tres | 47×158 en los tres |
+| Retomar (`R`) tras `k` | 47×158 en los tres | 47×158 en los tres |
+
+- Nombre del buffer: `*claude-manager:cv-maker*` y `*claude-manager:mac:synapse*`. Tras matar y retomar, el mismo nombre, sin sufijo. El buffer anterior ya no existe tras `k`.
+- `S-RET`: el input queda en dos líneas (`hola` / `mundo`), sin enviarse, y la sesión sigue en `idle`.
+- `RET`: la sesión pasa a TRABAJANDO, Claude responde y vuelve a `idle`.
+- `C-g` durante un turno largo: Claude muestra «Interrupted» y la sesión vuelve a `idle`.
+- La línea de estado y el modo quedan siempre en las últimas filas de la ventana, bajo el input, en todos los pasos y tamaños.
+- El input no salta: durante los turnos se muestreó cada 0,2 s el inicio de la ventana y la fila del cursor. Fueron constantes (inicio 1, fila 44) en local y en `mac`. No hace falta la función de desplazamiento de D3.
+
 ## Migration Plan
 
 - Actualizar el paquete: en el `manifest.scm` del repo y en el paquete Guix del usuario se quita `emacs-claude-code-pinned`.
