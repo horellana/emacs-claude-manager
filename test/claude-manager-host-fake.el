@@ -16,7 +16,7 @@
 
 (cl-defstruct (claude-manager-host-fake-handle
                (:constructor claude-manager-host-fake-handle--create))
-  id process record-dir exited on-exit-fns)
+  id process record-dir exited exit-code on-exit-fns)
 
 (defun claude-manager-host-fake--finish (handle)
   "Mark HANDLE exited and run its on-exit functions once."
@@ -49,6 +49,8 @@
                 :sentinel
                 (lambda (p _event)
                   (unless (process-live-p p)
+                    (setf (claude-manager-host-fake-handle-exit-code handle)
+                          (process-exit-status p))
                     (claude-manager-host-fake--finish handle)
                     (when (buffer-live-p (process-buffer p))
                       (kill-buffer (process-buffer p))))))))
@@ -79,6 +81,9 @@
     ;; The process may have died without our sentinel having run yet; the
     ;; sentinel will still fire, so nothing else to do.
     ))
+
+(cl-defmethod claude-manager-host-exit-status ((h claude-manager-host-fake-handle))
+  (claude-manager-host-fake-handle-exit-code h))
 
 ;;; Contract support
 
