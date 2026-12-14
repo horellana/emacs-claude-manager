@@ -19,8 +19,12 @@
 (require 'claude-manager-core)
 
 (defun claude-manager--read-directory ()
-  "Ask for the directory where the new session starts."
-  (read-directory-name "Claude session directory: " nil nil t))
+  "Ask for the directory where the new session starts.
+Completion never opens a remote connection (`non-essential'): a TRAMP name
+such as /ssh:HOST:PATH is only typed here, and whether it exists is checked
+by `claude-manager-create' (locally, or by the remote preflight)."
+  (let ((non-essential t))
+    (read-directory-name "Claude session directory: " nil nil nil)))
 
 (defun claude-manager--read-name (session)
   "Ask for a new manual name for SESSION; empty clears it."

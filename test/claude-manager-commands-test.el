@@ -507,5 +507,44 @@
         (call-interactively (key-binding (kbd "g"))))
       (should (equal "TRABAJANDO" (nth 0 (claude-manager-core-test-row id)))))))
 
+;;; The directory prompt never connects to a remote host
+
+(defun claude-manager-commands-test--completing-ui (input)
+  "Return a `read-file-name-function' that behaves like a completion UI.
+It probes INPUT the way vertico or the default UI do while the user types
+\(completions, existence) and, like `read-file-name-default', refuses to
+exit on a non-matching INPUT when REQUIRE-MATCH is non-nil."
+  (lambda (_prompt _dir _default mustmatch _initial predicate)
+    (ignore-errors (file-name-all-completions "" (file-name-directory input)))
+    (ignore-errors (funcall (or predicate #'file-exists-p) input))
+    (when (and mustmatch (not (ignore-errors (file-directory-p input))))
+      (user-error "[No match]"))
+    input))
+
+(ert-deftest claude-manager-the-directory-prompt-accepts-a-remote-path-without-connecting ()
+  "Typing /ssh:HOST:PATH starts no process (no TRAMP connection) and the path is returned as typed, even if HOST is unreachable."
+  (require 'tramp)
+  (let ((connections 0)
+        (path "/ssh:unreachable-host.invalid:/home/u/proj"))
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest _) (cl-incf connections)
+                 (signal 'file-error '("process started"))))
+              ((symbol-function 'start-process)
+               (lambda (&rest _) (cl-incf connections)
+                 (signal 'file-error '("process started"))))
+              (read-file-name-function
+               (claude-manager-commands-test--completing-ui path)))
+      (should (equal path (claude-manager--read-directory))))
+    (should (= 0 connections))))
+
+(ert-deftest claude-manager-the-directory-prompt-still-returns-local-directories ()
+  "A local directory typed at the prompt is returned unchanged."
+  (let ((dir (file-name-as-directory (make-temp-file "cmt-dir-" t))))
+    (unwind-protect
+        (let ((read-file-name-function
+               (claude-manager-commands-test--completing-ui dir)))
+          (should (equal dir (claude-manager--read-directory))))
+      (delete-directory dir t))))
+
 (provide 'claude-manager-commands-test)
 ;;; claude-manager-commands-test.el ends here
