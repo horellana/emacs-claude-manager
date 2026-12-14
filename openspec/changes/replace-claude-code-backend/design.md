@@ -32,6 +32,7 @@ El backend crea el buffer con un nombre único (D4), activa `eat-mode`, fija las
 
 ### D2. Tamaño: el ajuste propio de eat, más una sincronización explícita al mostrar
 Se usa la función de ajuste que eat registra en el proceso (`adjust-window-size-function`). La sesión sigue arrancando sin mostrarse. Además, cuando el buffer de una sesión pasa a mostrarse en una ventana (`window-buffer-change-functions` local), el backend iguala el tamaño del proceso al de la terminal con `set-process-window-size`. Eso cubre el caso medido de crear y mostrar en el mismo comando.
+- **Mecanismo elegido (implementación).** El envoltorio con el que `eat-exec` lanza el programa (`sh -c "stty rows 24 columns 80 sane; exec …"`) pisa un tamaño fijado justo al crear y mostrar (T23: el proceso se quedaba en 24×80). No hay un evento para el fin del envoltorio, y esperar a la primera salida del programa no sirve con programas que callan al arrancar. Por eso, además del gancho al mostrar, el backend vuelve a igualar el tamaño con dos timers (0,3 s y 2 s tras el arranque), que no bloquean Emacs. Cada sincronización comprueba que el proceso siga vivo (T27) y usa `eat-term-size`.
 - **Alternativa: quitar el `advice` de claude-code.el al cargar.** Cambiaría el comportamiento de las sesiones del usuario en claude-code.el. Se descarta.
 - **Alternativa: confiar solo en el ajuste de eat.** Deja el caso de crear y mostrar en el mismo comando en 24×80 hasta el primer cambio de ventana.
 
@@ -63,6 +64,8 @@ Se usa la función de ajuste que eat registra en el proceso (`adjust-window-size
 
 ### D7. Prueba con claude-code.el instalado
 El test del escenario «claude-code.el instalado y en uso» se ejecuta una vez, antes de quitar claude-code.el del manifest (3.2). El resultado queda registrado aquí. Después, el test se salta, porque claude-code.el ya no está disponible.
+
+Resultado (2026-12-14, antes de quitar claude-code.el del manifest): el test `claude-manager-host-eat-nw-height-changes-are-followed-with-the-old-package-loaded-and-in-use` pasa con claude-code.el cargado, `claude-code-optimize-window-resize` activa y una sesión de claude-code.el abierta. Filas×columnas medidas, iguales para el proceso, eat y la ventana: completo 37×118, dividido 18×118, unido 37×118.
 
 ## Risks / Trade-offs
 
