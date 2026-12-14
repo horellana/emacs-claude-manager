@@ -7,6 +7,15 @@ ves de un vistazo cuál espera un permiso, cuál terminó y cuál sigue trabajan
 Claude Code corre sin modificar en una terminal dentro de Emacs (vía
 `claude-code.el`), con tu propia cuenta.
 
+![Panel con sesiones en distintos estados](docs/screenshots/panel.png)
+
+Con `?` se abre el menú de comandos:
+
+![Menú de comandos del panel](docs/screenshots/dispatch.png)
+
+Las capturas usan sesiones de ejemplo; se regeneran con
+`docs/screenshots/render.el` (ver el comentario al inicio del archivo).
+
 ## Estados
 
 El panel ordena las filas de más a menos urgente:
