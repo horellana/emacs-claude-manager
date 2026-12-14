@@ -47,12 +47,17 @@ El **canal de eventos no pasa por el backend**. Los hooks que inyectamos (D3) ej
 - *Alternativa B*: terminal propia desde el inicio. Se descarta por ahora porque duplica trabajo resuelto (scroll, bell, backends). La interfaz deja esa puerta abierta.
 - *Por qué una interfaz con un solo backend real*: el backend falso es una segunda implementación inmediata, y permite los tests de integración sin `claude` real ni consumo de la suscripción.
 
-### D2. Identidad: uuid generado por Emacs con `--session-id`
-Al crear una sesión, Emacs genera un UUIDv4 y lo pasa como `--session-id`. Ese uuid es la clave del registro, la del transcript y la de `--resume`.
-- *Alternativa*: esperar el `session_id` del primer hook y asociarlo al buffer. Se descarta porque abre una ventana sin identidad y obliga a casar buffer con sesión a posteriori.
+### D2. Identidad: id propio de Emacs; `session_id` de Claude como dato
+Cada sesión tiene un **id de Emacs** (UUIDv4 generado al crearla), que es la clave del registro y del panel y nunca cambia. Al crear, el mismo valor se pasa como `--session-id`. Además se guarda `:claude-session-id`, el último `session_id` visto en los payloads, que es el que usa `--resume`.
+
+El comando de hook de cada sesión lleva el id de Emacs como argumento (`claude-manager-hook <id-emacs>`). Los eventos se asocian por ese id, no por el `session_id` del payload.
+
+Motivo: `/clear` envía `SessionEnd` con `reason: "clear"` y sigue en el mismo proceso con otro `session_id`. Con el `session_id` como clave, la fila se vería MUERTA con el proceso vivo. Por eso `SessionEnd` con `reason: "clear"` no cambia el estado; solo actualiza `:claude-session-id` cuando llega el siguiente evento.
+- *Alternativa*: usar el `session_id` de Claude como clave. Se descarta por `/clear`.
+- *Sin verificar*: que `--resume <id>` mantenga el mismo `session_id`. Con este diseño no hace falta, porque `:claude-session-id` se actualiza con lo que llegue. Se comprueba en la prueba manual 8.1.
 
 ### D3. Hooks inyectados por sesión con `--settings`, enviados por un script propio
-Cada lanzamiento añade `--settings <json>` con hooks para los eventos que usa D4. Cada hook ejecuta `claude-manager-hook` (un script del paquete), que lee el payload por stdin y lo reenvía con `emacsclient --no-wait --eval`. Claude no espera a Emacs. Si el servidor de Emacs no responde, el script termina con código 0 sin salida, para no alterar a Claude.
+Cada lanzamiento añade `--settings <json>` con hooks para los eventos que usa D4. Cada hook ejecuta `claude-manager-hook` (un script del paquete), que lee el payload por stdin, lo recorta con `jq` a los campos que usa D4 (`hook_event_name`, `session_id`, `notification_type`, `reason`, `transcript_path`) y lo reenvía, codificado en base64 junto con el id de Emacs, con `emacsclient --no-wait --eval`. El recorte evita el límite de 128 KiB por argumento de Linux (los payloads de `PostToolUse` o `Write` pueden superarlo). El base64 evita que el contenido del payload llegue a evaluarse como Lisp. Claude no espera a Emacs. Si el servidor de Emacs no responde, el script termina con código 0 sin salida, para no alterar a Claude.
 - *Alternativa*: hooks en `~/.claude/settings.json`. Se descarta porque viola el requisito de no tocar la configuración global y porque haría que las sesiones de tmux llamaran a Emacs.
 - **Verificado (S2, 2026-12-14, `claude` 2.1.346)**: los hooks de `--settings` **se suman** a los de las demás fuentes; no las reemplazan. Se probó con un `.claude/settings.json` de proyecto como sustituto del global (mismo mecanismo de fusión), sin tocar el global. Ambos conjuntos se ejecutaron para `SessionStart`.
 - **Verificado (S2)**: el `session_id` de todos los payloads coincide con el `--session-id` pasado al lanzar.
@@ -90,16 +95,19 @@ Eventos verificados en el spike S1 (2026-12-14, `claude` 2.1.346). Los fixtures 
   cualquier estado vivo --(SessionEnd / on-exit)--> MUERTA --(retomar)--> ESPERA
 ```
 
-- La tabla de transición es total: un evento sin fila para el estado actual no cambia el estado. Un evento de una sesión MUERTA se ignora.
+- **El estado resultante depende solo del evento, desde cualquier estado vivo** (la tabla manda; las flechas del diagrama son los casos habituales). Así, un evento perdido se corrige con el siguiente. Excepciones: la visita solo actúa en TERMINÓ, y los `Notification` que no son de permiso no cambian nada.
+- `Interrupt` con un `reason` desconocido pasa a ESPERA. `SessionEnd` con `reason: "clear"` no cambia el estado (D2).
+- Un evento desconocido no cambia el estado. Un evento de una sesión MUERTA se ignora.
+- Si llega `Stop` o `StopFailure` mientras el buffer de la sesión está en la **ventana seleccionada**, el estado pasa directo a ESPERA. Seleccionar una ventana que ya muestra el buffer cuenta como visita (`window-selection-change-functions` además de `window-buffer-change-functions`).
 - `Notification` de inactividad no se pudo capturar en el spike (no llegó en 120 s tras un turno interrumpido). No afecta al diseño porque no cambia el estado.
 
 ### D5. Handler del hook: O(1) y diferido
 El handler valida el payload, actualiza el estado en memoria y agenda **un** redibujado con `run-with-timer 0`, que se reagenda si ya hay uno pendiente. No hace I/O, no lee transcripts y no redibuja dentro del hook. Responde `nil` de inmediato. Con esto se cumple el límite de 50 ms del spec, porque el trabajo pesado queda fuera del hook.
 
-Esta es la frontera de entrada externa: el JSON del hook se valida contra los campos esperados (`hook_event_name`, `session_id`) y el `session_id` debe coincidir con una sesión registrada. Los eventos que no coinciden se descartan.
+Esta es la frontera de entrada externa: se decodifica el base64, el JSON se valida contra los campos esperados (`hook_event_name` y `session_id` como strings) y el id de Emacs debe coincidir con una sesión registrada. Los eventos que no cumplen se descartan sin errores.
 
 ### D6. Nombre automático: lectura perezosa del transcript
-Tras un evento `Stop` de una sesión sin nombre manual, un timer en idle lee hacia atrás el final del transcript (como máximo 64 KiB) buscando la última entrada `ai-title`. Si falla por archivo ausente, JSON inválido o campo inexistente, se conserva el nombre actual sin errores visibles. Si hay nombre manual, se pasa con `--name` al retomar.
+Tras un evento `Stop` de una sesión sin nombre manual, un timer en idle lee hacia atrás el final del transcript (como máximo 64 KiB) buscando la última entrada `ai-title`. Si falla por archivo ausente, JSON inválido o campo inexistente, se conserva el nombre actual sin errores visibles. Si hay nombre manual, se pasa con `--name` al retomar. El último título leído se guarda en el registro (`:title`), así que tras reiniciar Emacs la fila conserva el nombre automático. Renombrar con texto vacío borra el nombre manual y vuelve al automático.
 
 **Verificado (S3, 2026-12-14, `claude` 2.1.346)**: la entrada `ai-title` ya está en el transcript al llegar el `Stop` del **primer** turno, y en las dos sesiones observadas se repitió con el mismo valor en el segundo turno. No se observó que cambiara.
 
@@ -108,13 +116,15 @@ Se usa `project-current` sobre el directorio de lanzamiento. El tag de proyecto 
 
 ### D8. Registro persistente
 Se guarda en un archivo `.eld` (`prin1` de una lista de plists) en `(locate-user-emacs-file "claude-manager/sessions.eld")`.
-- Formato: `(:version 1 :sessions (( :id "uuid" :dir "..." :name "..."|nil :tags (...) :created <tiempo>) ...))`.
-- **Compatibilidad**: lee solo `:version 1`. Una versión desconocida o un archivo ilegible deja el panel vacío, avisa y **no** sobrescribe el archivo. Las claves desconocidas se ignoran al leer y se preservan al escribir.
-- **Durabilidad**: escritura atómica (archivo temporal en el mismo directorio y `rename-file`). Se escribe solo cuando cambia algo persistente (crear, renombrar, editar tags, olvidar), no en cada evento de estado. El estado no se persiste: al arrancar Emacs, toda sesión registrada sin proceso vivo es MUERTA.
+- Formato: `(:version 1 :sessions (( :id "uuid" :claude-session-id "uuid" :dir "..." :name "..."|nil :title "..."|nil :tags (...) :created <tiempo>) ...))`. `:id` es el id de Emacs (D2).
+- **Compatibilidad**: lee solo `:version 1`. El archivo se lee con `read`, nunca se evalúa. Una versión desconocida, un archivo ilegible o con forma inesperada deja el panel vacío, avisa y **mueve el archivo** a `sessions.eld.bad-<fecha>` sin modificarlo; las escrituras siguientes crean un archivo nuevo. Un archivo de 0 bytes cuenta como vacío. Las claves desconocidas se ignoran al leer y se preservan al escribir.
+- **Durabilidad**: escritura atómica (archivo temporal en el mismo directorio y `rename-file`). Se escribe solo cuando cambia algo persistente (crear, renombrar, editar tags, olvidar, nuevo título o nuevo `session_id` de Claude), no en cada evento de estado. El estado no se persiste: al arrancar Emacs, toda sesión registrada sin proceso vivo es MUERTA.
 - *Alternativa*: SQLite (incluido desde Emacs 29). Se descarta por ser excesivo para decenas de filas con un solo escritor.
 
 ### D9. Panel: `tabulated-list-mode` + `transient`
 Se usa `tabulated-list-mode` (incluido en Emacs) más `transient` para el menú `?`. Como la lista es plana, `magit-section` no aporta nada.
+
+Textos: estados en español como en el spec (`PERMISO`, `TERMINÓ`, `TRABAJANDO`, `ESPERA`, `MUERTA`); tiempo como `10s`, `5m`, `2h`, `3d`; tags separados por espacio.
 
 Teclas por defecto: `RET` abrir, `c` crear, `r` renombrar, `t` tags, `k` terminar, `x` olvidar, `R` retomar, `g` refrescar, `n`/`p` moverse, `?` menú.
 
@@ -126,7 +136,7 @@ El redibujado conserva la fila del cursor por id de sesión, no por posición, p
 - [`--settings` reemplaza los hooks del usuario en lugar de sumarlos] → Spike S2 antes de implementar D3.
 - [El formato `ai-title` cambia o desaparece] → D6 degrada al nombre del directorio. El panel no depende de él para funcionar.
 - [Emacs ocupado (GC, comando sincrónico) demora los hooks] → El límite real es el del hilo principal de Emacs. D5 minimiza nuestro aporte, pero no podemos garantizar el tiempo de `emacsclient` si Emacs está ocupado por otra causa.
-- [El servidor de Emacs no está activo] → El wrapper falla en silencio y no hay estados. Al crear la primera sesión se comprueba `server-running-p` y se avisa (o se arranca el servidor).
+- [El servidor de Emacs no está activo] → Al crear la primera sesión, si este Emacs no tiene servidor, se arranca con `server-start` y se avisa con un mensaje. El comando de hook apunta al socket de **este** Emacs, no al socket por defecto.
 - [Cambios de API en `claude-code.el`] → Solo el backend adaptador nombra sus símbolos (D1). Fijamos una versión mínima probada; si se rompe, se reemplaza el backend sin tocar el resto.
 - [`emacsclient --no-wait --eval` no se comporta como se espera] → Se verifica en 2.2. Plan B: `emacsclient --eval` con un timeout corto en el script.
 - [Dos Emacs a la vez escriben el mismo registro] → Fuera de alcance (Non-Goals). El último que escribe gana.

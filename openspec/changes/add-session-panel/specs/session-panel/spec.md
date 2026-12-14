@@ -74,6 +74,16 @@ El sistema SHALL mantener para cada sesión uno de estos estados: NECESITA-PERMI
 - **WHEN** el usuario visita el buffer de esa sesión
 - **THEN** la sesión pasa a ESPERA
 
+#### Scenario: Claude termina con el buffer a la vista
+- **GIVEN** una sesión en TRABAJANDO cuyo buffer está en la ventana seleccionada
+- **WHEN** Claude Code termina de responder
+- **THEN** la sesión pasa directo a ESPERA
+
+#### Scenario: El usuario limpia la conversación
+- **GIVEN** una sesión viva
+- **WHEN** el usuario ejecuta `/clear` en esa sesión
+- **THEN** la sesión no pasa a MUERTA y sigue mostrando sus estados en la misma fila
+
 #### Scenario: Sesión recién creada
 - **WHEN** se crea una sesión y aún no recibe ningún prompt
 - **THEN** la sesión está en ESPERA
@@ -120,6 +130,11 @@ El nombre de una sesión SHALL ser, en orden de prioridad: el nombre que le dio 
 - **THEN** su nombre es "diseño-estados"
 - **AND** sigue siéndolo aunque Claude Code genere o cambie su título
 
+#### Scenario: El usuario borra el nombre manual
+- **GIVEN** una sesión renombrada a "diseño-estados" cuyo título generado es "Fix parser"
+- **WHEN** el usuario la renombra con un texto vacío
+- **THEN** su nombre vuelve a ser "Fix parser"
+
 #### Scenario: El título automático no está disponible
 - **GIVEN** una sesión sin nombre manual
 - **WHEN** el título de Claude Code no se puede obtener
@@ -145,17 +160,23 @@ Al crear una sesión, el sistema SHALL asignarle como tags el nombre de la raíz
 - **THEN** la fila muestra exactamente `guix` y `urgente`
 
 ### Requirement: Persistencia entre reinicios de Emacs
-El sistema SHALL conservar, entre reinicios de Emacs, el registro de cada sesión con su identificador de conversación, directorio, nombre manual y tags.
+El sistema SHALL conservar, entre reinicios de Emacs, el registro de cada sesión con su identificador, el de su conversación, directorio, nombre manual, último título generado y tags.
 
 #### Scenario: Reiniciar Emacs
 - **GIVEN** una sesión renombrada a "diseño-estados" con tag `urgente`
 - **WHEN** el usuario cierra y vuelve a abrir Emacs y abre el panel
 - **THEN** la sesión aparece en estado MUERTA con nombre "diseño-estados" y tag `urgente`
 
+#### Scenario: El nombre automático sobrevive al reinicio
+- **GIVEN** una sesión sin nombre manual cuyo título generado es "Fix parser"
+- **WHEN** el usuario reinicia Emacs y abre el panel
+- **THEN** la sesión aparece MUERTA con el nombre "Fix parser"
+
 #### Scenario: Registro ilegible
 - **GIVEN** que el archivo de registro está corrupto o tiene un formato desconocido
 - **WHEN** el usuario abre el panel
-- **THEN** el panel se abre vacío, informa del problema y no sobrescribe el archivo original
+- **THEN** el panel se abre vacío e informa del problema
+- **AND** el contenido original se conserva sin cambios en un archivo aparte, que el aviso nombra
 
 ### Requirement: Retomar sesiones muertas
 El usuario SHALL poder retomar desde el panel una sesión MUERTA. Retomarla relanza Claude Code sobre la misma conversación, en el mismo directorio, conservando su nombre y sus tags.
