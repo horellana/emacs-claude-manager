@@ -6,8 +6,8 @@
 ;; a TRAMP name `/ssh:testhost:PATH'.
 ;;
 ;; Everything runs against the fake remote of claude-manager-remote-test-helper
-;; (test/bin/ssh-stub): the launch goes through the real claude-code.el backend
-;; (eat) with `claude-manager-ssh-program' pointing at the stub, and the
+;; (test/bin/ssh-stub): the launch goes through the real eat backend
+;; (terminal) with `claude-manager-ssh-program' pointing at the stub, and the
 ;; "remote" claude is the pipeline stub (see test/bin/claude-pipeline-stub).
 ;; The backend bound in `claude-manager-backend' (the spy of the core tests)
 ;; serves local sessions only.
@@ -71,7 +71,7 @@ the next test."
   (claude-manager-core-test-flush 3)
   ;; Terminal buffers of dead sessions must not leak into the next test.
   (dolist (b (buffer-list))
-    (when (string-prefix-p "*claude:" (buffer-name b))
+    (when (string-prefix-p "*claude-manager:" (buffer-name b))
       (let ((kill-buffer-query-functions nil))
         (ignore-errors (kill-buffer b))))))
 
@@ -1019,6 +1019,49 @@ Return the message."
         (message "claude-manager T111: largest 10 ms-timer gap %.1f ms"
                  (* 1000 max-gap))
         (should (< max-gap 0.1))))))
+
+;;; Terminal buffer name of remote sessions
+
+(defun claude-manager-remote-core-test--buffer-name (session)
+  "Name of the terminal buffer of SESSION, or nil."
+  (when-let* ((h (claude-manager-session-handle session))
+              (b (claude-manager-host-buffer h)))
+    (buffer-name b)))
+
+(ert-deftest claude-manager-remote-session-buffer-is-named-after-the-host-and-the-directory ()
+  "T32: a session in /ssh:testhost:.../proj has the buffer *claude-manager:testhost:proj*."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let ((s (claude-manager-remote-core-test-create "proj")))
+      (should (claude-manager-remote-core-test-wait-ready))
+      (should (equal "*claude-manager:testhost:proj*"
+                     (claude-manager-remote-core-test--buffer-name s))))))
+
+(ert-deftest claude-manager-remote-session-buffer-name-leaves-out-the-user-and-the-port ()
+  "T32: with user and port in the path, the buffer name still carries the bare host."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((dir (claude-manager-remote-core-test-dir "proj"))
+           (s (claude-manager-create
+               (claude-manager-remote-core-test-tramp dir "bob" 2222))))
+      (should (claude-manager-remote-core-test-wait-ready))
+      (should (equal "*claude-manager:testhost:proj*"
+                     (claude-manager-remote-core-test--buffer-name s))))))
+
+(ert-deftest claude-manager-resuming-a-killed-remote-session-reuses-the-buffer-name ()
+  "T33: kill (which kills the buffer) and resume give *claude-manager:testhost:proj* again."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((s (claude-manager-remote-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (should (claude-manager-remote-core-test-wait-ready))
+      (claude-manager-kill id)
+      (should (claude-manager-core-test-wait-state s 'dead 10))
+      (claude-manager-remote-core-test-reset-pipe)
+      (claude-manager-resume id)
+      (should (claude-manager-remote-core-test-wait-ready))
+      (should (equal "*claude-manager:testhost:proj*"
+                     (claude-manager-remote-core-test--buffer-name s))))))
 
 (provide 'claude-manager-remote-core-test)
 ;;; claude-manager-remote-core-test.el ends here

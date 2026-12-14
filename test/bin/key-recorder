@@ -1,0 +1,15 @@
+#!/bin/sh
+# Records the bytes typed into its terminal, as hex, in $HOME/stub-rec/$$/keys
+# ($$ is the pid of the terminal process).  The pty is put in raw mode first,
+# so no byte is translated (RET stays CR) or echoed; `ready' is written once
+# that is done and the keys may be sent.  Runs until it is killed.
+rec="${HOME:?}/stub-rec/$$"
+mkdir -p "$rec"
+stty raw -echo
+: > "$rec/keys"
+: > "$rec/ready"
+while :; do
+  b=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  [ -n "$b" ] || break
+  printf '%s' "$b" >> "$rec/keys"
+done

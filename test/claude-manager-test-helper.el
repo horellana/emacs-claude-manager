@@ -149,6 +149,17 @@ Inside BODY, (claude-manager-test-set-clock X) moves the clock."
                (not (time-less-p nil (timer--time tm))))
       (timer-event-handler tm))))
 
+(defun claude-manager-test-kill-terminal-buffers ()
+  "Kill every session terminal buffer (`*claude-manager:...*') and its process.
+A session that ended by itself keeps its buffer, which would give the next
+test's buffer a suffixed name."
+  (dolist (b (buffer-list))
+    (when (string-prefix-p "*claude-manager:" (buffer-name b))
+      (let ((kill-buffer-query-functions nil))
+        (ignore-errors
+          (when-let* ((p (get-buffer-process b))) (delete-process p))
+          (kill-buffer b))))))
+
 (defun claude-manager-test-wait-until (pred &optional timeout)
   "Poll PRED (accepting process output) until non-nil or TIMEOUT seconds (default 5).
 Return PRED's last value."
