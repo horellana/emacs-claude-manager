@@ -123,7 +123,7 @@ one comes first, so `alist-get' finds it."
   "Return the remote command line that runs sh SCRIPT under the login PATH."
   (format "$SHELL -lc %s"
           (claude-manager-remote--quote
-           (format "/bin/sh -c %s" (claude-manager-remote--quote script)))))
+           (format "exec /bin/sh -c %s" (claude-manager-remote--quote script)))))
 
 (defun claude-manager-remote--run (remote command &optional input)
   "Run COMMAND on REMOTE through ssh and wait at most 10 seconds.
@@ -197,7 +197,7 @@ EXIT is nil when the call timed out and the process was killed."
      "  if command -v pgrep >/dev/null 2>&1; then"
      "    pids=$(pgrep -f \"(^| )--(resume|session-id) $id( |\\$)\" 2>/dev/null)"
      "    if [ -z \"$pids\" ]; then"
-     "      rm -f \"$sd/$id\"-*.sock 2>/dev/null"
+     "      rm -f \"$sd/$sid\"-*.sock 2>/dev/null"
      "    elif [ \"$resume\" = 1 ]; then"
      "      for pid in $pids; do"
      "        g=$(ps -o pgid= -p \"$pid\" 2>/dev/null | tr -d ' ')"
@@ -231,19 +231,23 @@ EXIT is nil when the call timed out and the process was killed."
        (not (string-match-p "[\n\r]" value))
        value))
 
-(defun claude-manager-remote--preflight (remote emacs-id &optional resume)
+(defun claude-manager-remote--preflight (remote emacs-id &optional resume sock-id)
   "Check REMOTE in one synchronous ssh call and return what the launch needs.
-EMACS-ID is the conversation id.  RESUME non-nil also looks for a live
+EMACS-ID is the conversation id; SOCK-ID, default EMACS-ID, names the
+sockets to clean up.  RESUME non-nil also looks for a live
 orphan of the conversation; nil also asks for the git toplevel.  See the
 header of the unit tests for the plist returned.  Signal a `user-error'
 naming the host when anything is missing or the host does not answer."
   (claude-manager-remote--check-word "id" emacs-id
                                      claude-manager-remote--id-regexp)
+  (claude-manager-remote--check-word "id" (or sock-id emacs-id)
+                                     claude-manager-remote--id-regexp)
   (let* ((host (plist-get remote :host))
          (dir (or (plist-get remote :path) ""))
-         (script (concat (format "dir=%s; id=%s; resume=%d\n"
+         (script (concat (format "dir=%s; id=%s; sid=%s; resume=%d\n"
                                  (claude-manager-remote--quote dir)
                                  (claude-manager-remote--quote emacs-id)
+                                 (claude-manager-remote--quote (or sock-id emacs-id))
                                  (if resume 1 0))
                          claude-manager-remote--preflight-script))
          (result (claude-manager-remote--run

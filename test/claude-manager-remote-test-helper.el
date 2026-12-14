@@ -165,18 +165,37 @@ The test/bin directory is left out entirely (it holds the guards)."
       (insert-file-contents-literally file)
       (buffer-string))))
 
-(defun claude-manager-remote-test--cleanup (home)
-  "Kill orphans and every process whose environment has HOME=HOME."
-  (dolist (pgid claude-manager-remote-test--orphans)
-    (ignore-errors (signal-process (- pgid) 9)))
-  (let ((needle (concat "HOME=" home "\0")))
+(defun claude-manager-remote-test--home-pids (home)
+  "Pids of live processes whose environment has HOME=HOME, except Emacs."
+  (let ((needle (regexp-quote (concat "HOME=" home "\0")))
+        pids)
     (dolist (pid (list-system-processes))
       (let ((env (claude-manager-remote-test--read-file
                   (format "/proc/%d/environ" pid))))
-        (when (and env (string-match-p (regexp-quote needle)
-                                       (concat env "\0"))
-                   (not (= pid (emacs-pid))))
-          (ignore-errors (signal-process pid 9)))))))
+        (when (and env (not (= pid (emacs-pid)))
+                   (string-match-p needle (concat env "\0")))
+          (push pid pids))))
+    pids))
+
+(defun claude-manager-remote-test--cleanup (home)
+  "Kill orphans and every process whose environment has HOME=HOME.
+Whole process groups go first, and the scan repeats until nothing is left,
+so a process that forks during the scan cannot escape."
+  (dolist (pgid claude-manager-remote-test--orphans)
+    (ignore-errors (signal-process (- pgid) 9)))
+  (let ((deadline (+ (float-time) 5)) pids)
+    (while (and (setq pids (claude-manager-remote-test--home-pids home))
+                (< (float-time) deadline))
+      (dolist (pid pids)
+        (let ((pgrp (alist-get 'pgrp (ignore-errors (process-attributes pid)))))
+          (when (and pgrp (> pgrp 1) (not (= pgrp (alist-get 'pgrp (process-attributes (emacs-pid))))))
+            (ignore-errors (signal-process (- pgrp) 9))))
+        (ignore-errors (signal-process pid 9)))
+      (sleep-for 0.02)
+      ;; Zombies keep their environment: only live ones count.
+      (setq pids (cl-remove-if-not #'claude-manager-remote-test-process-alive-p
+                                   (claude-manager-remote-test--home-pids home)))
+      (unless pids (setq deadline 0)))))
 
 (defun claude-manager-remote-test-group-alive-p (pgid)
   "Non-nil if some live (non-zombie) process belongs to process group PGID."
