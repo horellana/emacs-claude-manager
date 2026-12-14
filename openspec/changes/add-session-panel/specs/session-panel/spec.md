@@ -1,0 +1,186 @@
+# Spec Delta
+
+## Purpose
+
+Permite ver de un vistazo, desde Emacs, en qué estado está cada sesión de Claude Code lanzada desde Emacs, y operarlas (crear, abrir, renombrar, etiquetar, terminar y retomar) desde un único panel.
+
+## ADDED Requirements
+
+### Requirement: Lanzar sesiones transparentes desde Emacs
+El sistema SHALL lanzar cada sesión ejecutando el CLI oficial `claude` sin modificar en una terminal dentro de Emacs, usando la autenticación que el usuario ya tiene configurada (incluida la suscripción). El sistema MUST NOT modificar la configuración global de Claude Code del usuario.
+
+#### Scenario: Crear una sesión desde el panel
+- **WHEN** el usuario crea una sesión desde el panel eligiendo un directorio
+- **THEN** se abre un buffer de terminal con Claude Code ejecutándose en ese directorio
+- **AND** la sesión aparece en el panel
+
+#### Scenario: La configuración global queda intacta
+- **GIVEN** el archivo de configuración global de Claude Code del usuario
+- **WHEN** el usuario crea, usa y termina sesiones desde Emacs
+- **THEN** ese archivo no cambia
+
+#### Scenario: Sesiones fuera de Emacs no se ven afectadas
+- **WHEN** el usuario ejecuta `claude` en una terminal fuera de Emacs mientras hay sesiones en el panel
+- **THEN** esa sesión no aparece en el panel
+- **AND** esa sesión no envía eventos a Emacs
+
+### Requirement: Listar solo sesiones lanzadas desde Emacs
+El panel SHALL listar exactamente las sesiones lanzadas desde Emacs con este sistema, vivas o muertas y aún registradas, en una lista plana sin agrupación jerárquica.
+
+#### Scenario: Varias sesiones en proyectos distintos
+- **GIVEN** tres sesiones lanzadas desde Emacs en dos proyectos distintos
+- **WHEN** el usuario abre el panel
+- **THEN** el panel muestra tres filas en una sola lista, sin secciones por proyecto
+
+### Requirement: Estado observable de cada sesión
+El sistema SHALL mantener para cada sesión uno de estos estados: NECESITA-PERMISO, TERMINÓ, TRABAJANDO, ESPERA o MUERTA, derivado de los eventos de Claude Code y del proceso, y reflejarlo en el panel en a lo sumo 1 segundo desde el evento.
+
+#### Scenario: El usuario envía un prompt
+- **WHEN** el usuario envía un prompt a una sesión
+- **THEN** la sesión pasa a TRABAJANDO
+
+#### Scenario: Claude pide permiso para una herramienta
+- **GIVEN** una sesión en TRABAJANDO
+- **WHEN** Claude Code pide al usuario permiso para continuar
+- **THEN** la sesión pasa a NECESITA-PERMISO
+
+#### Scenario: El usuario concede el permiso
+- **GIVEN** una sesión en NECESITA-PERMISO
+- **WHEN** el usuario responde y Claude Code continúa trabajando
+- **THEN** la sesión vuelve a TRABAJANDO
+
+#### Scenario: Claude termina su turno
+- **GIVEN** una sesión en TRABAJANDO
+- **WHEN** Claude Code termina de responder
+- **THEN** la sesión pasa a TERMINÓ
+
+#### Scenario: El usuario ya vio el resultado
+- **GIVEN** una sesión en TERMINÓ
+- **WHEN** el usuario visita el buffer de esa sesión
+- **THEN** la sesión pasa a ESPERA
+
+#### Scenario: Sesión recién creada
+- **WHEN** se crea una sesión y aún no recibe ningún prompt
+- **THEN** la sesión está en ESPERA
+
+#### Scenario: El proceso termina
+- **WHEN** el proceso de Claude Code de una sesión termina por cualquier causa
+- **THEN** la sesión pasa a MUERTA
+
+### Requirement: Orden por atención
+El panel SHALL ordenar las sesiones por estado en este orden: NECESITA-PERMISO, TERMINÓ, TRABAJANDO, ESPERA, MUERTA; y, dentro de un mismo estado, por el cambio de estado más antiguo primero.
+
+#### Scenario: Una sesión pide permiso
+- **GIVEN** el panel muestra sesiones en TRABAJANDO y ESPERA
+- **WHEN** una sesión pasa a NECESITA-PERMISO
+- **THEN** esa sesión aparece primera en el panel
+
+#### Scenario: Empate de estado
+- **GIVEN** dos sesiones en TERMINÓ, una desde hace 10 minutos y otra desde hace 1 minuto
+- **WHEN** el usuario mira el panel
+- **THEN** la de hace 10 minutos aparece antes
+
+### Requirement: Contenido de cada fila
+Cada fila del panel SHALL mostrar el estado, el nombre, los tags y el tiempo transcurrido desde el último cambio de estado de la sesión.
+
+#### Scenario: Fila de una sesión activa
+- **GIVEN** una sesión llamada "Fix parser" con tag `aoc-2026` que pasó a TRABAJANDO hace 10 segundos
+- **WHEN** el usuario mira el panel
+- **THEN** su fila muestra el estado TRABAJANDO, el nombre "Fix parser", el tag `aoc-2026` y un tiempo de unos 10 segundos
+
+### Requirement: Nombre automático con prioridad del nombre manual
+El nombre de una sesión SHALL ser, en orden de prioridad: el nombre que le dio el usuario; si no hay, el título que Claude Code generó para la conversación; si no hay, el nombre del directorio de lanzamiento.
+
+#### Scenario: Sesión nueva sin título todavía
+- **WHEN** se crea una sesión en `~/Projects/cv-maker`
+- **THEN** su nombre es `cv-maker`
+
+#### Scenario: Claude genera un título
+- **GIVEN** una sesión sin nombre manual
+- **WHEN** Claude Code genera un título para la conversación
+- **THEN** el nombre de la sesión pasa a ser ese título
+
+#### Scenario: El usuario renombra la sesión
+- **WHEN** el usuario renombra una sesión a "diseño-estados"
+- **THEN** su nombre es "diseño-estados"
+- **AND** sigue siéndolo aunque Claude Code genere o cambie su título
+
+#### Scenario: El título automático no está disponible
+- **GIVEN** una sesión sin nombre manual
+- **WHEN** el título de Claude Code no se puede obtener
+- **THEN** la sesión conserva el nombre del directorio y el panel sigue funcionando
+
+### Requirement: Tags automáticos editables
+Al crear una sesión, el sistema SHALL asignarle como tags el nombre de la raíz del proyecto que contiene el directorio de lanzamiento y, si el directorio de lanzamiento es distinto de esa raíz, también el nombre del directorio de lanzamiento. El usuario SHALL poder reemplazar los tags de una sesión.
+
+#### Scenario: Lanzada en la raíz del proyecto
+- **WHEN** se crea una sesión en `~/Projects/emacs-claude-manager`
+- **THEN** sus tags son `emacs-claude-manager`
+
+#### Scenario: Lanzada en una subcarpeta
+- **WHEN** se crea una sesión en `~/Projects/emacs-claude-manager/lisp`
+- **THEN** sus tags son `emacs-claude-manager` y `lisp`
+
+#### Scenario: Lanzada fuera de un proyecto
+- **WHEN** se crea una sesión en un directorio que no pertenece a ningún proyecto
+- **THEN** su único tag es el nombre de ese directorio
+
+#### Scenario: El usuario edita los tags
+- **WHEN** el usuario cambia los tags de una sesión a `guix` y `urgente`
+- **THEN** la fila muestra exactamente `guix` y `urgente`
+
+### Requirement: Persistencia entre reinicios de Emacs
+El sistema SHALL conservar, entre reinicios de Emacs, el registro de cada sesión con su identificador de conversación, directorio, nombre manual y tags.
+
+#### Scenario: Reiniciar Emacs
+- **GIVEN** una sesión renombrada a "diseño-estados" con tag `urgente`
+- **WHEN** el usuario cierra y vuelve a abrir Emacs y abre el panel
+- **THEN** la sesión aparece en estado MUERTA con nombre "diseño-estados" y tag `urgente`
+
+#### Scenario: Registro ilegible
+- **GIVEN** que el archivo de registro está corrupto o tiene un formato desconocido
+- **WHEN** el usuario abre el panel
+- **THEN** el panel se abre vacío, informa del problema y no sobrescribe el archivo original
+
+### Requirement: Retomar sesiones muertas
+El usuario SHALL poder retomar desde el panel una sesión MUERTA. Retomarla relanza Claude Code sobre la misma conversación, en el mismo directorio, conservando su nombre y sus tags.
+
+#### Scenario: Retomar tras reiniciar Emacs
+- **GIVEN** una sesión MUERTA llamada "diseño-estados"
+- **WHEN** el usuario la retoma desde el panel
+- **THEN** se abre una terminal con la misma conversación de Claude Code
+- **AND** la fila sigue llamándose "diseño-estados" y pasa a ESPERA
+
+### Requirement: Terminar y olvidar sesiones
+El usuario SHALL poder terminar una sesión viva desde el panel y SHALL poder eliminar del registro una sesión MUERTA. Ambas acciones MUST pedir confirmación.
+
+#### Scenario: Terminar una sesión viva
+- **WHEN** el usuario pide terminar una sesión viva y confirma
+- **THEN** el proceso de Claude Code termina y la sesión pasa a MUERTA
+
+#### Scenario: Olvidar una sesión muerta
+- **WHEN** el usuario pide eliminar una sesión MUERTA y confirma
+- **THEN** la sesión desaparece del panel y del registro
+
+#### Scenario: El usuario cancela
+- **WHEN** el usuario pide terminar una sesión y no confirma
+- **THEN** la sesión sigue igual
+
+### Requirement: Comandos con teclas de una sola pulsación
+El panel SHALL ofrecer comandos de una tecla al estilo magit: abrir el buffer de la sesión, crear, renombrar, editar tags, terminar, retomar, refrescar, moverse entre filas y mostrar un menú con todos los comandos disponibles.
+
+#### Scenario: Abrir una sesión
+- **WHEN** el usuario pulsa la tecla de abrir sobre una fila de una sesión viva
+- **THEN** se muestra el buffer de terminal de esa sesión
+
+#### Scenario: Menú de ayuda
+- **WHEN** el usuario pulsa la tecla de ayuda en el panel
+- **THEN** se muestra un menú con todos los comandos del panel y sus teclas
+
+### Requirement: Emacs no se bloquea
+Recibir eventos de las sesiones y actualizar el panel MUST NOT bloquear la interacción del usuario con Emacs de forma perceptible, y el procesamiento de cada evento MUST NOT demorar a Claude Code más de 50 ms.
+
+#### Scenario: Varias sesiones trabajando a la vez
+- **GIVEN** cuatro sesiones en TRABAJANDO que generan eventos continuamente
+- **WHEN** el usuario edita un archivo en otro buffer
+- **THEN** la edición responde sin pausas perceptibles
