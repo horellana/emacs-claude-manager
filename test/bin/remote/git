@@ -1,0 +1,15 @@
+#!/bin/sh
+# Fake git: only `-C DIR rev-parse --show-toplevel'.  Walks the physical path
+# of DIR upwards looking for `.git'; outside a repository exits 128.
+if [ "$1" = -C ] && [ "$3" = rev-parse ] && [ "$4" = --show-toplevel ]; then
+  d=$(cd "$2" 2>/dev/null && pwd -P) || { echo "fatal: cannot change to '$2'" >&2; exit 128; }
+  while :; do
+    if [ -e "$d/.git" ]; then printf '%s\n' "$d"; exit 0; fi
+    [ "$d" = / ] && break
+    d=$(dirname "$d")
+  done
+  echo "fatal: not a git repository (or any of the parent directories): .git" >&2
+  exit 128
+fi
+echo "git: unsupported invocation" >&2
+exit 1

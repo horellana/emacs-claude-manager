@@ -1,0 +1,39 @@
+#!/bin/sh
+# Fake macOS `security'.  Only `unlock-keychain [KEYCHAIN]'; it reads all of
+# stdin.  SSH_STUB_KEYCHAIN=open unlocks this connection whatever stdin holds;
+# =locked unlocks only if stdin minus one trailing newline equals
+# $SSH_STUB_KEYCHAIN_PASSWORD.  The state is the marker
+# $HOME/.stub-keychain/unlocked-$SSH_STUB_CONN (per connection).
+# SSH_STUB_KEYCHAIN_RELOCK=1: only the first password unlock succeeds.
+# Exits 0, or $SSH_STUB_SECURITY_EXIT.  Logs counts and match/no-match to
+# $HOME/.stub-keychain/log, never the password.
+[ "$1" = unlock-keychain ] || { echo "security: unsupported command $1" >&2; exit 1; }
+dir="$HOME/.stub-keychain"
+mkdir -p "$dir"
+pw=$(cat; printf x)
+pw=${pw%x}
+nl='
+'
+case $pw in *"$nl") pw=${pw%"$nl"} ;; esac
+bytes=$(printf '%s' "$pw" | wc -c | tr -d ' ')
+unlock=
+verdict=
+case ${SSH_STUB_KEYCHAIN:-} in
+  open) unlock=1; verdict=open ;;
+  locked)
+    if [ -n "$SSH_STUB_KEYCHAIN_PASSWORD" ] && [ "$pw" = "$SSH_STUB_KEYCHAIN_PASSWORD" ]; then
+      verdict=match
+      n=0
+      [ -f "$dir/matches" ] && n=$(cat "$dir/matches")
+      n=$((n + 1))
+      echo "$n" > "$dir/matches"
+      if [ -n "$SSH_STUB_KEYCHAIN_RELOCK" ] && [ "$n" -gt 1 ]; then unlock=; else unlock=1; fi
+    else
+      verdict=no-match
+    fi ;;
+  *) verdict=none ;;
+esac
+if [ -n "$unlock" ]; then : > "$dir/unlocked-${SSH_STUB_CONN:-none}"; fi
+printf 'unlock conn=%s stdin-bytes=%s %s unlocked=%s\n' \
+  "${SSH_STUB_CONN:-none}" "$bytes" "$verdict" "${unlock:-0}" >> "$dir/log"
+exit "${SSH_STUB_SECURITY_EXIT:-0}"

@@ -13,7 +13,9 @@
              (gnu packages base)
              (gnu packages bash)
              (gnu packages admin)
-             (gnu packages web))
+             (gnu packages web)
+             (gnu packages linux)
+             (gnu packages ssh))
 
 (define emacs-claude-code-pinned
   (let ((commit "03199df8b3a1e9cd4857f0851f7a912ba524aff3")
@@ -48,4 +50,8 @@
        gnu-make
        grep
        sed
-       jq))
+       jq
+       netcat-openbsd
+       openssh
+       procps
+       util-linux))

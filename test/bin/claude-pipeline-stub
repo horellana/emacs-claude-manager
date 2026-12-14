@@ -4,25 +4,36 @@
 # so, runs the configured hook command for one event with a fixture payload,
 # exactly as claude would (payload on stdin).
 #
-# Control files live in $HOME/pipe (HOME is a temp dir in tests):
+# Control files live in $HOME/pipe (HOME is a temp dir in tests), or in
+# $HOME/pipe/SID/ when $HOME/pipe-per-session exists (SID is the id given with
+# --session-id or --resume), so several sessions can share one HOME:
+#   cwd       the physical working directory (`pwd -P')
 #   args      argv as base64 lines (written first)
 #   ready     written once the argv is recorded
 #   go-N      the test creates it to release step N
 #   done-N    written after the hook command of step N has returned
 #   exit      the test creates it to make this process end
 # Steps: 1 UserPromptSubmit, 2 PermissionRequest, 3 PostToolUse, 4 Stop.
-ctl="${HOME:?}/pipe"
-mkdir -p "$ctl"
-: > "$ctl/args.tmp"
 settings=
 sid=
+for a in "$@"; do
+  case $prev in
+    --session-id|--resume) sid=$a ;;
+  esac
+  prev=$a
+done
+ctl="${HOME:?}/pipe"
+if [ -e "$HOME/pipe-per-session" ]; then ctl="$ctl/${sid:-unknown}"; fi
+mkdir -p "$ctl"
+pwd -P > "$ctl/cwd"
+: > "$ctl/args.tmp"
 record() { printf '%s' "$1" | base64 -w0 >> "$ctl/args.tmp"; echo >> "$ctl/args.tmp"; }
 prev=
 for a in "$@"; do
   record "$a"
   case $prev in
     --settings) settings=$a ;;
-    --session-id) sid=$a ;;
+    --session-id|--resume) sid=$a ;;
   esac
   prev=$a
 done

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Fake `nc' without -U (like a netcat that lacks Unix sockets).
+usage() {
+  echo 'usage: nc [-46CDdFhklNnrStuvZz] [-I length] [-i interval] [-M ttl]' >&2
+  echo '	  [destination] [port]' >&2
+}
+for a in "$@"; do
+  case $a in
+    -h) usage; exit 0 ;;
+    -U|-[A-Za-z]*U*) echo "nc: invalid option -- 'U'" >&2; usage; exit 1 ;;
+  esac
+done
+usage
+exit 1
