@@ -18,6 +18,7 @@
 
 (require 'claude-manager-model)
 (require 'claude-manager-host)
+(require 'claude-manager-panel)
 
 (provide 'claude-manager)
 ;;; claude-manager.el ends here
