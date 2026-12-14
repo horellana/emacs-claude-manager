@@ -432,7 +432,7 @@
 
 (ert-deftest claude-manager-events-visibility-function-is-consulted-for-stop ()
   (claude-manager-events-test--with-env
-    (let ((s (claude-manager-events-test--session 'working)) asked
+    (let* ((s (claude-manager-events-test--session 'working)) (asked nil)
           (claude-manager-events-visible-function
            (lambda (session) (push session asked) t)))
       (claude-manager-events-test--send s "Stop")
