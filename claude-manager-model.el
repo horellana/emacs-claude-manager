@@ -12,8 +12,11 @@
 
 (cl-defstruct (claude-manager-session
                (:constructor make-claude-manager-session))
-  "A Claude Code session managed from Emacs."
-  id claude-session-id dir name title tags state changed-at handle created)
+  "A Claude Code session managed from Emacs.
+LOST-CONNECTION is an in-memory mark, never persisted: non-nil when the
+session died because its host connection dropped."
+  id claude-session-id dir name title tags state changed-at handle created
+  lost-connection)
 
 (defvar claude-manager--registry (make-hash-table :test 'equal)
   "Hash table from Emacs-side session id to `claude-manager-session'.")
