@@ -14,9 +14,9 @@
   "Register a session ID in STATE that changed AGO seconds before the fixed clock."
   (claude-manager-session-register
    (apply #'make-claude-manager-session
-          :id id :dir (format "/tmp/proj-%s" id) :state state
-          :changed-at (- claude-manager-panel-test--t0 ago)
-          args)))
+          (append args
+                  (list :id id :dir (format "/tmp/proj-%s" id) :state state
+                        :changed-at (- claude-manager-panel-test--t0 ago))))))
 
 (defmacro claude-manager-panel-test--with (&rest body)
   "Run BODY with an empty registry, a fixed clock and a clean panel."
