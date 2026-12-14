@@ -1,0 +1,20 @@
+#!/bin/sh
+# Fake login shell of the "remote" host.  Understands -c CMD, -lc CMD and
+# -l -c CMD.  With -l it prepends $SSH_STUB_LOGIN_PATH to PATH and, when
+# SSH_STUB_MOTD is set, prints it as a banner on stdout; then it runs CMD
+# with sh -c.
+login=
+cmd=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -l) login=1; shift ;;
+    -lc|-cl) login=1; shift; cmd=$1; shift; break ;;
+    -c) shift; cmd=$1; shift; break ;;
+    *) shift ;;
+  esac
+done
+if [ -n "$login" ]; then
+  if [ -n "$SSH_STUB_LOGIN_PATH" ]; then PATH="$SSH_STUB_LOGIN_PATH:$PATH"; export PATH; fi
+  if [ -n "$SSH_STUB_MOTD" ]; then printf '%s\n' "$SSH_STUB_MOTD"; fi
+fi
+exec /bin/sh -c "$cmd"
