@@ -1,0 +1,71 @@
+# Design
+
+## Context
+
+El motivo está en proposal.md. El estado actual que condiciona el enfoque:
+
+- `core` habla con la terminal solo a través del contrato `claude-manager-host-*` (`start`, `buffer`, `live-p`, `kill`, `on-exit`, `exit-status`). Su única implementación real es `claude-manager-host-claude-code.el`, que llama a `claude-code--start` con `cl-letf` sobre `claude-code--directory` y `claude-code--prompt-for-instance-name`, y termina con `claude-code--kill-buffer`. Las sesiones remotas usan el mismo backend con `ssh` como programa.
+- `test/claude-manager-host-contract.el` define el contrato como tests de integración que cada backend instancia con `claude-manager-host-contract-define`. El backend falso de tests ya lo pasa.
+- Lo que `claude-code--start` hace con eat hoy: `eat-make`, `eat-term-name` = `xterm-256color`, historial sin límite, desactiva el seguimiento de directorio y las anotaciones de prompt de eat, una función propia de desplazamiento (`recenter -1`), una campana que notifica, `S-RET` y `C-g` en un keymap local, caras remapeadas y `buffer-face-set` con `claude-code-repl-face`, un `sleep-for 0.1` y mostrar el buffer.
+- El ajuste de tamaño de claude-code.el es un `advice` global sobre `eat--adjust-process-window-size`. Se aplica a todo buffer cuyo nombre case con `^\*claude:`, sin distinguir mayúsculas.
+- Medido en la exploración (Emacs `-nw`, eat 0.9.4, sin claude-code.el), con un proceso que imprime `stty size`:
+  - con el buffer mostrado, dividir y unir la ventana actualiza las filas del proceso, en local y a través de `ssh -tt mac`;
+  - una sesión que arranca sin mostrarse y se muestra después ve el tamaño de la ventana;
+  - creada y mostrada en el mismo comando, el proceso siguió en 24×80 hasta el siguiente cambio de ventana.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Un backend sobre la API pública de eat que pase el test de contrato sin cambiar el contrato.
+- Que claude-code.el instalado, con o sin sesiones propias abiertas, no afecte a las sesiones de claude-manager.
+
+**Non-Goals:**
+- Soportar vterm u otra terminal: el contrato lo permitiría, pero no hay una segunda terminal que lo pida.
+- Reproducir los comandos de claude-code.el (enviar región o archivo, su menú transient) o su notificación por campana: el panel ya avisa con PERMISO y TERMINÓ.
+- Mantener el backend de claude-code.el como alternativa configurable.
+
+## Decisions
+
+### D1. Crear la terminal con `eat-mode` + `eat-exec` sobre un buffer propio
+El backend crea el buffer con un nombre único (D4), activa `eat-mode`, fija las variables locales (D3) y llama a `eat-exec` con el programa y los argumentos. `eat-exec-hook` sigue sirviendo para capturar el proceso en cuanto existe, como hoy.
+- **Alternativa: `eat-make`.** Nombra el buffer `*NAME*` y reutiliza un buffer que ya tenga proceso. Las variables locales que leen `eat-exec` (como `TERM`) habría que fijarlas antes de que exista el buffer. Se descarta por eso.
+
+### D2. Tamaño: el ajuste propio de eat, más una sincronización explícita al mostrar
+Se usa la función de ajuste que eat registra en el proceso (`adjust-window-size-function`). La sesión sigue arrancando sin mostrarse. Además, cuando el buffer de una sesión pasa a mostrarse en una ventana (`window-buffer-change-functions` local), el backend iguala el tamaño del proceso al de la terminal con `set-process-window-size`. Eso cubre el caso medido de crear y mostrar en el mismo comando.
+- **Alternativa: quitar el `advice` de claude-code.el al cargar.** Cambiaría el comportamiento de las sesiones del usuario en claude-code.el. Se descarta.
+- **Alternativa: confiar solo en el ajuste de eat.** Deja el caso de crear y mostrar en el mismo comando en 24×80 hasta el primer cambio de ventana.
+
+### D3. Configuración local del buffer
+- `eat-term-name` = `xterm-256color`. En las sesiones remotas no cambia nada: el script remoto ya fija `TERM` y `COLORTERM`.
+- Historial sin límite (`eat-term-scrollback-size` nil).
+- Desactivados el seguimiento de directorio, el historial de comandos y las anotaciones de prompt de eat.
+- `process-adaptive-read-buffering` nil al crear el proceso, para evitar parpadeo.
+- Keymap local con padre el de eat: `S-RET` envía `ESC RET` (salto de línea en el input de Claude Code) y `C-g` envía Esc.
+- Sin función de desplazamiento propia ni `sleep-for`: con el tamaño correcto basta el desplazamiento de eat, y un `sleep-for` bloquearía Emacs. Si al probar contra `mac` el input no queda fijo abajo, se añade la función de desplazamiento en una tarea aparte, con su medición.
+- Sin cara de fuente propia en esta versión.
+
+### D4. Nombre del buffer
+`*claude-manager:<lugar>*`, con `<lugar>` = `<host>:<nombre del directorio>` para sesiones remotas y `<nombre del directorio>` para locales. Un buffer con el mismo nombre se distingue con `generate-new-buffer-name` (`<2>`). El nombre no empieza por `*claude:`, así que el `advice` de claude-code.el no lo toca (requisito de independencia).
+- **Alternativa: `*claude:…*`.** Era más corto, pero caía bajo el `advice` de claude-code.el.
+
+### D5. Terminar
+`kill` llama a `eat-kill-process` y mata el buffer, igual que el backend actual pero sin `claude-code--kill-buffer`. La espera de 12 s de las sesiones remotas en `core` no cambia.
+
+### D6. Dependencias y elección del backend
+- `claude-manager.el` requiere el backend nuevo, que fija `claude-manager-default-backend-function`.
+- Se borra `claude-manager-host-claude-code.el`.
+- `manifest.scm` quita `emacs-claude-code-pinned` y deja `emacs-eat`.
+- La cabecera `Package-Requires` cambia `claude-code` por `eat`.
+
+## Risks / Trade-offs
+
+- [Se pierden en estos buffers los comandos y la cara de claude-code.el.] → Documentado en el README como cambio incompatible. El usuario confirmó que solo usa `S-RET` y `C-g`, que se replican.
+- [eat no expone su ajuste de tamaño como API pública; si cambia, D2 podría romperse.] → El test de contrato y un test de integración miden filas con `stty size` dentro de la terminal.
+- [Sin la función de desplazamiento de claude-code.el, eat podría desplazar la ventana distinto al redibujar.] → Se comprueba contra `mac` en la prueba manual. La función se añade solo si hace falta (D3).
+- [Las sesiones vivas al actualizar siguen con el código cargado antes.] → Solo hasta reiniciar Emacs. El registro no guarda nada del backend.
+
+## Migration Plan
+
+- Actualizar el paquete: en el `manifest.scm` del repo y en el paquete Guix del usuario se quita `emacs-claude-code-pinned`.
+- Reiniciar Emacs. Las sesiones MUERTAS se retoman con el backend nuevo.
+- Vuelta atrás: revertir el PR. El registro es compatible en los dos sentidos.
