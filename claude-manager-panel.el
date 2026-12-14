@@ -1,0 +1,154 @@
+;;; claude-manager-panel.el --- Session panel rendering  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; A flat `tabulated-list-mode' buffer listing every session, most urgent
+;; first.  Redraws keep the cursor on the same session id, and a one second
+;; timer refreshes the elapsed-time column only while the panel is visible.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+(require 'tabulated-list)
+(require 'claude-manager-model)
+
+(defconst claude-manager-panel-buffer-name "*claude-manager*"
+  "Name of the panel buffer.")
+
+(defcustom claude-manager-panel-name-function #'claude-manager-panel-default-name
+  "Function taking a session and returning the text of its name column."
+  :type 'function
+  :group 'claude-manager)
+
+(defvar claude-manager-panel--tick-timer nil
+  "The single repeating timer updating the panel, or nil.")
+
+(defconst claude-manager-panel--state-order
+  '(needs-permission done working idle dead)
+  "Session states from most to least needing attention.")
+
+(defun claude-manager-panel-state-label (state)
+  "Return the Spanish label shown for STATE."
+  (pcase state
+    ('needs-permission "PERMISO")
+    ('done "TERMINÓ")
+    ('working "TRABAJANDO")
+    ('idle "ESPERA")
+    ('dead "MUERTA")
+    (_ (format "%s" state))))
+
+(defun claude-manager-panel-format-elapsed (seconds)
+  "Return SECONDS as its largest whole unit, such as \"10s\" or \"2h\"."
+  (let ((s (floor (max 0 seconds))))
+    (cond ((< s 60) (format "%ds" s))
+          ((< s 3600) (format "%dm" (/ s 60)))
+          ((< s 86400) (format "%dh" (/ s 3600)))
+          (t (format "%dd" (/ s 86400))))))
+
+(defun claude-manager-panel-default-name (session)
+  "Return the manual name of SESSION, else its title, else its directory name."
+  (cl-flet ((non-empty (x) (and (stringp x) (not (string-empty-p x)) x)))
+    (or (non-empty (claude-manager-session-name session))
+        (non-empty (claude-manager-session-title session))
+        (file-name-nondirectory
+         (directory-file-name (or (claude-manager-session-dir session) ""))))))
+
+(defun claude-manager-panel-sort (sessions)
+  "Return SESSIONS ordered by attention, then oldest state change, then id."
+  (sort (copy-sequence sessions)
+        (lambda (a b)
+          (let ((ra (or (cl-position (claude-manager-session-state a)
+                                     claude-manager-panel--state-order)
+                        most-positive-fixnum))
+                (rb (or (cl-position (claude-manager-session-state b)
+                                     claude-manager-panel--state-order)
+                        most-positive-fixnum))
+                (ta (or (claude-manager-session-changed-at a) 0))
+                (tb (or (claude-manager-session-changed-at b) 0)))
+            (cond ((/= ra rb) (< ra rb))
+                  ((/= ta tb) (< ta tb))
+                  (t (string< (claude-manager-session-id a)
+                              (claude-manager-session-id b))))))))
+
+(defun claude-manager-panel--entries ()
+  "Return the `tabulated-list-entries' for the current registry."
+  (let ((now (claude-manager-now)))
+    (mapcar
+     (lambda (s)
+       (list (claude-manager-session-id s)
+             (vector (claude-manager-panel-state-label
+                      (claude-manager-session-state s))
+                     (or (funcall claude-manager-panel-name-function s) "")
+                     (string-join (claude-manager-session-tags s) " ")
+                     (claude-manager-panel-format-elapsed
+                      (- now (or (claude-manager-session-changed-at s) now))))))
+     (claude-manager-panel-sort (claude-manager-sessions)))))
+
+(defun claude-manager-panel--cancel-timer ()
+  "Cancel the tick timer, if any."
+  (when (timerp claude-manager-panel--tick-timer)
+    (cancel-timer claude-manager-panel--tick-timer))
+  (setq claude-manager-panel--tick-timer nil))
+
+(defun claude-manager-panel--visible-p ()
+  "Return non-nil if the panel buffer is shown in a window."
+  (when-let* ((buf (claude-manager-panel-buffer)))
+    (get-buffer-window buf 'visible)))
+
+(defun claude-manager-panel--sync-timer ()
+  "Run the tick timer exactly while the panel is visible."
+  (cond ((not (claude-manager-panel--visible-p))
+         (claude-manager-panel--cancel-timer))
+        ((not (and (timerp claude-manager-panel--tick-timer)
+                   (memq claude-manager-panel--tick-timer timer-list)))
+         (claude-manager-panel--cancel-timer)
+         (setq claude-manager-panel--tick-timer
+               (run-with-timer 1 1 #'claude-manager-panel--tick)))))
+
+(defun claude-manager-panel--tick ()
+  "Update the elapsed-time column, or stop the timer if the panel is hidden."
+  (if (claude-manager-panel--visible-p)
+      (claude-manager-panel-refresh)
+    (claude-manager-panel--cancel-timer)))
+
+(define-derived-mode claude-manager-panel-mode tabulated-list-mode "Claude"
+  "Major mode listing the Claude Code sessions managed from Emacs."
+  (setq tabulated-list-format [("Estado" 12 nil) ("Nombre" 30 nil)
+                               ("Tags" 20 nil) ("Tiempo" 6 nil)]
+        tabulated-list-padding 1
+        tabulated-list-sort-key nil
+        tabulated-list-entries #'claude-manager-panel--entries)
+  (tabulated-list-init-header)
+  (add-hook 'kill-buffer-hook #'claude-manager-panel--cancel-timer nil t))
+
+(defun claude-manager-panel-buffer ()
+  "Return the live panel buffer, or nil."
+  (when-let* ((buf (get-buffer claude-manager-panel-buffer-name)))
+    (and (buffer-live-p buf) buf)))
+
+(defun claude-manager-panel--render ()
+  "Redraw the panel buffer, keeping point on the same session."
+  (when-let* ((buf (claude-manager-panel-buffer)))
+    (with-current-buffer buf
+      (tabulated-list-print t)
+      (dolist (win (get-buffer-window-list buf nil t))
+        (set-window-point win (point))))
+    (claude-manager-panel--sync-timer)))
+
+(defun claude-manager-panel-refresh ()
+  "Redraw the panel if it exists; never create it."
+  (claude-manager-panel--render))
+
+(defun claude-manager-panel-open ()
+  "Create or reuse the panel buffer, render it and return it."
+  (let ((buf (get-buffer-create claude-manager-panel-buffer-name)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'claude-manager-panel-mode)
+        (claude-manager-panel-mode)))
+    (add-hook 'claude-manager-redraw-functions #'claude-manager-panel-refresh)
+    (claude-manager-panel--render)
+    buf))
+
+(provide 'claude-manager-panel)
+;;; claude-manager-panel.el ends here

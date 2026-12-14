@@ -24,6 +24,7 @@
 (require 'claude-manager-registry)
 (require 'claude-manager-hooks)
 (require 'claude-manager-host-claude-code)
+(require 'claude-manager-panel)
 
 (provide 'claude-manager)
 ;;; claude-manager.el ends here
