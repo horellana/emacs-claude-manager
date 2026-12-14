@@ -1,0 +1,44 @@
+#!/bin/sh
+# Stand-in for `claude' in the pipeline test.  It never talks to any API: it
+# reads the hooks the manager injected with --settings and, when the test says
+# so, runs the configured hook command for one event with a fixture payload,
+# exactly as claude would (payload on stdin).
+#
+# Control files live in $HOME/pipe (HOME is a temp dir in tests):
+#   args      argv as base64 lines (written first)
+#   ready     written once the argv is recorded
+#   go-N      the test creates it to release step N
+#   done-N    written after the hook command of step N has returned
+#   exit      the test creates it to make this process end
+# Steps: 1 UserPromptSubmit, 2 PermissionRequest, 3 PostToolUse, 4 Stop.
+ctl="${HOME:?}/pipe"
+mkdir -p "$ctl"
+: > "$ctl/args.tmp"
+settings=
+sid=
+record() { printf '%s' "$1" | base64 -w0 >> "$ctl/args.tmp"; echo >> "$ctl/args.tmp"; }
+prev=
+for a in "$@"; do
+  record "$a"
+  case $prev in
+    --settings) settings=$a ;;
+    --session-id) sid=$a ;;
+  esac
+  prev=$a
+done
+mv "$ctl/args.tmp" "$ctl/args"
+: > "$ctl/ready"
+fixdir="$(cd "$(dirname "$0")/../fixtures/hooks" && pwd)"
+n=0
+for pair in UserPromptSubmit:user-prompt-submit PermissionRequest:permission-request \
+            PostToolUse:post-tool-use Stop:stop; do
+  n=$((n + 1))
+  event=${pair%%:*}
+  fixture=${pair#*:}
+  while [ ! -e "$ctl/go-$n" ]; do sleep 0.02; done
+  cmd=$(printf '%s' "$settings" | jq -r --arg e "$event" '.hooks[$e][0].hooks[0].command')
+  sed "s/00000000-0000-4000-8000-000000000001/$sid/g" "$fixdir/$fixture.json" | sh -c "$cmd"
+  : > "$ctl/done-$n"
+done
+while [ ! -e "$ctl/exit" ]; do sleep 0.05; done
+exit 0
