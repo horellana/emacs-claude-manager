@@ -24,6 +24,20 @@ El sistema SHALL lanzar cada sesión ejecutando el CLI oficial `claude` sin modi
 - **THEN** esa sesión no aparece en el panel
 - **AND** esa sesión no envía eventos a Emacs
 
+### Requirement: Dependencias verificadas antes de lanzar
+Antes de crear o retomar una sesión, el sistema SHALL comprobar que están disponibles todos los programas externos que necesita. Si falta alguno, MUST negarse con un error que nombre los que faltan, sin lanzar Claude Code ni registrar nada.
+
+#### Scenario: Falta un programa externo
+- **GIVEN** que `jq` no está instalado
+- **WHEN** el usuario crea una sesión
+- **THEN** el sistema muestra un error que nombra `jq`
+- **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
+
+#### Scenario: Retomar sin dependencias
+- **GIVEN** una sesión MUERTA y que `emacsclient` no está instalado
+- **WHEN** el usuario la retoma
+- **THEN** el sistema muestra un error que nombra `emacsclient` y la sesión sigue MUERTA
+
 ### Requirement: Listar solo sesiones lanzadas desde Emacs
 El panel SHALL listar exactamente las sesiones lanzadas desde Emacs con este sistema, vivas o muertas y aún registradas, en una lista plana sin agrupación jerárquica.
 
@@ -78,6 +92,11 @@ El sistema SHALL mantener para cada sesión uno de estos estados: NECESITA-PERMI
 - **GIVEN** una sesión en TRABAJANDO cuyo buffer está en la ventana seleccionada
 - **WHEN** Claude Code termina de responder
 - **THEN** la sesión pasa directo a ESPERA
+
+#### Scenario: Claude Code anuncia el fin de la sesión pero el proceso sigue vivo
+- **GIVEN** una sesión viva
+- **WHEN** Claude Code emite un fin de sesión (por ejemplo al limpiar o retomar otra conversación dentro del mismo proceso) y el proceso sigue ejecutándose
+- **THEN** la sesión no pasa a MUERTA y sigue mostrando sus estados en la misma fila
 
 #### Scenario: El usuario limpia la conversación
 - **GIVEN** una sesión viva
