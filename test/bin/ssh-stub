@@ -12,7 +12,7 @@
 # thing) and it leads its own session and process group.  Killing the stub
 # does not reach the remote side.  The remote environment is built with
 # `env -i' from a whitelist: HOME, PATH=$SSH_STUB_PATH, SHELL
-# (default remote/login-shell), TERM (with -t/-tt), LANG, every SSH_STUB_*
+# (default remote/login-shell), TERM and SSH_STUB_TTY=1 (with -t/-tt), LANG, every SSH_STUB_*
 # variable and SSH_STUB_CONN (unique per call).  Nothing else leaks.
 #
 # -R S:L: S is created as a symlink to L before the command runs and is NEVER
@@ -100,9 +100,9 @@ conn="$$.$(date +%s%N 2>/dev/null)"
 
 set -- "HOME=$home" "PATH=${SSH_STUB_PATH:-}" "SHELL=$shell" \
        "LANG=${LANG:-C.UTF-8}" "SSH_STUB_CONN=$conn"
-if [ -n "$tty" ]; then set -- "$@" "TERM=${TERM:-dumb}"; fi
+if [ -n "$tty" ]; then set -- "$@" "TERM=${TERM:-dumb}" "SSH_STUB_TTY=1"; fi
 for name in $(env | sed -n 's/^\(SSH_STUB_[A-Za-z0-9_]*\)=.*/\1/p'); do
-  [ "$name" = SSH_STUB_CONN ] && continue
+  case $name in SSH_STUB_CONN|SSH_STUB_TTY) continue ;; esac
   eval "val=\${$name}"
   set -- "$@" "$name=$val"
 done

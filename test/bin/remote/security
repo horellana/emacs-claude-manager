@@ -5,11 +5,20 @@
 # $SSH_STUB_KEYCHAIN_PASSWORD.  The state is the marker
 # $HOME/.stub-keychain/unlocked-$SSH_STUB_CONN (per connection).
 # SSH_STUB_KEYCHAIN_RELOCK=1: only the first password unlock succeeds.
+# With SSH_STUB_TTY set and no setsid of its own it models the tty prompt.
 # Exits 0, or $SSH_STUB_SECURITY_EXIT.  Logs counts and match/no-match to
 # $HOME/.stub-keychain/log, never the password.
 [ "$1" = unlock-keychain ] || { echo "security: unsupported command $1" >&2; exit 1; }
 dir="$HOME/.stub-keychain"
 mkdir -p "$dir"
+# Like macOS: with a controlling terminal (connection made with -t/-tt and
+# still in its session) the password is read from the tty, never stdin.
+# The stub cannot wait at a prompt: it logs tty-prompt and fails, locked.
+sid=$(ps -o sid= -p $$ 2>/dev/null | tr -d ' ')
+if [ -n "$SSH_STUB_TTY" ] && [ "$sid" != "$$" ]; then
+  printf 'unlock conn=%s tty-prompt unlocked=0\n' "${SSH_STUB_CONN:-none}" >> "$dir/log"
+  exit 51
+fi
 pw=$(cat; printf x)
 pw=${pw%x}
 nl='

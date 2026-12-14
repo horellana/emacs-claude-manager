@@ -332,6 +332,10 @@ Everything its clients send accumulates in the property `got' of the server."
 (defconst claude-manager-ssh-stub-test--keychain-programs
   '("uname" "claude" "git" "security"))
 
+(defconst claude-manager-ssh-stub-test--no-tty
+  "perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "
+  "Prefix that runs a remote program without the controlling terminal.")
+
 (defun claude-manager-ssh-stub-test--auth-state (suffix)
   "Return (LOGGED-IN . EXIT-CODE) recorded in out-SUFFIX and code-SUFFIX."
   (let ((json (claude-manager-ssh-stub-test--json
@@ -350,13 +354,27 @@ Everything its clients send accumulates in the property `got' of the server."
     :programs claude-manager-ssh-stub-test--keychain-programs
     :env '("SSH_STUB_AUTH" "SSH_STUB_KEYCHAIN=open")
     (claude-manager-ssh-stub-test--run
-     (concat "security unlock-keychain </dev/null; echo $? > sec; "
+     (concat claude-manager-ssh-stub-test--no-tty "security unlock-keychain </dev/null; echo $? > sec; "
              (format claude-manager-ssh-stub-test--status "a" "a")))
     (claude-manager-ssh-stub-test--run
      (format claude-manager-ssh-stub-test--status "b" "b"))
     (should (equal "0" (string-trim (claude-manager-remote-test-read "sec"))))
     (should (equal '(t . 0) (claude-manager-ssh-stub-test--auth-state "a")))
     (should (equal '(nil . 1) (claude-manager-ssh-stub-test--auth-state "b")))))
+
+(ert-deftest claude-manager-ssh-stub-security-with-a-terminal-ignores-stdin-like-macos ()
+  "T11: over -tt and still in the connection's session, security reads the tty: stdin is ignored, the keychain stays locked."
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    :programs claude-manager-ssh-stub-test--keychain-programs
+    :env '("SSH_STUB_AUTH" "SSH_STUB_KEYCHAIN=open")
+    (claude-manager-ssh-stub-test--run
+     (concat "security unlock-keychain </dev/null; echo $? > sec; "
+             (format claude-manager-ssh-stub-test--status "a" "a")))
+    (should-not (equal "0" (string-trim (claude-manager-remote-test-read "sec"))))
+    (should (equal '(nil . 1) (claude-manager-ssh-stub-test--auth-state "a")))
+    (should (string-match-p "tty-prompt"
+                            (claude-manager-remote-test-read ".stub-keychain/log")))))
 
 (ert-deftest claude-manager-ssh-stub-locked-keychain-accepts-only-the-exact-password ()
   "T11: keychain=locked unlocks only if stdin minus one trailing newline is the password; security exits 0 either way; no file holds the password."
@@ -366,7 +384,7 @@ Everything its clients send accumulates in the property `got' of the server."
       :programs claude-manager-ssh-stub-test--keychain-programs
       :env (list "SSH_STUB_AUTH" "SSH_STUB_KEYCHAIN=locked"
                  (concat "SSH_STUB_KEYCHAIN_PASSWORD=" pw))
-      (let ((cmd (concat "security unlock-keychain; echo $? > sec-%s; "
+      (let ((cmd (concat claude-manager-ssh-stub-test--no-tty "security unlock-keychain; echo $? > sec-%s; "
                          claude-manager-ssh-stub-test--status))
             (cases `(("right" ,(concat pw "\n") t)
                      ("bare" ,pw t)
@@ -402,7 +420,7 @@ Everything its clients send accumulates in the property `got' of the server."
            "SSH_STUB_KEYCHAIN_PASSWORD=secret" "SSH_STUB_KEYCHAIN_RELOCK=1")
     (dolist (tag '("one" "two"))
       (claude-manager-ssh-stub-test--run
-       (concat "security unlock-keychain; "
+       (concat claude-manager-ssh-stub-test--no-tty "security unlock-keychain; "
                (format claude-manager-ssh-stub-test--status tag tag))
        "secret\n"))
     (should (equal '(t . 0) (claude-manager-ssh-stub-test--auth-state "one")))
@@ -415,7 +433,7 @@ Everything its clients send accumulates in the property `got' of the server."
     :programs claude-manager-ssh-stub-test--keychain-programs
     :env '("SSH_STUB_AUTH" "SSH_STUB_KEYCHAIN=open" "SSH_STUB_SECURITY_EXIT=36")
     (claude-manager-ssh-stub-test--run
-     (concat "security unlock-keychain </dev/null; echo $? > sec; "
+     (concat claude-manager-ssh-stub-test--no-tty "security unlock-keychain </dev/null; echo $? > sec; "
              (format claude-manager-ssh-stub-test--status "a" "a")))
     (should (equal "36" (string-trim (claude-manager-remote-test-read "sec"))))
     (should (equal '(t . 0) (claude-manager-ssh-stub-test--auth-state "a")))))

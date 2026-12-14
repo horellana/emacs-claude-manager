@@ -237,10 +237,17 @@ password that PASSWORD (non-nil: one is waiting) is fetched by."
                "rm -f \"$sock\"; trap '' HUP; kill -HUP -$g; sleep 5; kill -KILL -$g ) &")
        "w=$!"
        "trap 'kill \"$w\" 2>/dev/null; rm -f \"$sock\"' EXIT"
+       ;; Over -tt, macOS `security' reads the password from the terminal and
+       ;; ignores stdin: run it without the controlling terminal (perl ships
+       ;; with macOS; without perl it runs as is).
+       (and security
+            (concat "nt() { if command -v perl >/dev/null 2>&1; then "
+                    "perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' \"$@\"; "
+                    "else \"$@\"; fi; }"))
        (cond
         ((null security) nil)
         ((null password)
-         (format "%s unlock-keychain </dev/null >/dev/null 2>&1"
+         (format "nt %s unlock-keychain </dev/null >/dev/null 2>&1"
                  (funcall q security)))
         (t
          (string-join
@@ -254,7 +261,7 @@ password that PASSWORD (non-nil: one is waiting) is fetched by."
            (format "d=$(printf '%%s' \"$b\" | %s -d 2>/dev/null || printf '%%s' \"$b\" | %s -D)"
                    (funcall q (plist-get pre :base64))
                    (funcall q (plist-get pre :base64)))
-           (format "printf '%%s\\n' \"$d\" | %s unlock-keychain >/dev/null 2>&1"
+           (format "printf '%%s\\n' \"$d\" | nt %s unlock-keychain >/dev/null 2>&1"
                    (funcall q security))
            "unset b d"
            (format "%s auth status </dev/null 2>/dev/null | grep -Eq %s || { echo 'claude-manager: keychain-unlock-failed'; exit 3; }"
