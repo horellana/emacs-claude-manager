@@ -53,12 +53,42 @@
 
 ;;; Environment
 
+(defun claude-manager-remote-core-test--quiesce ()
+  "Kill every live session and wait until the manager has seen them die.
+Their exit handlers schedule timers; letting those run here keeps them out of
+the next test."
+  (dolist (s (claude-manager-sessions))
+    (when-let* ((h (claude-manager-session-handle s)))
+      (ignore-errors (claude-manager-host-kill h))))
+  (claude-manager-test-wait-until
+   (lambda ()
+     (cl-notany (lambda (s)
+                  (and (claude-manager-session-handle s)
+                       (claude-manager-host-live-p (claude-manager-session-handle s))))
+                (claude-manager-sessions)))
+   5)
+  (claude-manager-test-settle 0.2)
+  (claude-manager-core-test-flush 3)
+  ;; Terminal buffers of dead sessions must not leak into the next test.
+  (dolist (b (buffer-list))
+    (when (string-prefix-p "*claude:" (buffer-name b))
+      (let ((kill-buffer-query-functions nil))
+        (ignore-errors (kill-buffer b))))))
+
 (defmacro claude-manager-remote-core-test-with (&rest body)
   "Run BODY (keywords of `claude-manager-remote-test-with' first) in a core
-test environment plus a fake remote host."
+test environment plus a fake remote host.  Sessions still alive at the end are
+killed and awaited before the environment is torn down."
   (declare (indent 0))
-  `(claude-manager-core-test-with
-     (claude-manager-remote-test-with ,@body)))
+  (let (options)
+    (while (keywordp (car body))
+      (push (pop body) options)
+      (push (pop body) options))
+    `(claude-manager-core-test-with
+       (claude-manager-remote-test-with
+         ,@(nreverse options)
+         (unwind-protect (progn ,@body)
+           (ignore-errors (claude-manager-remote-core-test--quiesce)))))))
 
 (defmacro claude-manager-remote-core-test-ui (password confirm &rest body)
   "Run BODY with `read-passwd' returning PASSWORD and `y-or-n-p' CONFIRM.
@@ -447,7 +477,10 @@ Return the message."
     (claude-manager-remote-core-test-create "proj")
     (should (claude-manager-remote-core-test-wait-ready))
     (should (equal claude-manager-remote-term
-                   (claude-manager-remote-core-test-ctl-read "term")))))
+                   (claude-manager-remote-core-test-ctl-read "term")))
+    ;; Design D9: the remote has no terminfo of eat, so COLORTERM says colors.
+    (should (equal "truecolor"
+                   (claude-manager-remote-core-test-ctl-read "colorterm")))))
 
 (ert-deftest claude-manager-remote-sessions-never-open-a-tramp-connection ()
   "T84: create, kill and resume leave no TRAMP connection and never reach the real ssh."

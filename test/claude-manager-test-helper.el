@@ -46,11 +46,18 @@
 
 (defvar claude-manager-test--cleanup-dirs nil)
 
+(defun claude-manager-test-register-cleanup (dir)
+  "Have DIR deleted when the enclosing `claude-manager-test-with-env' ends.
+Outside one, delete it when Emacs exits."
+  (if claude-manager-test-root
+      (push dir claude-manager-test--cleanup-dirs)
+    (add-hook 'kill-emacs-hook
+              (lambda () (ignore-errors (delete-directory dir t)))))
+  dir)
+
 (defun claude-manager-test-make-socket-dir ()
   "Return a fresh, short directory under /tmp (Unix socket paths are ~108 bytes)."
-  (let ((dir (make-temp-file "/tmp/cm-" t)))
-    (push dir claude-manager-test--cleanup-dirs)
-    dir))
+  (claude-manager-test-register-cleanup (make-temp-file "/tmp/cm-" t)))
 
 (defmacro claude-manager-test-with-env (&rest body)
   "Run BODY with temporary HOME, XDG and Emacs dirs and the `claude' stub first in PATH."

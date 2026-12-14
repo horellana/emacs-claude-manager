@@ -35,12 +35,14 @@
 (defun claude-manager-remote-pipeline-test--buffer-contains-p (needle)
   "Non-nil if a live buffer holds NEEDLE."
   (cl-some (lambda (b)
-             (with-current-buffer b
+             ;; The sources of the tests, if visited, hold the test password.
+             (unless (buffer-file-name b)
+              (with-current-buffer b
                (save-restriction
                  (widen)
                  (save-excursion
                    (goto-char (point-min))
-                   (search-forward needle nil t)))))
+                   (search-forward needle nil t))))))
            (buffer-list)))
 
 (defun claude-manager-remote-pipeline-test--files-under (dir)
@@ -234,7 +236,8 @@
         (insert (claude-manager-test-fixture "stop" id)))
       (should (eq 'idle (claude-manager-session-state s)))
       (should (= 0 (call-process "sh" in nil nil "-c" cmd)))
-      (should (claude-manager-core-test-wait-state s 'done 5)))))
+      (should (claude-manager-core-test-wait-state s 'done 5))
+      (claude-manager-remote-core-test--quiesce))))
 
 ;;; T114 two sessions, one host and directory
 

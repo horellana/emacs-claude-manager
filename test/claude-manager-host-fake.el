@@ -28,7 +28,8 @@
 
 (defun claude-manager-host-fake--spawn (id dir args immediate)
   "Spawn the fake process; IMMEDIATE is an exit code string or nil."
-  (let* ((rec (make-temp-file "/tmp/cm-fake-" t))
+  (let* ((rec (claude-manager-test-register-cleanup
+               (make-temp-file "/tmp/cm-fake-" t)))
          (handle (claude-manager-host-fake-handle--create :id id :record-dir rec))
          (default-directory (file-name-as-directory dir))
          (locale-coding-system 'utf-8-unix)
