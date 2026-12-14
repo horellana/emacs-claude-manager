@@ -5,7 +5,8 @@ Emacs, ordenadas por cuánto necesitan tu atención. Con varias sesiones abierta
 ves de un vistazo cuál espera un permiso, cuál terminó y cuál sigue trabajando.
 
 Claude Code corre sin modificar en una terminal dentro de Emacs (vía
-`claude-code.el`), con tu propia cuenta.
+`claude-code.el`), con tu propia cuenta. También puede correr en otro host por
+SSH (ver [Sesiones remotas](#sesiones-remotas)).
 
 ![Panel con sesiones en distintos estados](docs/screenshots/panel.png)
 
@@ -27,6 +28,9 @@ El panel ordena las filas de más a menos urgente:
 | `TRABAJANDO` | Claude está procesando un prompt o ejecutando herramientas.              |
 | `ESPERA`     | Sesión viva, sin nada pendiente (por ejemplo, ya viste que terminó).     |
 | `MUERTA`     | El proceso de `claude` ya no existe. Se puede retomar.                   |
+
+En una sesión remota, `MUERTA (conexión)` indica que murió por una conexión
+SSH perdida y no porque Claude saliera (ver [Sesiones remotas](#sesiones-remotas)).
 
 Cada fila muestra estado, nombre, tags y el tiempo desde el último cambio de
 estado (`10s`, `5m`, `2h`, `3d`). Pasar a ver el buffer de una sesión en
@@ -50,7 +54,11 @@ de una sesión mantienen la fila viva.
 - El servidor de Emacs: lo reciben los hooks por `emacsclient`. Si no está
   activo, se arranca solo al crear la primera sesión y se avisa con un mensaje.
 
-Antes de crear o retomar una sesión se comprueba que `claude`, `jq`,
+Para sesiones remotas, los requisitos del host remoto están en
+[Sesiones remotas](#sesiones-remotas); `ssh` (`claude-manager-ssh-program`) es
+local.
+
+Antes de crear o retomar una sesión local se comprueba que `claude`, `jq`,
 `emacsclient`, `base64` y `timeout` estén en `exec-path`. Si falta alguno, se
 rechaza la acción con un error que nombra los que faltan y no se lanza nada.
 
@@ -60,7 +68,9 @@ rechaza la acción con un error que nombra los que faltan y no se lanza nada.
 
 Para desarrollo o para probarlo sin instalar nada, el `manifest.scm` del
 repositorio reúne Emacs, el commit fijado de `claude-code.el`, `eat`,
-`transient`, `jq` y `coreutils` (`base64`, `timeout`); `emacsclient` viene con Emacs:
+`transient`, `jq` y `coreutils` (`base64`, `timeout`); `emacsclient` viene con
+Emacs. También incluye `netcat-openbsd` y `openssh`, que solo usan los tests de
+sesiones remotas:
 
 ```sh
 guix shell -m manifest.scm
@@ -138,6 +148,111 @@ pueda leer, no se guarda nada: las sesiones viven solo en memoria, para no
 sobrescribir tu registro con uno vacío. Arreglar el permiso no basta: el
 registro se vuelve a leer recién al reiniciar Emacs.
 
+## Sesiones remotas
+
+Con un directorio `/ssh:host:/ruta` en lugar de uno local, `claude` corre en
+ese host por SSH y se ve en una terminal `eat` de tu Emacs. El host remoto no
+necesita Emacs ni `emacsclient`: los eventos de los hooks vuelven por un socket
+Unix que `ssh -R` reenvía hasta el servidor de Emacs local, y solo existe
+mientras vive la sesión. El panel las muestra junto a las locales, con los
+mismos estados y el mismo orden.
+
+### Requisitos del host remoto
+
+- `claude`, con sesión iniciada con tu cuenta en ese host.
+- `jq`, `base64`, `timeout` y `nc` con soporte de sockets Unix (`-U`). Un GNU
+  netcat sin `-U` no sirve; el `nc` de macOS sí.
+- Una shell POSIX (`sh`).
+- En macOS, también `security`.
+- Acceso por SSH sin preguntas (llaves o agente): las conexiones usan
+  `BatchMode=yes`, así que no pueden pedir contraseña de SSH.
+
+Los programas se buscan con la shell de login del usuario remoto, así que no
+hace falta que estén en el `PATH` de un `ssh host comando` normal (por ejemplo,
+`claude` en `/opt/homebrew/bin` de un Mac).
+
+### Uso
+
+Con `c` elige un directorio TRAMP `ssh`; con `R`, `k` y `x` retomas, terminas y
+olvidas como en una sesión local:
+
+```
+/ssh:mac:/Users/hector/proyecto
+/ssh:hector@mac#2222:/Users/hector/proyecto
+```
+
+El formato es `/ssh:[usuario@]host[#puerto]:/ruta`. El host puede ser un alias
+de `~/.ssh/config`, con su `HostName`, `User`, `Port` o llaves. Un directorio
+con espacios, comillas o `$` en el nombre funciona igual.
+
+Solo se admite el método `ssh` directo. No se admiten rutas con varios saltos
+(`/ssh:a|ssh:b:/x`) ni otros métodos (`sudo`, `docker`, etc.): se rechazan con
+un error, sin lanzar nada. El programa que se ejecuta es `claude-manager-ssh-program`
+(por defecto `"ssh"`).
+
+Los tags salen de la raíz del repositorio git del directorio remoto, con la
+misma regla que en local; fuera de un repositorio, solo el nombre del
+directorio. El nombre de la sesión sigue la misma prioridad que en local, y el
+título que genera Claude se lee del transcript remoto por SSH, como mejor
+esfuerzo y sin bloquear Emacs.
+
+La terminal remota usa `TERM=xterm-256color`, porque el host no tiene la
+terminfo de `eat`. Se cambia con `claude-manager-remote-term`.
+
+### Comprobación previa
+
+Antes de crear o retomar una sesión remota se hace una sola llamada `ssh`
+síncrona, con un tope de 10 s, que comprueba que el host responde, que el
+directorio existe, que están los programas de arriba y que `claude` tiene la
+sesión iniciada. Si algo falla, el error nombra el host y lo que falta, y no se
+lanza nada ni se añade ninguna fila. Mientras dura, Emacs espera; abrir el
+panel, cargar el registro y recibir eventos nunca tocan la red.
+
+### Llavero de macOS
+
+En macOS, `claude` guarda sus credenciales en el llavero, que por SSH puede
+estar bloqueado. Si el Mac tiene una sesión gráfica abierta, el llavero ya está
+desbloqueado y no se pide nada. Si no (por ejemplo, tras reiniciar sin entrar
+en el escritorio), Emacs pide en el minibuffer la contraseña de inicio de
+sesión del Mac, sin mostrarla, y la comprueba antes de lanzar nada: si es
+incorrecta, hay un error que nombra el host y no se crea la sesión. Puede
+recordarse en memoria con `password-cache` (caduca según
+`password-cache-expiry`). Nunca se escribe en disco, no aparece en los
+argumentos de ningún proceso ni en la terminal.
+
+### Pérdida de conexión y retomar
+
+SSH avisa de un corte en unos 45 s (`ServerAliveInterval`); la sesión pasa
+entonces a `MUERTA (conexión)`, que se distingue de la salida normal de Claude
+(`MUERTA`). Con `R` se retoma la conversación en el mismo host y directorio,
+conservando nombre y tags.
+
+Si tras el corte el `claude` remoto sigue vivo (`sshd` puede tardar en notarlo),
+`R` pregunta si terminar ese proceso. Si respondes que no, no se lanza un
+segundo proceso y la sesión sigue `MUERTA`; si respondes que sí, se le manda
+TERM, se espera hasta 10 s y solo entonces se relanza. Si no termina, hay un
+error y la sesión sigue `MUERTA`.
+
+Con `k` se termina la sesión; el proceso remoto y su socket desaparecen en unos
+segundos.
+
+### Configuración de Claude en el remoto
+
+Tu `~/.claude/settings.json` no se modifica nunca, ni en local ni en el host
+remoto: los hooks viajan en un `--settings` de esa sesión, con el script
+incrustado, así que no se instala nada en el remoto. Solo existen allí el
+directorio `~/.cache/claude-manager` (0700) y los sockets de las sesiones vivas.
+Un `claude` lanzado a mano en el host no aparece en el panel.
+
+### Limitaciones de las sesiones remotas
+
+- Sin multi-hop ni métodos distintos de `ssh` (ver arriba).
+- Sin persistencia tras un corte: la sesión remota vive y muere con su conexión
+  SSH. No hay `tmux` ni `dtach`; `R` retoma la conversación, no el proceso.
+- El buffer de la terminal se nombra con el directorio local, no con el host.
+- El canal de eventos usa el protocolo interno de `server.el` de Emacs
+  (`emacs --server`); un cambio en él dejaría de entregar eventos remotos.
+
 ## Cómo funciona
 
 Al lanzar cada sesión se pasa a `claude` un `--settings` con hooks propios de
@@ -162,7 +277,8 @@ siquiera llaman a Emacs, y tampoco aparecen en el panel.
 ## Limitaciones
 
 - Solo se muestran sesiones lanzadas desde Emacs con este paquete (no tmux ni
-  otras terminales).
+  otras terminales). Las sesiones remotas tienen además sus propias
+  limitaciones (ver [Sesiones remotas](#sesiones-remotas)).
 - El título automático lee un formato interno y no documentado del transcript
   de Claude Code (entrada `ai-title`). Es mejor esfuerzo: si falla, se usa el
   nombre de la carpeta.
@@ -190,7 +306,19 @@ guix shell --pure -m manifest.scm -- make compile     # byte-compile con warning
 ```
 
 Los tests nunca ejecutan el `claude` real: usan un backend falso y un `claude`
-de mentira, así que no consumen la suscripción.
+de mentira, así que no consumen la suscripción. Las sesiones remotas se prueban
+con un `ssh` de mentira (`test/bin/ssh-stub`), que necesita `netcat-openbsd` y
+`openssh`, ya incluidos en `manifest.scm`.
+
+Hay además un test opcional contra un host SSH real, que comprueba la
+comprobación previa y la entrega de eventos por el socket reenviado (sin lanzar
+`claude`). Se omite salvo que definas `CLAUDE_MANAGER_TEST_SSH_HOST`; el host
+debe aceptar `ssh -o BatchMode=yes` con tus llaves y tener los programas
+remotos:
+
+```sh
+CLAUDE_MANAGER_TEST_SSH_HOST=mac guix shell --pure -m manifest.scm -- make test
+```
 
 ## Prueba manual (walking skeleton)
 
