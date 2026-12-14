@@ -22,6 +22,8 @@
 (require 'claude-manager-events)
 (require 'claude-manager-naming)
 (require 'claude-manager-registry)
+(require 'claude-manager-hooks)
+(require 'claude-manager-host-claude-code)
 
 (provide 'claude-manager)
 ;;; claude-manager.el ends here

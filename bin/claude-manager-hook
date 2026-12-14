@@ -1,0 +1,37 @@
+#!/bin/sh
+# Usage: claude-manager-hook EMACS-ID SOCKET   (hook payload on stdin)
+#
+# Slims the payload and hands it to the Emacs server at SOCKET.  Whatever
+# happens (no jq, no emacsclient, no or stale socket, busy Emacs) it exits 0
+# with no output, so Claude is never disturbed.  It never starts a daemon.
+
+id=$1
+socket=$2
+
+case $id in
+  [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
+  *) exit 0 ;;
+esac
+
+command -v jq >/dev/null 2>&1 || exit 0
+command -v emacsclient >/dev/null 2>&1 || exit 0
+
+slim=$(jq -c '{hook_event_name, session_id, notification_type, reason, transcript_path}
+              | with_entries(select(.value != null))' 2>/dev/null) || exit 0
+[ -n "$slim" ] || exit 0
+b64=$(printf '%s' "$slim" | base64 | tr -d '\n') || exit 0
+
+# `emacsclient --no-wait' still blocks while the server Emacs is busy, so it
+# runs fully detached (stdio on /dev/null, in the background) and this script
+# returns at once.  Killing it after a timeout would lose the event; detached,
+# it delivers as soon as Emacs is free.  `timeout' only reaps one that hangs.
+if command -v timeout >/dev/null 2>&1; then
+  timeout 60 emacsclient --no-wait --socket-name="$socket" \
+    --eval "(claude-manager-hook-receive \"$id\" \"$b64\")" \
+    </dev/null >/dev/null 2>&1 &
+else
+  emacsclient --no-wait --socket-name="$socket" \
+    --eval "(claude-manager-hook-receive \"$id\" \"$b64\")" \
+    </dev/null >/dev/null 2>&1 &
+fi
+exit 0
