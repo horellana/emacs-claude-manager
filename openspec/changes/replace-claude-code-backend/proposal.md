@@ -25,7 +25,7 @@ Además, el backend depende de funciones internas de claude-code.el (`claude-cod
 
 ## Impact
 
-- Código: nuevo `claude-manager-host-eat.el`; se elimina `claude-manager-host-claude-code.el`. `claude-manager.el` y la elección del backend predeterminado cambian. `core`, `remote`, `panel` y el registro no cambian: el contrato `host-*` se mantiene.
+- Código: nuevo `claude-manager-host-eat.el`; se elimina `claude-manager-host-claude-code.el`. `claude-manager.el` y la elección del backend predeterminado cambian. `core` cambia en cómo construye el backend: le pasa la etiqueta del buffer y su respaldo es el backend de eat (D4). `remote`, `panel` y el registro no cambian, y el contrato `host-*` se mantiene.
 - Tests: el backend nuevo pasa `claude-manager-host-contract-define`; se eliminan los tests del backend de claude-code.el; los tests de pipeline y de sesiones remotas que usan el backend real pasan a usar el nuevo.
 - Dependencias: `manifest.scm` deja de incluir `emacs-claude-code-pinned`; `eat` pasa a ser dependencia directa. El paquete Guix del usuario debe quitar `emacs-claude-code-pinned`.
 - Registro: sin cambios de formato. Las sesiones muertas se retoman con el backend nuevo; las vivas al actualizar siguen con el código anterior hasta reiniciar Emacs.

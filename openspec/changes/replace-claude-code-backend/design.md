@@ -47,6 +47,10 @@ Se usa la función de ajuste que eat registra en el proceso (`adjust-window-size
 ### D4. Nombre del buffer
 `*claude-manager:<lugar>*`, con `<lugar>` = `<host>:<nombre del directorio>` para sesiones remotas y `<nombre del directorio>` para locales. Un buffer con el mismo nombre se distingue con `generate-new-buffer-name` (`<2>`). El nombre no empieza por `*claude:`, así que el `advice` de claude-code.el no lo toca (requisito de independencia).
 - **Alternativa: `*claude:…*`.** Era más corto, pero caía bajo el `advice` de claude-code.el.
+- `<host>` es el host sin usuario ni puerto (`/ssh:hector@mac#2222:/x/proj` → `mac`), la misma clave que usa la caché de contraseñas.
+- El backend recibe el `<lugar>` en un slot del constructor (`:label`). `core` ya construye un backend por cada lanzamiento remoto y le pasa `:label "<host>:<dir>"`. Para las sesiones locales, el backend usa el nombre de `dir`. El contrato `host-*` no cambia. Por eso `core` sí cambia, aunque la propuesta decía que no: construye el backend con la etiqueta, y su respaldo, cuando `claude-manager-default-backend-function` es nil, pasa a ser el backend de eat.
+  - **Alternativas descartadas:** un argumento nuevo en `claude-manager-host-start` (cambiaría el contrato) y una variable dinámica alrededor de `host-start` (acoplamiento oculto).
+- El buffer de una sesión que termina sola se conserva (comportamiento por defecto de eat). Al retomar esa sesión, el buffer nuevo recibe un sufijo `<2>`.
 
 ### D5. Terminar
 `kill` llama a `eat-kill-process` y mata el buffer, igual que el backend actual pero sin `claude-code--kill-buffer`. La espera de 12 s de las sesiones remotas en `core` no cambia.
@@ -56,6 +60,9 @@ Se usa la función de ajuste que eat registra en el proceso (`adjust-window-size
 - Se borra `claude-manager-host-claude-code.el`.
 - `manifest.scm` quita `emacs-claude-code-pinned` y deja `emacs-eat`.
 - La cabecera `Package-Requires` cambia `claude-code` por `eat`.
+
+### D7. Prueba con claude-code.el instalado
+El test del escenario «claude-code.el instalado y en uso» se ejecuta una vez, antes de quitar claude-code.el del manifest (3.2). El resultado queda registrado aquí. Después, el test se salta, porque claude-code.el ya no está disponible.
 
 ## Risks / Trade-offs
 
