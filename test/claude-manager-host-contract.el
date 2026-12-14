@@ -228,6 +228,77 @@ MAKE-BACKEND-FORM evaluates to a fresh backend object."
              (claude-manager-test-settle)
              (should (= 1 (car (funcall count)))))))
 
+       (claude-manager-host-contract--test ,n "exit-status-is-nil-while-process-lives"
+           "T16: exit-status is nil for a live process."
+         (let* ((backend ,make-backend-form)
+                (h (claude-manager-host-contract--start
+                    backend "id-1" (claude-manager-host-contract--workdir) nil)))
+           (should (claude-manager-host-live-p h))
+           (should (null (claude-manager-host-exit-status h)))))
+
+       (claude-manager-host-contract--test ,n "exit-status-is-the-exact-exit-code"
+           "T17: exit-status is exactly 0 after exit 0, and exactly 3 after exit 3."
+         (let* ((backend ,make-backend-form)
+                (dir (claude-manager-host-contract--workdir))
+                (zero (claude-manager-host-contract--start backend "id-0" dir nil))
+                (three (claude-manager-host-contract--start backend "id-3" dir nil)))
+           (claude-manager-host-contract-finish backend zero 0)
+           (claude-manager-host-contract-finish backend three 3)
+           (should (claude-manager-test-wait-until
+                    (lambda () (and (not (claude-manager-host-live-p zero))
+                                    (not (claude-manager-host-live-p three))))))
+           (claude-manager-test-settle)
+           (should (eql 0 (claude-manager-host-exit-status zero)))
+           (should (eql 3 (claude-manager-host-exit-status three)))))
+
+       (claude-manager-host-contract--test ,n "exit-status-is-already-set-inside-on-exit-callbacks"
+           "T18: inside an on-exit callback, exit-status already holds the code."
+         (let* ((backend ,make-backend-form)
+                (h (claude-manager-host-contract--start
+                    backend "id-1" (claude-manager-host-contract--workdir) nil))
+                (seen 'unset))
+           (claude-manager-host-on-exit
+            h (lambda (hh) (setq seen (condition-case nil (claude-manager-host-exit-status hh) (error (quote error))))))
+           (claude-manager-host-contract-finish backend h 3)
+           (should (claude-manager-test-wait-until
+                    (lambda () (not (eq seen 'unset)))))
+           (should (eql 3 seen))))
+
+       (claude-manager-host-contract--test ,n "exit-status-255-comes-back-exactly"
+           "T19: exit code 255 is reported as exactly 255."
+         (let* ((backend ,make-backend-form)
+                (h (claude-manager-host-contract--start
+                    backend "id-1" (claude-manager-host-contract--workdir) nil))
+                (seen 'unset))
+           (claude-manager-host-on-exit
+            h (lambda (hh) (setq seen (condition-case nil (claude-manager-host-exit-status hh) (error (quote error))))))
+           (claude-manager-host-contract-finish backend h 255)
+           (should (claude-manager-test-wait-until
+                    (lambda () (not (eq seen 'unset)))))
+           (should (eql 255 seen))
+           (should (eql 255 (claude-manager-host-exit-status h)))))
+
+       (claude-manager-host-contract--test ,n "exit-status-of-immediate-exit-is-zero-even-with-late-on-exit"
+           "T20: an immediately exiting process reports 0, also when on-exit is registered late."
+         (let* ((backend ,make-backend-form)
+                (h (claude-manager-host-contract-start-exiting
+                    backend "id-1" (claude-manager-host-contract--workdir) nil))
+                (seen 'unset))
+           (push h claude-manager-host-contract--started)
+           (claude-manager-host-on-exit
+            h (lambda (hh) (setq seen (condition-case nil (claude-manager-host-exit-status hh) (error (quote error))))))
+           (should (claude-manager-test-wait-until
+                    (lambda () (not (eq seen 'unset)))))
+           (should (eql 0 seen))
+           (should (eql 0 (claude-manager-host-exit-status h)))
+           ;; Registered long after the exit: callback still sees 0.
+           (let ((late 'unset))
+             (claude-manager-host-on-exit
+              h (lambda (hh) (setq late (condition-case nil (claude-manager-host-exit-status hh) (error (quote error))))))
+             (should (claude-manager-test-wait-until
+                      (lambda () (not (eq late 'unset)))))
+             (should (eql 0 late)))))
+
        (claude-manager-host-contract--test ,n "two-starts-in-same-directory-are-independent"
            "T11: killing one session leaves the other alive and its on-exit unrun."
          (let* ((backend ,make-backend-form)
