@@ -17,4 +17,10 @@ if [ -n "$login" ]; then
   if [ -n "$SSH_STUB_LOGIN_PATH" ]; then PATH="$SSH_STUB_LOGIN_PATH:$PATH"; export PATH; fi
   if [ -n "$SSH_STUB_MOTD" ]; then printf '%s\n' "$SSH_STUB_MOTD"; fi
 fi
+if [ -n "$SSH_STUB_LOGIN_NO_EXEC" ]; then
+  # Like fish or nushell: the login shell stays as the parent of sh and waits,
+  # so sh is not the session leader and $PPID of the script is this shell.
+  /bin/sh -c "$cmd"
+  exit $?
+fi
 exec /bin/sh -c "$cmd"

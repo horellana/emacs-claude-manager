@@ -579,6 +579,21 @@ Return the message."
         (should (claude-manager-host-live-p (claude-manager-session-handle a)))
         (should (claude-manager-host-live-p (claude-manager-session-handle b)))))))
 
+(ert-deftest claude-manager-with-password-cache-off-the-keychain-password-is-never-remembered ()
+  "With `password-cache' nil a locked-keychain create launches but caches nothing; the next create asks again."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with-locked-keychain nil
+    (let ((password-cache nil))
+      (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
+        (claude-manager-remote-core-test-create "proj-a")
+        (should (= 1 (length (claude-manager-remote-core-test-wait-launches 1))))
+        (should (= 1 (length claude-manager-remote-core-test--password-prompts)))
+        (should-not (password-in-cache-p
+                     claude-manager-remote-core-test--password-key))
+        (claude-manager-remote-core-test-create "proj-b")
+        (should (= 2 (length claude-manager-remote-core-test--password-prompts)))
+        (should (= 2 (length (claude-manager-remote-core-test-wait-launches 2))))))))
+
 ;;; T92-T96 how a remote session ends
 
 (defun claude-manager-remote-core-test--cut-connection (session)

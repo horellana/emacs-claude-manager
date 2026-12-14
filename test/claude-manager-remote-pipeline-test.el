@@ -402,5 +402,97 @@
                         (null (claude-manager-remote-core-test-sockets))))
                  6))))))
 
+;;; A login shell that does not exec sh (fish, nushell)
+
+(ert-deftest claude-manager-a-local-ssh-killed-leaves-nothing-on-the-host-even-if-the-login-shell-does-not-exec ()
+  "The login shell stays as the parent of sh: killing the ssh (the stub) still ends the remote session and removes its socket within 15 s."
+  :tags '(:integration :slow)
+  (claude-manager-remote-core-test-with
+    :env '("SSH_STUB_LOGIN_NO_EXEC=1")
+    (claude-manager-remote-core-test-boot)
+    (write-region "" nil (claude-manager-remote-test-file "pipe-per-session")
+                  nil 'silent)
+    (let* ((path (claude-manager-remote-core-test-tramp
+                  (claude-manager-remote-core-test-dir "proj")))
+           (sessions (cl-loop repeat 3 collect (claude-manager-create path)))
+           (ids (mapcar #'claude-manager-session-id sessions))
+           (pgids nil))
+      (dolist (id ids)
+        (should (claude-manager-remote-core-test-wait-ready id))
+        (push (claude-manager-remote-core-test-pgid id) pgids))
+      (should (= 3 (length (claude-manager-remote-core-test-wait-launches 3))))
+      (cl-loop for id in ids
+               for sig in '(SIGHUP SIGTERM SIGKILL)
+               do (let ((call (claude-manager-remote-core-test--call-for id)))
+                    (should call)
+                    (signal-process (plist-get call :pid) sig)))
+      (should (claude-manager-test-wait-until
+               (lambda ()
+                 (and (cl-notany #'claude-manager-remote-test-group-alive-p pgids)
+                      (null (claude-manager-remote-core-test-sockets))))
+               15)))))
+
+(ert-deftest claude-manager-killing-with-k-leaves-nothing-on-the-host-even-if-the-login-shell-does-not-exec ()
+  "Same login shell: k and a yes ends the remote session and removes its socket within 15 s."
+  :tags '(:integration :slow)
+  (claude-manager-remote-core-test-with
+    :env '("SSH_STUB_LOGIN_NO_EXEC=1")
+    (claude-manager-remote-core-test-boot)
+    (claude-manager-remote-core-test-ui nil t
+      (let* ((s (claude-manager-remote-core-test-create "proj"))
+             (id (claude-manager-session-id s)))
+        (should (claude-manager-remote-core-test-wait-ready))
+        (let ((pgid (claude-manager-remote-core-test-pgid)))
+          (should (claude-manager-remote-test-group-alive-p pgid))
+          (claude-manager-remote-core-test-command-on-row
+           id #'claude-manager-kill-session)
+          (should (claude-manager-core-test-wait-state s 'dead 10))
+          (should (claude-manager-test-wait-until
+                   (lambda ()
+                     (and (not (claude-manager-remote-test-group-alive-p pgid))
+                          (null (claude-manager-remote-core-test-sockets))))
+                   15)))))))
+
+;;; Conversation id different from the Emacs id
+
+(ert-deftest claude-manager-resume-removes-the-stale-socket-named-after-the-emacs-id-when-the-conversation-id-differs ()
+  "Scenario of a previous run: sockets are named EMACS-ID-NONCE; with another conversation id the stale one is removed, the session launches and events arrive."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((id (claude-manager-uuid))
+           (claude-id (claude-manager-uuid))
+           (dir (claude-manager-remote-core-test-dir "proj"))
+           (cache (claude-manager-remote-test-file ".cache/claude-manager"))
+           (stale (expand-file-name (concat id "-old.sock") cache)))
+      (make-directory cache t)
+      (set-file-modes cache #o700)
+      (make-symbolic-link "/nonexistent/old-server" stale)
+      (claude-manager-remote-core-test-seed
+       (list :id id :claude-id claude-id :dir dir))
+      (claude-manager-resume id)
+      (should (claude-manager-remote-core-test-wait-ready))
+      (should (equal claude-id
+                     (cadr (member "--resume"
+                                   (claude-manager-remote-core-test-stub-args)))))
+      (should-not (file-symlink-p stale))
+      (claude-manager-remote-pipeline-test--step 1)
+      (should (claude-manager-remote-core-test-wait-label id "TRABAJANDO" 2.0)))))
+
+(ert-deftest claude-manager-resume-still-detects-a-live-orphan-of-the-conversation-id-when-it-differs-from-the-emacs-id ()
+  "A live remote claude with --resume CLAUDE-ID makes the resume ask, whatever the Emacs id."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((id (claude-manager-uuid))
+           (claude-id (claude-manager-uuid))
+           (dir (claude-manager-remote-core-test-dir "proj")))
+      (claude-manager-remote-core-test-seed
+       (list :id id :claude-id claude-id :dir dir))
+      (let ((pgid (claude-manager-remote-test-spawn-orphan claude-id)))
+        (claude-manager-remote-core-test-ui nil nil
+          (should-error (claude-manager-resume id) :type 'user-error)
+          (should (= 1 (length claude-manager-remote-core-test--confirm-prompts))))
+        (should (claude-manager-remote-test-group-alive-p pgid))
+        (should (null (claude-manager-remote-test-launch-calls)))))))
+
 (provide 'claude-manager-remote-pipeline-test)
 ;;; claude-manager-remote-pipeline-test.el ends here
