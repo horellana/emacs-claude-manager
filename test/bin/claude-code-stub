@@ -1,0 +1,20 @@
+#!/bin/sh
+# Stand-in for `claude` when driven through claude-code.el.  Unlike
+# fake-claude it receives no record directory: the real argv is exactly what
+# the backend passes.  It records cwd and argv (one base64 line per argument)
+# under $HOME/stub-rec/$$ (HOME is a temp dir in tests; $$ is the pid of the
+# terminal process, which tests read from the buffer's process), then waits
+# until that directory holds an `exit' file with an exit code.
+# CM_STUB_IMMEDIATE=CODE exits at once instead.
+rec="${HOME:?}/stub-rec/$$"
+mkdir -p "$rec"
+pwd -P > "$rec/cwd.tmp" && mv "$rec/cwd.tmp" "$rec/cwd"
+: > "$rec/args.tmp"
+for a in "$@"; do
+  printf '%s' "$a" | base64 -w0 >> "$rec/args.tmp"
+  echo >> "$rec/args.tmp"
+done
+mv "$rec/args.tmp" "$rec/args"
+if [ -n "$CM_STUB_IMMEDIATE" ]; then exit "$CM_STUB_IMMEDIATE"; fi
+while [ ! -e "$rec/exit" ]; do sleep 0.05; done
+exit "$(cat "$rec/exit")"
