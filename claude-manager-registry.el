@@ -37,6 +37,23 @@
   (cl-loop for (k v) on plist by #'cddr
            unless (memq k known) append (list k v)))
 
+(defvar claude-manager-registry--skip-saves nil
+  "Non-nil after the file could not be read; saves are skipped until a load works.")
+
+(defun claude-manager-registry--entry-valid-p (e)
+  "Non-nil if E is a registry entry whose fields all have their type."
+  (and (proper-list-p e)
+       (cl-evenp (length e))
+       (cl-loop for (k) on e by #'cddr always (keywordp k))
+       (stringp (plist-get e :id))
+       (stringp (plist-get e :claude-session-id))
+       (stringp (plist-get e :dir))
+       (cl-every (lambda (key) (let ((v (plist-get e key))) (or (null v) (stringp v))))
+                 '(:name :title))
+       (let ((tags (plist-get e :tags)))
+         (and (proper-list-p tags) (cl-every #'stringp tags)))
+       (numberp (plist-get e :created))))
+
 (defun claude-manager-registry--valid-p (data)
   "Non-nil if DATA has the shape of a version 1 registry."
   (and (proper-list-p data)
@@ -45,11 +62,7 @@
        (eql (plist-get data :version) claude-manager-registry--version)
        (let ((entries (plist-get data :sessions)))
          (and (proper-list-p entries)
-              (cl-every (lambda (e)
-                          (and (proper-list-p e)
-                               (cl-evenp (length e))
-                               (stringp (plist-get e :id))))
-                        entries)))))
+              (cl-every #'claude-manager-registry--entry-valid-p entries)))))
 
 (defun claude-manager-registry--read ()
   "Return the data read from the registry file, or signal on bad syntax."
@@ -88,16 +101,32 @@
 (defun claude-manager-registry-load ()
   "Return the sessions stored in `claude-manager-registry-file', all dead.
 A missing or empty file gives nil.  An unusable file is moved aside with
-a warning and also gives nil."
+a warning and also gives nil.  A file that cannot be read (permissions, for
+instance) stays in place: it warns, gives nil and makes saves be skipped
+until a later load succeeds."
+  (setq claude-manager-registry--skip-saves nil)
   (clrhash claude-manager-registry--entry-extras)
   (setq claude-manager-registry--top-extras nil)
   (let ((attrs (file-attributes claude-manager-registry-file)))
     (when (and attrs (> (file-attribute-size attrs) 0))
-      (let ((data (condition-case nil
-                      (claude-manager-registry--read)
-                    (error nil))))
-        (if (not (claude-manager-registry--valid-p data))
-            (claude-manager-registry--quarantine)
+      (let* ((read-error nil)
+             (data (condition-case err
+                       (claude-manager-registry--read)
+                     (file-error (setq read-error err) nil)
+                     (error nil))))
+        (cond
+         (read-error
+          (setq claude-manager-registry--skip-saves t)
+          (display-warning
+           'claude-manager
+           (format "Cannot read the session registry %s (%s); it is left as is and not overwritten"
+                   claude-manager-registry-file
+                   (error-message-string read-error))
+           :warning)
+          nil)
+         ((not (claude-manager-registry--valid-p data))
+          (claude-manager-registry--quarantine))
+         (t
           (setq claude-manager-registry--top-extras
                 (claude-manager-registry--plist-extras
                  data '(:version :sessions)))
@@ -107,7 +136,7 @@ a warning and also gives nil."
                               entry claude-manager-registry--known-keys)
                              claude-manager-registry--entry-extras)
                     (claude-manager-registry--entry-session entry))
-                  (plist-get data :sessions)))))))
+                  (plist-get data :sessions))))))))
 
 (defun claude-manager-registry--entry (session)
   "Return the registry entry plist for SESSION, with its preserved extras."
@@ -124,7 +153,16 @@ a warning and also gives nil."
 (defun claude-manager-registry-save (sessions)
   "Write the persistent fields of SESSIONS to `claude-manager-registry-file'.
 The write is atomic; on failure the error is signaled and the previous file
-is left untouched."
+is left untouched.  After an unreadable file the save is skipped with a
+warning."
+  (if claude-manager-registry--skip-saves
+      (display-warning 'claude-manager
+                       "Session registry not saved: its file could not be read"
+                       :warning)
+    (claude-manager-registry--write sessions)))
+
+(defun claude-manager-registry--write (sessions)
+  "Write SESSIONS atomically to `claude-manager-registry-file'."
   (let* ((file claude-manager-registry-file)
          (data (append (list :version claude-manager-registry--version)
                        claude-manager-registry--top-extras

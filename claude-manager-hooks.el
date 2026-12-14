@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'json)
+(require 'subr-x)
 (require 'server)
 
 (defconst claude-manager-hooks--events
@@ -28,10 +29,32 @@
   "Return the socket path of this Emacs's server."
   (expand-file-name server-name server-socket-dir))
 
-(defun claude-manager-hooks-settings-json (emacs-id socket)
-  "Return the `--settings' JSON for session EMACS-ID reporting to SOCKET."
+(defun claude-manager-hooks-programs ()
+  "Return a plist of the absolute paths of the programs the manager needs.
+Keys are `:claude', `:jq', `:emacsclient', `:base64' and `:timeout'; they are
+looked up on every call.  Signal one `user-error' naming every missing one."
+  (let (programs missing)
+    (dolist (name '("claude" "jq" "emacsclient" "base64" "timeout"))
+      (let ((path (executable-find name)))
+        (if path
+            (setq programs (append programs
+                                   (list (intern (concat ":" name)) path)))
+          (push name missing))))
+    (when missing
+      (user-error "Programs not found in exec-path: %s"
+                  (string-join (nreverse missing) ", ")))
+    programs))
+
+(defun claude-manager-hooks-settings-json (emacs-id socket programs)
+  "Return the `--settings' JSON for session EMACS-ID reporting to SOCKET.
+PROGRAMS is a plist as returned by `claude-manager-hooks-programs'; the hook
+script receives the paths of jq, emacsclient, base64 and timeout from it."
   (let* ((command (mapconcat #'shell-quote-argument
-                             (list claude-manager-hooks-script emacs-id socket)
+                             (list claude-manager-hooks-script emacs-id socket
+                                   (plist-get programs :jq)
+                                   (plist-get programs :emacsclient)
+                                   (plist-get programs :base64)
+                                   (plist-get programs :timeout))
                              " "))
          (hooks (mapcar
                  (lambda (event)

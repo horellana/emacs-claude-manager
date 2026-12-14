@@ -43,18 +43,22 @@
 
 (defun claude-manager-events-apply (session event)
   "Apply EVENT (a plist, see `claude-manager-state') to SESSION.
-On a real state change, stamp it, notify subscribers and schedule a redraw."
+On a real state change, stamp it, notify subscribers and schedule a redraw.
+An EVENT with a non-nil `:claude-id-changed' notifies subscribers even
+without a state change."
   (let* ((old (claude-manager-session-state session))
          (visible (and (member (plist-get event :name) '("Stop" "StopFailure"))
                        (funcall claude-manager-events-visible-function session)))
          (new (claude-manager-state-next old event visible)))
     (unless (eq old new)
       (setf (claude-manager-session-state session) new
-            (claude-manager-session-changed-at session) (claude-manager-now))
+            (claude-manager-session-changed-at session) (claude-manager-now)))
+    (when (or (not (eq old new)) (plist-get event :claude-id-changed))
       (run-hook-wrapped 'claude-manager-session-event-functions
                         (lambda (fn)
                           (ignore-errors (funcall fn session event))
-                          nil))
+                          nil)))
+    (unless (eq old new)
       (claude-manager-events-schedule-redraw))))
 
 (defun claude-manager-events--parse (base64)
@@ -83,8 +87,11 @@ dropped.  Never signals; always return nil."
     (let ((session (and (stringp id) (claude-manager-session-get id)))
           (event (and (stringp base64) (claude-manager-events--parse base64))))
       (when (and session event)
-        (setf (claude-manager-session-claude-session-id session)
-              (plist-get event :session-id))
+        (unless (equal (claude-manager-session-claude-session-id session)
+                       (plist-get event :session-id))
+          (setf (claude-manager-session-claude-session-id session)
+                (plist-get event :session-id)
+                event (plist-put event :claude-id-changed t)))
         (claude-manager-events-apply session event))))
   nil)
 
