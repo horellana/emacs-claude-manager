@@ -1,6 +1,6 @@
 ;;; claude-manager.el --- List and manage Claude Code sessions  -*- lexical-binding: t; -*-
 
-;; Package-Requires: ((emacs "30.1") (transient "0.7") (claude-code "0.4.5") (eat "0.9"))
+;; Package-Requires: ((emacs "30.1") (transient "0.7") (eat "0.9"))
 ;; Version: 0.1.0
 ;; Keywords: tools, processes
 
@@ -24,7 +24,7 @@
 (require 'claude-manager-registry)
 (require 'claude-manager-hooks)
 (require 'claude-manager-remote)
-(require 'claude-manager-host-claude-code)
+(require 'claude-manager-host-eat)
 (require 'claude-manager-panel)
 (require 'claude-manager-core)
 (require 'claude-manager-commands)

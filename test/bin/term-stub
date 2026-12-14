@@ -1,0 +1,39 @@
+#!/bin/sh
+# Stand-in for `claude` when driven through the terminal backend.  Unlike
+# fake-claude it receives no record directory: the real argv is exactly what
+# the backend passes.  It records cwd, $TERM and argv (one base64 line per
+# argument) under $HOME/stub-rec/$$ (HOME is a temp dir in tests; $$ is the pid
+# of the terminal process, which tests read from the buffer's process), then
+# waits until that directory holds an `exit' file with an exit code.
+# Environment switches, all optional:
+#   CM_STUB_IMMEDIATE=CODE  exit with CODE at once instead of waiting.
+#   CM_STUB_FLOOD=N         print N numbered 60-char lines (L00001 ...), then
+#                           the line FLOOD-END, before waiting.
+#   CM_STUB_OSC7=URL        print the OSC 7 sequence for URL, then the line
+#                           OSC7-DONE, before waiting.
+rec="${HOME:?}/stub-rec/$$"
+mkdir -p "$rec"
+pwd -P > "$rec/cwd.tmp" && mv "$rec/cwd.tmp" "$rec/cwd"
+printf '%s' "$TERM" > "$rec/term.tmp" && mv "$rec/term.tmp" "$rec/term"
+: > "$rec/args.tmp"
+for a in "$@"; do
+  printf '%s' "$a" | base64 -w0 >> "$rec/args.tmp"
+  echo >> "$rec/args.tmp"
+done
+mv "$rec/args.tmp" "$rec/args"
+if [ -n "$CM_STUB_FLOOD" ]; then
+  pad=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  i=1
+  while [ "$i" -le "$CM_STUB_FLOOD" ]; do
+    printf 'L%05d %s\n' "$i" "$pad"
+    i=$((i + 1))
+  done
+  echo FLOOD-END
+fi
+if [ -n "$CM_STUB_OSC7" ]; then
+  printf '\033]7;%s\007' "$CM_STUB_OSC7"
+  echo OSC7-DONE
+fi
+if [ -n "$CM_STUB_IMMEDIATE" ]; then exit "$CM_STUB_IMMEDIATE"; fi
+while [ ! -e "$rec/exit" ]; do sleep 0.05; done
+exit "$(cat "$rec/exit")"

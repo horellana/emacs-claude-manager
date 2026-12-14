@@ -31,8 +31,9 @@
 
 (defvar claude-manager-default-backend-function nil
   "Function making the default host backend.
-Called with no arguments, or with the keyword `:program' and the command to
-run instead of claude (remote sessions run ssh).  The default adapter sets
+Called with no arguments, or with the keywords `:program', the command to run
+instead of claude (remote sessions run ssh), and `:label', the name of the
+terminal buffer in place of the directory name.  The default adapter sets
 it when it is loaded.")
 
 (defvar claude-manager-core--started nil
@@ -62,16 +63,17 @@ On the host the watcher of the killed session ends it within 10 seconds.")
   (or claude-manager-backend
       (progn
         (unless claude-manager-default-backend-function
-          (require 'claude-manager-host-claude-code))
+          (require 'claude-manager-host-eat))
         (setq claude-manager-backend
               (funcall claude-manager-default-backend-function)))))
 
-(defun claude-manager-core--remote-backend ()
-  "Return a host backend that runs `claude-manager-ssh-program'."
+(defun claude-manager-core--remote-backend (label)
+  "Return a host backend that runs `claude-manager-ssh-program'.
+LABEL names its terminal buffer."
   (unless claude-manager-default-backend-function
-    (require 'claude-manager-host-claude-code))
+    (require 'claude-manager-host-eat))
   (funcall claude-manager-default-backend-function
-           :program claude-manager-ssh-program))
+           :program claude-manager-ssh-program :label label))
 
 (defun claude-manager-core--remote-p (session)
   "Return non-nil if SESSION runs on a remote host."
@@ -294,7 +296,12 @@ after.  PASSWORD, when non-nil, is handed to the remote once, by nonce."
     (when password
       (claude-manager-remote-register-password nonce password))
     (claude-manager-core--start
-     session (claude-manager-core--remote-backend) (expand-file-name "~/")
+     session
+     (claude-manager-core--remote-backend
+      (format "%s:%s" (plist-get remote :host)
+              (file-name-nondirectory
+               (directory-file-name (plist-get pre :dir)))))
+     (expand-file-name "~/")
      (append (list "-tt"
                    "-o" "ExitOnForwardFailure=yes"
                    "-o" "ServerAliveInterval=15"

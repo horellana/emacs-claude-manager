@@ -1,6 +1,6 @@
 ;;; claude-manager-pipeline-test.el --- End-to-end tests of the manager  -*- lexical-binding: t; -*-
 
-;; T112-T115.  T113 and T114 run the real claude-code.el backend (eat) on
+;; T112-T115.  T113 and T114 run the real terminal backend (eat) on
 ;; test/bin/claude-pipeline-stub, which replays hook events through the real
 ;; bin/claude-manager-hook into a server started by the manager in this Emacs.
 ;; Neither the real `claude' nor any network is ever involved.
@@ -12,7 +12,7 @@
 (require 'subr-x)
 (require 'claude-manager-test-helper)
 (require 'claude-manager-core-test)
-(require 'claude-manager-host-claude-code nil t)
+(require 'claude-manager-host-eat nil t)
 (require 'claude-manager-commands nil t)
 
 (defconst claude-manager-pipeline-test-root
@@ -90,16 +90,18 @@
 ;;; T113 the whole pipeline
 
 (defmacro claude-manager-pipeline-test-with (&rest body)
-  "Run BODY with the real claude-code.el backend pointed at the pipeline stub."
+  "Run BODY with the real eat backend pointed at the pipeline stub."
   (declare (indent 0))
   `(claude-manager-core-test-with
      (let ((claude-manager-backend
-            (claude-manager-host-claude-code-create
+            (claude-manager-host-eat-create
              :program claude-manager-pipeline-test-stub)))
        (should (file-executable-p claude-manager-pipeline-test-stub))
+       (claude-manager-test-kill-terminal-buffers)
        (claude-manager-startup)
        (claude-manager-panel-open)
-       ,@body)))
+       (unwind-protect (progn ,@body)
+         (claude-manager-test-kill-terminal-buffers)))))
 
 (ert-deftest claude-manager-pipeline-follows-hook-events-from-a-real-claude-process ()
   "T113: working, needs-permission, working, done, each within 1 s of the hook returning."
@@ -118,7 +120,7 @@
                                    (4 done "TERMINÓ"))
        do
        (when (= step 4)
-         ;; claude-code.el may have selected the terminal window: the Stop
+         ;; The terminal window may be the selected one: the Stop
          ;; must not find the buffer in the selected window.
          (set-window-buffer (selected-window) (get-buffer-create "*cm-other*")))
        (claude-manager-pipeline-test--touch (format "go-%d" step))
@@ -196,6 +198,27 @@
             (should-not (claude-manager-sessions))
             (should (= 0 events)))
         (advice-remove 'claude-manager-hook-receive 'cm-test-spy)))))
+
+;;; T34 terminal buffer name
+
+(ert-deftest claude-manager-local-session-terminal-buffer-is-named-after-its-directory-and-visit-shows-it ()
+  "T34: a session in proj has the buffer *claude-manager:proj*, and visiting its row shows it."
+  :tags '(:integration)
+  (claude-manager-pipeline-test-with
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (buf (claude-manager-host-buffer (claude-manager-session-handle s))))
+      (should (buffer-live-p buf))
+      (should (equal "*claude-manager:proj*" (buffer-name buf)))
+      (claude-manager-core-test-flush 2)
+      (with-current-buffer (claude-manager-panel-buffer)
+        (goto-char (point-min))
+        (while (and (not (eobp)) (not (equal id (tabulated-list-get-id))))
+          (forward-line 1))
+        (should (equal id (tabulated-list-get-id)))
+        (set-window-buffer (selected-window) (current-buffer))
+        (claude-manager-visit))
+      (should (eq buf (window-buffer (selected-window)))))))
 
 ;;; T115 responsiveness
 
