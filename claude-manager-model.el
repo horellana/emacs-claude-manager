@@ -26,7 +26,8 @@ Tests rebind it to get a deterministic clock.")
   "Abnormal hook run when the panel should redraw.")
 
 (defvar claude-manager-session-event-functions nil
-  "Abnormal hook run with a session and an event when its state changes.")
+  "Abnormal hook run with a SESSION and an EVENT.
+Run when the event changes the session's state or its Claude session id.")
 
 (defun claude-manager-now ()
   "Return the current time as a float, from `claude-manager-clock-function'."
