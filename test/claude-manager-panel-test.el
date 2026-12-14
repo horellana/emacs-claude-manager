@@ -22,7 +22,9 @@
   "Run BODY with an empty registry, a fixed clock and a clean panel."
   (declare (indent 0))
   `(let ((claude-manager--registry (make-hash-table :test 'equal))
-         (claude-manager-redraw-functions nil))
+         (claude-manager-redraw-functions nil)
+         (window-buffer-change-functions (default-value 'window-buffer-change-functions))
+         (window-selection-change-functions (default-value 'window-selection-change-functions)))
      (claude-manager-test-with-clock claude-manager-panel-test--t0
        (unwind-protect (progn ,@body)
          (when-let* ((b (get-buffer "*claude-manager*")))
@@ -65,6 +67,23 @@
 (defun claude-manager-panel-test--fire-tick ()
   (let ((tm claude-manager-panel--tick-timer))
     (apply (timer--function tm) (timer--args tm))))
+
+;; Window-change hooks never run in batch (no redisplay): emulate it.
+(defun claude-manager-panel-test--run-window-change-hooks (buffer)
+  "Run `window-buffer-change-functions' as redisplay would after BUFFER was shown.
+Buffer-local functions of BUFFER get the window, then the global ones the frame."
+  (let ((win (selected-window)))
+    (with-current-buffer buffer
+      (when (local-variable-p 'window-buffer-change-functions)
+        (dolist (fn (buffer-local-value 'window-buffer-change-functions buffer))
+          (unless (eq fn t) (funcall fn win)))))
+    (dolist (fn (default-value 'window-buffer-change-functions))
+      (unless (eq fn t) (funcall fn (window-frame win))))))
+
+(defun claude-manager-panel-test--tick-timer-count ()
+  "Count timers in `timer-list' that run the panel tick."
+  (cl-count-if (lambda (tm) (eq (timer--function tm) #'claude-manager-panel--tick))
+               timer-list))
 
 ;;; Ordering (T75, T76, T77)
 
@@ -341,6 +360,58 @@
     (let ((fn (timer--function claude-manager-panel--tick-timer)))
       (should (= 1 (cl-count-if (lambda (tm) (eq fn (timer--function tm)))
                                 timer-list))))))
+
+;;; Tick starts on window change (T148, T149, T150)
+
+(ert-deftest claude-manager-panel-tick-timer-starts-when-switch-to-buffer-shows-the-panel ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "a" 'working 10)
+    (claude-manager-panel-open)
+    (claude-manager-panel-test--hide)
+    (should-not (claude-manager-panel-test--timer-live-p))
+    (switch-to-buffer (claude-manager-panel-buffer))
+    (claude-manager-panel-test--run-window-change-hooks (claude-manager-panel-buffer))
+    (should (claude-manager-panel-test--timer-live-p))
+    (should (equal 1 (timer--repeat-delay claude-manager-panel--tick-timer)))))
+
+(ert-deftest claude-manager-panel-window-change-to-another-buffer-starts-no-timer-while-hidden ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-open)
+    (claude-manager-panel-test--hide)
+    (should-not (claude-manager-panel-test--timer-live-p))
+    (switch-to-buffer (get-buffer-create "*cm-other*"))
+    (claude-manager-panel-test--run-window-change-hooks (get-buffer "*cm-other*"))
+    (should-not (claude-manager-panel-test--timer-live-p))
+    (should (= 0 (claude-manager-panel-test--tick-timer-count)))))
+
+(ert-deftest claude-manager-panel-window-change-without-a-panel-buffer-does-nothing ()
+  (claude-manager-panel-test--with
+    (should-not (get-buffer "*claude-manager*"))
+    (switch-to-buffer (get-buffer-create "*cm-other*"))
+    (claude-manager-panel-test--run-window-change-hooks (get-buffer "*cm-other*"))
+    (should-not (get-buffer "*claude-manager*"))
+    (should (= 0 (claude-manager-panel-test--tick-timer-count)))))
+
+(ert-deftest claude-manager-panel-window-change-after-the-panel-was-killed-neither-errors-nor-recreates-it ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-open)
+    (claude-manager-panel-test--show)
+    (claude-manager-panel-test--hide)
+    (kill-buffer (claude-manager-panel-buffer))
+    (switch-to-buffer (get-buffer-create "*cm-other*"))
+    (claude-manager-panel-test--run-window-change-hooks (get-buffer "*cm-other*"))
+    (should-not (get-buffer "*claude-manager*"))
+    (should (= 0 (claude-manager-panel-test--tick-timer-count)))))
+
+(ert-deftest claude-manager-panel-repeated-window-changes-keep-exactly-one-tick-timer ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-open)
+    (claude-manager-panel-test--hide)
+    (switch-to-buffer (claude-manager-panel-buffer))
+    (dotimes (_ 3)
+      (claude-manager-panel-test--run-window-change-hooks (claude-manager-panel-buffer)))
+    (should (claude-manager-panel-test--timer-live-p))
+    (should (= 1 (claude-manager-panel-test--tick-timer-count)))))
 
 ;;; Mode and buffer (T85)
 

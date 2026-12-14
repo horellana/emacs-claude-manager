@@ -112,6 +112,10 @@
       (claude-manager-panel-refresh)
     (claude-manager-panel--cancel-timer)))
 
+(defun claude-manager-panel--on-window-change (_window-or-frame)
+  "Start the tick timer when the panel became visible; never create it."
+  (claude-manager-panel--sync-timer))
+
 (define-derived-mode claude-manager-panel-mode tabulated-list-mode "Claude"
   "Major mode listing the Claude Code sessions managed from Emacs."
   (setq tabulated-list-format [("Estado" 12 nil) ("Nombre" 30 nil)
@@ -120,7 +124,9 @@
         tabulated-list-sort-key nil
         tabulated-list-entries #'claude-manager-panel--entries)
   (tabulated-list-init-header)
-  (add-hook 'kill-buffer-hook #'claude-manager-panel--cancel-timer nil t))
+  (add-hook 'kill-buffer-hook #'claude-manager-panel--cancel-timer nil t)
+  (add-hook 'window-buffer-change-functions
+            #'claude-manager-panel--on-window-change nil t))
 
 (defun claude-manager-panel-buffer ()
   "Return the live panel buffer, or nil."
