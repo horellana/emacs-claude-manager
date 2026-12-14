@@ -225,11 +225,16 @@ password that PASSWORD (non-nil: one is waiting) is fetched by."
       nil
       (list
        (format "sock=%s" (funcall q socket))
-       "p=$PPID"
+       ;; sh may not lead its group nor be a child of the ssh server (a login
+       ;; shell that does not exec): watch the parent of the group leader.
+       "g=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')"
+       "case $g in ''|*[!0-9]*) g=$$ ;; esac"
+       "p=$(ps -o ppid= -p \"$g\" 2>/dev/null | tr -d ' ')"
+       "case $p in ''|*[!0-9]*) p=$PPID ;; esac"
        ;; The watcher: when the ssh server process is gone, end the group.
        (concat "( trap 'kill $s 2>/dev/null; exit 0' TERM; "
                "while kill -0 \"$p\" 2>/dev/null; do sleep 5 & s=$!; wait \"$s\"; done; "
-               "rm -f \"$sock\"; trap '' HUP; kill -HUP -$$; sleep 5; kill -KILL -$$ ) &")
+               "rm -f \"$sock\"; trap '' HUP; kill -HUP -$g; sleep 5; kill -KILL -$g ) &")
        "w=$!"
        "trap 'kill \"$w\" 2>/dev/null; rm -f \"$sock\"' EXIT"
        (cond
@@ -344,7 +349,7 @@ the grace period after the kill is over; PRE then still names the orphan."
     (while (and (plist-get pre :orphan) killed
                 (< (float-time) (+ killed claude-manager-core--kill-grace)))
       (sleep-for 1)
-      (setq pre (claude-manager-remote--preflight remote claude-id t)))
+      (setq pre (claude-manager-remote--preflight remote claude-id t (claude-manager-session-id session))))
     pre))
 
 (defun claude-manager-core--resume-remote (session claude-id)
@@ -356,7 +361,7 @@ agrees."
          (host (plist-get remote :host))
          (pre (claude-manager-core--await-remote-end
                session remote claude-id
-               (claude-manager-remote--preflight remote claude-id t)))
+               (claude-manager-remote--preflight remote claude-id t (claude-manager-session-id session))))
          (password (claude-manager-core--keychain-password remote pre))
          (pgid (plist-get pre :orphan)))
     (when pgid
