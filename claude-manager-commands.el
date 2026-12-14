@@ -1,0 +1,144 @@
+;;; claude-manager-commands.el --- Panel commands  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; The interactive entry point, the commands bound in the panel and the
+;; transient menu.  Each command that needs a session takes the id of the row
+;; under point before it asks anything, so redraws while the user answers
+;; cannot change its target.
+
+;;; Code:
+
+(require 'subr-x)
+(require 'tabulated-list)
+(require 'transient)
+(require 'claude-manager-model)
+(require 'claude-manager-host)
+(require 'claude-manager-naming)
+(require 'claude-manager-panel)
+(require 'claude-manager-core)
+
+(defun claude-manager--read-directory ()
+  "Ask for the directory where the new session starts."
+  (read-directory-name "Claude session directory: " nil nil t))
+
+(defun claude-manager--read-name (session)
+  "Ask for a new manual name for SESSION; empty clears it."
+  (read-string "Session name (empty for automatic): "
+               (claude-manager-session-name session)))
+
+(defun claude-manager--read-tags (session)
+  "Ask for the new list of tags of SESSION."
+  (split-string
+   (read-string "Tags (separated by spaces): "
+                (string-join (claude-manager-session-tags session) " "))
+   " " t))
+
+(defun claude-manager--confirm (prompt)
+  "Return non-nil if the user answers yes to PROMPT."
+  (y-or-n-p prompt))
+
+(defun claude-manager--row-id ()
+  "Return the id of the session on the current line, or signal `user-error'."
+  (or (tabulated-list-get-id) (user-error "No session on this line")))
+
+(defun claude-manager--row-session ()
+  "Return the session on the current line, or signal `user-error'."
+  (claude-manager-core--session (claude-manager--row-id)))
+
+;;;###autoload
+(defun claude-manager ()
+  "Open the panel of Claude Code sessions."
+  (interactive)
+  (claude-manager-startup)
+  (pop-to-buffer-same-window (claude-manager-panel-open)))
+
+(defun claude-manager-refresh ()
+  "Redraw the panel."
+  (interactive)
+  (claude-manager-panel-refresh))
+
+(defun claude-manager-visit ()
+  "Show the terminal buffer of the session on this line."
+  (interactive)
+  (let* ((session (claude-manager--row-session))
+         (handle (claude-manager-session-handle session))
+         (buffer (and handle (claude-manager-host-buffer handle))))
+    (unless buffer
+      (user-error "Session is dead; resume it with R"))
+    (switch-to-buffer buffer)))
+
+(defun claude-manager-create-session ()
+  "Start a new session in a directory read from the user."
+  (interactive)
+  (claude-manager-create (claude-manager--read-directory)))
+
+(defun claude-manager-rename-session ()
+  "Rename the session on this line; an empty name restores the automatic one."
+  (interactive)
+  (let* ((session (claude-manager--row-session))
+         (id (claude-manager-session-id session)))
+    (claude-manager-rename id (claude-manager--read-name session))))
+
+(defun claude-manager-edit-tags ()
+  "Replace the tags of the session on this line."
+  (interactive)
+  (let* ((session (claude-manager--row-session))
+         (id (claude-manager-session-id session)))
+    (claude-manager-set-tags id (claude-manager--read-tags session))))
+
+(defun claude-manager-kill-session ()
+  "Terminate the session on this line after confirming."
+  (interactive)
+  (let* ((session (claude-manager--row-session))
+         (id (claude-manager-session-id session)))
+    (unless (claude-manager-core--live-p session)
+      (user-error "Session is not running"))
+    (when (and (claude-manager--confirm "Kill this Claude session? ")
+               ;; It may have ended while the question was open.
+               (claude-manager-core--live-p session))
+      (claude-manager-kill id))))
+
+(defun claude-manager-forget-session ()
+  "Forget the dead session on this line after confirming."
+  (interactive)
+  (let* ((session (claude-manager--row-session))
+         (id (claude-manager-session-id session)))
+    (when (claude-manager-core--live-p session)
+      (user-error "Session is still running; kill it first"))
+    (when (claude-manager--confirm "Forget this Claude session? ")
+      (claude-manager-forget id))))
+
+(defun claude-manager-resume-session ()
+  "Relaunch the dead session on this line."
+  (interactive)
+  (claude-manager-resume (claude-manager--row-id)))
+
+(transient-define-prefix claude-manager-dispatch ()
+  "Menu of the Claude session panel."
+  [["Session"
+    ("RET" "Open" claude-manager-visit)
+    ("c" "Create" claude-manager-create-session)
+    ("R" "Resume" claude-manager-resume-session)
+    ("k" "Kill" claude-manager-kill-session)
+    ("x" "Forget" claude-manager-forget-session)]
+   ["Edit"
+    ("r" "Rename" claude-manager-rename-session)
+    ("t" "Tags" claude-manager-edit-tags)
+    ("g" "Refresh" claude-manager-refresh)]])
+
+(let ((map claude-manager-panel-mode-map))
+  (define-key map (kbd "RET") #'claude-manager-visit)
+  (define-key map (kbd "c") #'claude-manager-create-session)
+  (define-key map (kbd "r") #'claude-manager-rename-session)
+  (define-key map (kbd "t") #'claude-manager-edit-tags)
+  (define-key map (kbd "k") #'claude-manager-kill-session)
+  (define-key map (kbd "x") #'claude-manager-forget-session)
+  (define-key map (kbd "R") #'claude-manager-resume-session)
+  (define-key map (kbd "g") #'claude-manager-refresh)
+  (define-key map (kbd "n") #'next-line)
+  (define-key map (kbd "p") #'previous-line)
+  (define-key map (kbd "?") #'claude-manager-dispatch))
+
+(provide 'claude-manager-commands)
+;;; claude-manager-commands.el ends here

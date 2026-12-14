@@ -81,5 +81,9 @@
     ;; The sentinel still fires for a process that already died.
     (push fn (claude-manager-host-claude-code-handle-on-exit-fns h))))
 
+(defvar claude-manager-default-backend-function)
+(setq claude-manager-default-backend-function
+      #'claude-manager-host-claude-code-create)
+
 (provide 'claude-manager-host-claude-code)
 ;;; claude-manager-host-claude-code.el ends here

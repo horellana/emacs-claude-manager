@@ -67,11 +67,13 @@ Return nil for anything but a JSON object whose `hook_event_name' and
          (name (alist-get 'hook_event_name obj))
          (sid (alist-get 'session_id obj))
          (type (alist-get 'notification_type obj))
-         (reason (alist-get 'reason obj)))
+         (reason (alist-get 'reason obj))
+         (path (alist-get 'transcript_path obj)))
     (and (stringp name) (stringp sid)
          (list :name name :session-id sid
                :notification-type (and (stringp type) type)
-               :reason (and (stringp reason) reason)))))
+               :reason (and (stringp reason) reason)
+               :transcript-path (and (stringp path) path)))))
 
 (defun claude-manager-hook-receive (id base64)
   "Handle a hook event for the session with Emacs-side ID.
