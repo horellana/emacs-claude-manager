@@ -380,5 +380,343 @@ which would deliver if the script fell back to looking them up."
           (claude-manager-test-settle 0.4)
           (should (null claude-manager-hook-test-captured)))))))
 
+;;; T21-T31: `--nc' mode (delivery with nc, no emacsclient)
+;;
+;; claude-manager-hook ID SOCKET --nc JQ BASE64 TIMEOUT NC
+;; The request sent to the server is
+;;   -nowait -eval (claude-manager-hook-receive&_"ID"&_"B64") <newline>
+;; (design D5).  The trailing space matters: see T28.
+
+(defun claude-manager-hook-test--nc-programs ()
+  "Return the real (JQ BASE64 TIMEOUT NC) paths."
+  (mapcar (lambda (n) (or (executable-find n) (error "Test setup: no %s" n)))
+          '("jq" "base64" "timeout" "nc")))
+
+(defun claude-manager-hook-test-run-nc (id socket programs stdin &optional env)
+  "Run the script as ID SOCKET --nc PROGRAMS... feeding STDIN."
+  (claude-manager-hook-test-run claude-manager-hook-test-script
+                                (append (list id socket "--nc") programs)
+                                stdin env))
+
+(defun claude-manager-hook-test--deliver-nc-once (socket)
+  "Run the script in `--nc' mode with the stop fixture; assert it was delivered."
+  (claude-manager-hook-test-should-be-silent
+   (claude-manager-hook-test-run-nc
+    claude-manager-hook-test-id socket (claude-manager-hook-test--nc-programs)
+    (claude-manager-test-fixture "stop")))
+  (should (claude-manager-hook-test-wait-captured))
+  (should (equal claude-manager-hook-test-id
+                 (car (car claude-manager-hook-test-captured)))))
+
+(defun claude-manager-hook-test--make-spy-nc (log)
+  "Make an executable `nc' that records its args and stdin under LOG, then runs the real nc.
+Return its path.  Files: LOG.args (one line, the arguments), LOG.in (stdin)."
+  (let ((spy (expand-file-name "spy-nc" claude-manager-test-root)))
+    (with-temp-file spy
+      (insert (format "#!/bin/sh\nprintf '%%s\\n' \"$*\" > %s.args\ncat > %s.in\nexec %s \"$@\" < %s.in\n"
+                      (shell-quote-argument log) (shell-quote-argument log)
+                      (shell-quote-argument (executable-find "nc"))
+                      (shell-quote-argument log))))
+    (set-file-modes spy #o755)
+    spy))
+
+(defun claude-manager-hook-test--file-string (file)
+  "Return the contents of FILE, or nil if it does not exist."
+  (when (file-exists-p file)
+    (with-temp-buffer (insert-file-contents-literally file) (buffer-string))))
+
+(defun claude-manager-hook-test--assert-nc-attempted-silently (socket)
+  "Run `--nc' mode towards SOCKET (unusable) with a spy nc.
+Assert the script is silent and fast, and that nc was really started with
+`-U SOCKET' and the exact request on stdin."
+  (let* ((log (expand-file-name "spy" claude-manager-test-root))
+         (spy (claude-manager-hook-test--make-spy-nc log))
+         (programs (append (butlast (claude-manager-hook-test--nc-programs)) (list spy)))
+         (raw (claude-manager-test-fixture "stop")))
+    (claude-manager-hook-test-should-be-silent
+     (claude-manager-hook-test-run-nc claude-manager-hook-test-id socket programs raw))
+    (claude-manager-test-wait-until
+     (lambda ()
+       (let ((in (claude-manager-hook-test--file-string (concat log ".in"))))
+         (and in (string-suffix-p "\n" in)
+              (claude-manager-hook-test--file-string (concat log ".args"))))))
+    (should (equal (format "-U %s\n" socket)
+                   (claude-manager-hook-test--file-string (concat log ".args"))))
+    (let ((request (claude-manager-hook-test--file-string (concat log ".in"))))
+      (should (string-match
+               (format "\\`-nowait -eval (claude-manager-hook-receive&_\"%s\"&_\"\\([A-Za-z0-9+/=]+\\)\") \n\\'"
+                       claude-manager-hook-test-id)
+               request))
+      (should (equal (claude-manager-hook-test-slim raw)
+                     (claude-manager-hook-test-slim
+                      (base64-decode-string (match-string 1 request))))))))
+
+;;; T21
+
+(ert-deftest claude-manager-hook-script-nc-mode-delivers-every-fixture-slimmed-to-this-emacs ()
+  "T21: with --nc, each real payload reaches the receiver with its EMACS-ID and only the kept fields."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (let ((names (directory-files claude-manager-test-fixtures-dir nil "\\.json\\'")))
+        (should (>= (length names) 10))
+        (dolist (name names)
+          (ert-info (name)
+            (claude-manager-hook-test-capturing
+              (let* ((raw (claude-manager-hook-test-read-fixture-bytes name))
+                     (res (claude-manager-hook-test-run-nc
+                           claude-manager-hook-test-id socket
+                           (claude-manager-hook-test--nc-programs) raw)))
+                (claude-manager-hook-test-should-be-silent res)
+                (should (claude-manager-hook-test-wait-captured))
+                (claude-manager-test-settle 0.1)
+                (should (= 1 (length claude-manager-hook-test-captured)))
+                (let ((got (car claude-manager-hook-test-captured)))
+                  (should (equal claude-manager-hook-test-id (car got)))
+                  (should (equal (claude-manager-hook-test-slim
+                                  (decode-coding-string raw 'utf-8))
+                                 (claude-manager-hook-test-slim (cdr got)))))))))))))
+
+;;; T22 / T23
+
+(ert-deftest claude-manager-hook-script-nc-mode-is-silent-and-fast-without-a-socket ()
+  "T22: no server: exit 0, no output, under 1 s, no socket created; nc was still tried with the exact request."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((socket (expand-file-name "none" (claude-manager-test-make-socket-dir))))
+      (claude-manager-hook-test--assert-nc-attempted-silently socket)
+      (should-not (file-exists-p socket)))))
+
+(ert-deftest claude-manager-hook-script-nc-mode-is-silent-and-fast-with-a-stale-socket ()
+  "T23: a socket file nobody listens on behaves like no socket; nc was still tried."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((socket (expand-file-name "stale" (claude-manager-test-make-socket-dir))))
+      (claude-manager-hook-test-stale-socket socket)
+      (claude-manager-hook-test--assert-nc-attempted-silently socket))))
+
+;;; T24
+
+(ert-deftest claude-manager-hook-script-nc-mode-delivers-hostile-field-values-verbatim-without-executing-them ()
+  "T24: quotes, &, spaces, $(...), backticks, newlines, Lisp and non-ASCII stay data through nc."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (let* ((victim (expand-file-name "X" claude-manager-test-root))
+             (nasty (concat "a\"b\\c)d & e&_f \n$(touch " victim ")`touch " victim "`"
+                            "(setq claude-manager-test-pwned t) ñandú 日本語 ✓"))
+             (payload (json-serialize
+                       `((hook_event_name . "Notification")
+                         (session_id . ,nasty)
+                         (notification_type . ,nasty)
+                         (reason . ,nasty)
+                         (transcript_path . ,nasty))))
+             (default-directory claude-manager-test-root))
+        (makunbound 'claude-manager-test-pwned)
+        (claude-manager-hook-test-capturing
+          (let ((res (claude-manager-hook-test-run-nc
+                      claude-manager-hook-test-id socket
+                      (claude-manager-hook-test--nc-programs) payload)))
+            (claude-manager-hook-test-should-be-silent res)
+            (should (claude-manager-hook-test-wait-captured))
+            (claude-manager-test-settle 0.2)
+            (should (= 1 (length claude-manager-hook-test-captured)))
+            (let ((got (json-parse-string
+                        (cdr (car claude-manager-hook-test-captured))
+                        :object-type 'alist)))
+              (dolist (k '(session_id notification_type reason transcript_path))
+                (should (equal nasty (alist-get k got)))))))
+        (should-not (file-exists-p victim))
+        (should-not (boundp 'claude-manager-test-pwned))))))
+
+;;; T25
+
+(ert-deftest claude-manager-hook-script-nc-mode-ignores-an-invalid-emacs-id-silently ()
+  "T25: a non-UUID EMACS-ID delivers nothing in --nc mode (a valid ID does, as control)."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (claude-manager-hook-test-capturing
+        (claude-manager-hook-test--deliver-nc-once socket)
+        (should (= 1 (length claude-manager-hook-test-captured)))
+        (dolist (bad '("not-a-uuid" "" "(kill-emacs)" "\"))(kill-emacs"
+                      "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab\""))
+          (ert-info (bad)
+            (claude-manager-hook-test-should-be-silent
+             (claude-manager-hook-test-run-nc
+              bad socket (claude-manager-hook-test--nc-programs)
+              (claude-manager-test-fixture "stop")))))
+        (claude-manager-test-settle 0.4)
+        (should (= 1 (length claude-manager-hook-test-captured)))))))
+
+;;; T26
+
+(ert-deftest claude-manager-hook-script-nc-mode-gives-up-silently-when-a-program-is-unusable ()
+  "T26: any of jq/base64/timeout/nc missing or not executable: silent, nothing delivered, no PATH fallback.
+The PATH holds the real programs, which would deliver if the script looked them up."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (let* ((real (claude-manager-hook-test--nc-programs))
+             (plain (expand-file-name "not-executable" claude-manager-test-root))
+             (path (claude-manager-hook-test--path-dir
+                    '("tr" "jq" "base64" "timeout" "nc" "emacsclient"))))
+        (with-temp-file plain (insert "#!/bin/sh\nexit 0\n"))
+        (set-file-modes plain #o644)
+        (claude-manager-hook-test-capturing
+          ;; Control: the same call with all four real programs delivers.
+          (claude-manager-hook-test-should-be-silent
+           (claude-manager-hook-test-run-script-with-programs
+            claude-manager-hook-test-id socket (cons "--nc" real)
+            (claude-manager-test-fixture "stop") path))
+          (should (claude-manager-hook-test-wait-captured))
+          (claude-manager-test-settle 0.2)
+          (should (= 1 (length claude-manager-hook-test-captured)))
+          (dotimes (pos 4)
+            (dolist (bad (list (expand-file-name "no-such-program" claude-manager-test-root)
+                               plain))
+              (ert-info ((format "position %d, %s" pos (file-name-nondirectory bad)))
+                (let ((programs (copy-sequence real)))
+                  (setf (nth pos programs) bad)
+                  (claude-manager-hook-test-should-be-silent
+                   (claude-manager-hook-test-run-script-with-programs
+                    claude-manager-hook-test-id socket (cons "--nc" programs)
+                    (claude-manager-test-fixture "stop") path))))))
+          (claude-manager-test-settle 0.4)
+          (should (= 1 (length claude-manager-hook-test-captured))))))))
+
+;;; T27
+
+(ert-deftest claude-manager-hook-script-nc-mode-gives-up-silently-with-too-few-paths ()
+  "T27: --nc with fewer than four program paths: silent, nothing delivered (four paths do, as control)."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (claude-manager-hook-test-capturing
+        (claude-manager-hook-test--deliver-nc-once socket)
+        (let ((real (claude-manager-hook-test--nc-programs)))
+          (dotimes (n 4)
+            (ert-info ((format "%d paths" n))
+              (claude-manager-hook-test-should-be-silent
+               (claude-manager-hook-test-run-nc
+                claude-manager-hook-test-id socket (seq-take real n)
+                (claude-manager-test-fixture "stop"))))))
+        (claude-manager-test-settle 0.4)
+        (should (= 1 (length claude-manager-hook-test-captured)))))))
+
+;;; T28
+
+(defun claude-manager-hook-test--send-raw (socket request)
+  "Send REQUEST to SOCKET with the real nc, as a process; return it."
+  (let ((proc (make-process :name "raw-nc" :buffer nil :noquery t
+                            :connection-type 'pipe
+                            :command (list (executable-find "nc") "-U" socket))))
+    (process-send-string proc request)
+    proc))
+
+(ert-deftest claude-manager-hook-script-nc-protocol-needs-the-trailing-space-after-the-form ()
+  "T28: pins the server.el protocol of D5: the request without the space after the form is discarded; with it, delivered."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (let* ((b64 (base64-encode-string "{\"hook_event_name\":\"Stop\"}" t))
+             (form (format "(claude-manager-hook-receive&_\"%s\"&_\"%s\")"
+                           claude-manager-hook-test-id b64))
+             procs)
+        (unwind-protect
+            (claude-manager-hook-test-capturing
+              (push (claude-manager-hook-test--send-raw
+                     socket (concat "-nowait -eval " form "\n"))
+                    procs)
+              (claude-manager-test-settle 0.6)
+              (should (null claude-manager-hook-test-captured))
+              (push (claude-manager-hook-test--send-raw
+                     socket (concat "-nowait -eval " form " \n"))
+                    procs)
+              (should (claude-manager-hook-test-wait-captured))
+              (claude-manager-test-settle 0.2)
+              (should (= 1 (length claude-manager-hook-test-captured)))
+              (should (equal claude-manager-hook-test-id
+                             (car (car claude-manager-hook-test-captured)))))
+          (dolist (p procs) (ignore-errors (delete-process p)))
+          ;; The discarded request leaves its connection open as a server
+          ;; client; drop it so the next server start does not ask about it.
+          (mapc #'server-delete-client (copy-sequence server-clients)))))))
+
+;;; T29
+
+(defun claude-manager-hook-test--nc-processes-p (socket)
+  "Non-nil if some process still has `-U SOCKET' in its command line."
+  (eql 0 (call-process "pgrep" nil nil nil "-f" "--" (concat "-U " socket))))
+
+(ert-deftest claude-manager-hook-script-nc-mode-returns-fast-while-emacs-is-busy-and-leaves-no-nc-behind ()
+  "T29: Emacs cannot serve during the call; the script returns under 1 s, the event arrives once later, no nc/timeout remains about 2 s after."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (claude-manager-hook-test-capturing
+        (let ((res (claude-manager-hook-test-run-nc
+                    claude-manager-hook-test-id socket
+                    (claude-manager-hook-test--nc-programs)
+                    (claude-manager-test-fixture "stop"))))
+          (claude-manager-hook-test-should-be-silent res)
+          (should (null claude-manager-hook-test-captured))
+          (should (claude-manager-hook-test-wait-captured))
+          (should (equal claude-manager-hook-test-id
+                         (car (car claude-manager-hook-test-captured))))
+          (claude-manager-test-settle 2.0)
+          (should (= 1 (length claude-manager-hook-test-captured)))
+          (should-not (claude-manager-hook-test--nc-processes-p socket)))))))
+
+;;; T30
+
+(ert-deftest claude-manager-hook-script-nc-mode-delivers-slim-fields-of-huge-payloads ()
+  "T30: a 1 MiB tool_response and a 512 KiB tool_input do not stop delivery through nc."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (dolist (case `(("PostToolUse" tool_response ,(make-string (* 1024 1024) ?x))
+                      ("PreToolUse" tool_input
+                       ((command . ,(make-string (* 512 1024) ?y))))))
+        (ert-info ((car case))
+          (claude-manager-hook-test-capturing
+            (let* ((payload (json-serialize
+                             `((hook_event_name . ,(car case))
+                               (session_id . "s-1")
+                               (transcript_path . "/t/s-1.jsonl")
+                               (,(nth 1 case) . ,(nth 2 case)))))
+                   (res (claude-manager-hook-test-run-nc
+                         claude-manager-hook-test-id socket
+                         (claude-manager-hook-test--nc-programs) payload)))
+              (claude-manager-hook-test-should-be-silent res)
+              (should (claude-manager-hook-test-wait-captured))
+              (let ((got (json-parse-string
+                          (cdr (car claude-manager-hook-test-captured))
+                          :object-type 'alist)))
+                (should (equal (car case) (alist-get 'hook_event_name got)))
+                (should (equal "s-1" (alist-get 'session_id got)))
+                (should (equal "/t/s-1.jsonl" (alist-get 'transcript_path got)))
+                (should-not (assq 'tool_response got))
+                (should-not (assq 'tool_input got))))))))))
+
+;;; T31
+
+(ert-deftest claude-manager-hook-script-nc-mode-delivers-without-emacsclient-on-path ()
+  "T31: the remote has no emacsclient (nor Emacs): --nc still delivers."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (let ((path (claude-manager-hook-test--path-dir '("tr"))))
+        (should-not (file-exists-p (expand-file-name "emacsclient" path)))
+        (claude-manager-hook-test-capturing
+          (claude-manager-hook-test-should-be-silent
+           (claude-manager-hook-test-run-script-with-programs
+            claude-manager-hook-test-id socket
+            (cons "--nc" (claude-manager-hook-test--nc-programs))
+            (claude-manager-test-fixture "stop") path))
+          (should (claude-manager-hook-test-wait-captured))
+          (should (equal claude-manager-hook-test-id
+                         (car (car claude-manager-hook-test-captured)))))))))
+
 (provide 'claude-manager-hook-script-test)
 ;;; claude-manager-hook-script-test.el ends here

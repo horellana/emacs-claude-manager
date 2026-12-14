@@ -77,8 +77,11 @@
     (mapcar
      (lambda (s)
        (list (claude-manager-session-id s)
-             (vector (claude-manager-panel-state-label
-                      (claude-manager-session-state s))
+             (vector (if (and (eq (claude-manager-session-state s) 'dead)
+                              (claude-manager-session-lost-connection s))
+                         "MUERTA (conexión)"
+                       (claude-manager-panel-state-label
+                        (claude-manager-session-state s)))
                      (or (funcall claude-manager-panel-name-function s) "")
                      (string-join (claude-manager-session-tags s) " ")
                      (claude-manager-panel-format-elapsed

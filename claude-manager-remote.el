@@ -1,0 +1,425 @@
+;;; claude-manager-remote.el --- Claude sessions on hosts reached over ssh  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Everything specific to remote (ssh) sessions that is not the launch itself:
+;; parsing of TRAMP-style directory names (strings only: no TRAMP connection is
+;; ever opened), POSIX quoting for the remote shell, the one-call preflight of
+;; a host, the `--settings' JSON of a remote session, the asynchronous read of
+;; a remote transcript title and the one-shot hand-off of the keychain password.
+;;
+;; Remote commands are always run as `$SHELL -lc "/bin/sh -c SCRIPT"': the
+;; login shell gives the PATH of an interactive login and `sh' gives a known
+;; syntax whatever the user's shell is.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+(require 'tramp)
+(require 'claude-manager-hooks)
+(require 'claude-manager-naming)
+
+(defcustom claude-manager-ssh-program "ssh"
+  "Program run to reach remote hosts."
+  :type 'string
+  :group 'claude-manager)
+
+(defcustom claude-manager-remote-term "xterm-256color"
+  "Value of TERM for `claude' on a remote host.
+The remote host does not have the terminfo entry of the local terminal."
+  :type 'string
+  :group 'claude-manager)
+
+(defconst claude-manager-remote--connect-timeout 5
+  "Seconds ssh waits for the connection (`ConnectTimeout').")
+
+(defconst claude-manager-remote--preflight-timeout 10
+  "Seconds a synchronous remote call may take in total.")
+
+(defconst claude-manager-remote--title-timeout 15
+  "Seconds after which an asynchronous title read is killed.")
+
+(defconst claude-manager-remote--password-lifetime 120
+  "Seconds a registered password waits to be collected before it is dropped.")
+
+(defconst claude-manager-remote--id-regexp
+  "\\`[0-9a-fA-F]\\{8\\}-[0-9a-fA-F]\\{4\\}-[0-9a-fA-F]\\{4\\}-[0-9a-fA-F]\\{4\\}-[0-9a-fA-F]\\{12\\}\\'"
+  "Shape of a conversation id.")
+
+;;; Parsing and quoting
+
+(defun claude-manager-remote--check-word (what value regexp)
+  "Signal a `user-error' unless string VALUE (a WHAT) matches REGEXP."
+  (unless (and (stringp value) (string-match-p regexp value))
+    (user-error "Valor no válido para %s: %S" what value)))
+
+(defun claude-manager-remote--parse (path)
+  "Return nil when PATH is local, else its parts as a plist.
+The plist is (:user :host :port :path).  Signal a `user-error' for a method
+other than ssh and for multi-hop paths.  Nothing is started or connected."
+  (when (and (stringp path) (tramp-tramp-file-p path))
+    (let* ((vec (tramp-dissect-file-name path))
+           (method (tramp-file-name-method vec))
+           (hop (tramp-file-name-hop vec)))
+      (when hop
+        (user-error "No se admiten rutas con varios saltos: %s" path))
+      (unless (equal method "ssh")
+        (user-error "Método remoto no admitido: %s (solo ssh)" method))
+      (let ((user (tramp-file-name-user vec))
+            (host (tramp-file-name-host vec))
+            (port (tramp-file-name-port vec)))
+        (when (and user (string-empty-p user)) (setq user nil))
+        (when (and port (string-empty-p (format "%s" port))) (setq port nil))
+        (claude-manager-remote--check-endpoint user host port)
+        (list :user user :host host
+              :port (and port (format "%s" port))
+              :path (tramp-file-name-localname vec))))))
+
+(defun claude-manager-remote--check-endpoint (user host port)
+  "Validate USER, HOST and PORT, so none can be taken for an ssh option."
+  (claude-manager-remote--check-word "host" host
+                                     "\\`[A-Za-z0-9][A-Za-z0-9._:%-]*\\'")
+  (when user
+    (claude-manager-remote--check-word "usuario" user
+                                       "\\`[A-Za-z0-9_][A-Za-z0-9._-]*\\'"))
+  (when port
+    (claude-manager-remote--check-word "puerto" (format "%s" port)
+                                       "\\`[0-9]+\\'")))
+
+(defun claude-manager-remote--quote (string)
+  "Return STRING quoted for a POSIX shell with single quotes."
+  (concat "'" (replace-regexp-in-string "'" "'\\''" string t t) "'"))
+
+(defun claude-manager-remote--parse-output (output)
+  "Return the alist (KEY . VALUE) of the `key=value' lines of OUTPUT.
+Lines that are not of that form are skipped.  When a key repeats, the last
+one comes first, so `alist-get' finds it."
+  (let (result)
+    (dolist (line (split-string output "\n"))
+      (when (string-match "\\`\\([A-Za-z0-9_]+\\)=" line)
+        (push (cons (match-string 1 line) (substring line (match-end 0)))
+              result)))
+    result))
+
+;;; Running ssh
+
+(defun claude-manager-remote--ssh-args (remote)
+  "Return the program and options that precede the command for REMOTE."
+  (let ((user (plist-get remote :user))
+        (host (plist-get remote :host))
+        (port (plist-get remote :port)))
+    (claude-manager-remote--check-endpoint
+     user host (and port (format "%s" port)))
+    (append (list claude-manager-ssh-program
+                  "-o" "BatchMode=yes"
+                  "-o" (format "ConnectTimeout=%d"
+                               claude-manager-remote--connect-timeout))
+            (and port (list "-p" (format "%s" port)))
+            (and user (list "-l" user))
+            (list host "--"))))
+
+(defun claude-manager-remote--login-command (script)
+  "Return the remote command line that runs sh SCRIPT under the login PATH."
+  (format "$SHELL -lc %s"
+          (claude-manager-remote--quote
+           (format "exec /bin/sh -c %s" (claude-manager-remote--quote script)))))
+
+(defun claude-manager-remote--run (remote command &optional input)
+  "Run COMMAND on REMOTE through ssh and wait at most 10 seconds.
+INPUT, when non-nil, is sent on stdin.  Return (EXIT STDOUT STDERR), where
+EXIT is nil when the call timed out and the process was killed."
+  (let* ((out (generate-new-buffer " *claude-manager-remote*"))
+         (err (generate-new-buffer " *claude-manager-remote-err*"))
+         (coding 'utf-8)
+         proc exit)
+    (unwind-protect
+        (let ((deadline (+ (float-time)
+                           claude-manager-remote--preflight-timeout)))
+          (setq proc (make-process
+                      :name "claude-manager-ssh"
+                      :buffer out :stderr err
+                      :command (append (claude-manager-remote--ssh-args remote)
+                                       (list command))
+                      :connection-type 'pipe :noquery t
+                      :coding (cons coding coding)))
+          (when-let* ((errproc (get-buffer-process err)))
+            (set-process-query-on-exit-flag errproc nil))
+          (ignore-errors
+            (when input (process-send-string proc input))
+            (process-send-eof proc))
+          (while (and (process-live-p proc) (< (float-time) deadline))
+            (accept-process-output proc 0.1))
+          (if (process-live-p proc)
+              (delete-process proc)
+            (accept-process-output proc 0.05)
+            (setq exit (process-exit-status proc)))
+          (list exit
+                (with-current-buffer out (buffer-string))
+                (with-current-buffer err (buffer-string))))
+      (when (and proc (process-live-p proc)) (delete-process proc))
+      (when-let* ((errproc (get-buffer-process err))) (delete-process errproc))
+      (kill-buffer out)
+      (kill-buffer err))))
+
+;;; Preflight
+
+(defconst claude-manager-remote--preflight-script
+  (mapconcat
+   #'identity
+   '("case $dir in"
+     "  '') dir=$HOME ;;"
+     "  '~') dir=$HOME ;;"
+     "  '~/'*) dir=$HOME/${dir#??} ;;"
+     "esac"
+     "os=$(uname -s 2>/dev/null)"
+     "echo \"os=$os\""
+     "for p in claude jq base64 timeout nc security; do"
+     "  v=$(command -v \"$p\" 2>/dev/null)"
+     "  case $v in /*) echo \"$p=$v\" ;; esac"
+     "done"
+     "if [ -n \"$(command -v nc 2>/dev/null)\" ]; then"
+     "  nc -h 2>&1 </dev/null | grep -q '\\[-[A-Za-z0-9]*U' && echo ncunix=1"
+     "fi"
+     "real=$(cd \"$dir\" 2>/dev/null && pwd -P)"
+     "case $real in /*) echo \"dir=$real\" ;; esac"
+     "echo \"home=$HOME\""
+     "if [ \"$resume\" = 0 ] && [ -n \"$real\" ]; then"
+     "  top=$(git -C \"$real\" rev-parse --show-toplevel 2>/dev/null)"
+     "  case $top in /*) echo \"toplevel=$top\" ;; esac"
+     "fi"
+     "sd=$HOME/.cache/claude-manager"
+     "if [ ! -d \"$sd\" ]; then"
+     "  mkdir -p \"$HOME/.cache\" 2>/dev/null && mkdir -m 700 \"$sd\" 2>/dev/null"
+     "fi"
+     "if [ -d \"$sd\" ] && [ -O \"$sd\" ] && chmod 700 \"$sd\" 2>/dev/null; then"
+     "  echo sockdir=ok"
+     "  if command -v pgrep >/dev/null 2>&1; then"
+     "    pids=$(pgrep -f \"(^| )--(resume|session-id) $id( |\\$)\" 2>/dev/null)"
+     "    if [ -z \"$pids\" ]; then"
+     "      rm -f \"$sd/$sid\"-*.sock 2>/dev/null"
+     "    elif [ \"$resume\" = 1 ]; then"
+     "      for pid in $pids; do"
+     "        g=$(ps -o pgid= -p \"$pid\" 2>/dev/null | tr -d ' ')"
+     "        case $g in ''|*[!0-9]*) ;; *) echo \"orphan=$g\"; break ;; esac"
+     "      done"
+     "    fi"
+     "  fi"
+     "else"
+     "  echo sockdir=bad"
+     "fi"
+     "if [ \"$os\" = Darwin ] && command -v security >/dev/null 2>&1; then"
+     "  security unlock-keychain </dev/null >/dev/null 2>&1"
+     "fi"
+     "auth=none"
+     "if command -v claude >/dev/null 2>&1; then"
+     "  if claude auth status </dev/null 2>/dev/null |"
+     "       grep -Eq '\"loggedIn\"[[:space:]]*:[[:space:]]*true'; then"
+     "    auth=ok"
+     "  elif [ \"$os\" = Darwin ]; then"
+     "    auth=locked"
+     "  fi"
+     "fi"
+     "echo \"auth=$auth\""
+     "exit 0")
+   "\n")
+  "Body of the preflight `sh' script; DIR, ID and RESUME are set before it.")
+
+(defun claude-manager-remote--absolute (value)
+  "Return VALUE when it is an absolute path on one line, else nil."
+  (and (stringp value) (string-prefix-p "/" value)
+       (not (string-match-p "[\n\r]" value))
+       value))
+
+(defun claude-manager-remote--preflight (remote emacs-id &optional resume sock-id)
+  "Check REMOTE in one synchronous ssh call and return what the launch needs.
+EMACS-ID is the conversation id; SOCK-ID, default EMACS-ID, names the
+sockets to clean up.  RESUME non-nil also looks for a live
+orphan of the conversation; nil also asks for the git toplevel.  See the
+header of the unit tests for the plist returned.  Signal a `user-error'
+naming the host when anything is missing or the host does not answer."
+  (claude-manager-remote--check-word "id" emacs-id
+                                     claude-manager-remote--id-regexp)
+  (claude-manager-remote--check-word "id" (or sock-id emacs-id)
+                                     claude-manager-remote--id-regexp)
+  (let* ((host (plist-get remote :host))
+         (dir (or (plist-get remote :path) ""))
+         (script (concat (format "dir=%s; id=%s; sid=%s; resume=%d\n"
+                                 (claude-manager-remote--quote dir)
+                                 (claude-manager-remote--quote emacs-id)
+                                 (claude-manager-remote--quote (or sock-id emacs-id))
+                                 (if resume 1 0))
+                         claude-manager-remote--preflight-script))
+         (result (claude-manager-remote--run
+                  remote (claude-manager-remote--login-command script)))
+         (exit (nth 0 result))
+         (alist (claude-manager-remote--parse-output (nth 1 result))))
+    (cond
+     ((null exit)
+      (user-error "%s no respondió en %d s" host
+                  claude-manager-remote--preflight-timeout))
+     ((/= exit 0)
+      (user-error "No se pudo ejecutar ssh en %s: %s" host
+                  (string-trim (nth 2 result)))))
+    (claude-manager-remote--preflight-plist host dir alist resume)))
+
+(defun claude-manager-remote--preflight-plist (host dir alist resume)
+  "Validate the parsed preflight ALIST of HOST and DIR; return the plist.
+RESUME is as in `claude-manager-remote--preflight'."
+  (let* ((get (lambda (key) (alist-get key alist nil nil #'equal)))
+         (os (funcall get "os"))
+         (darwin (equal os "Darwin"))
+         (names (append '("claude" "jq" "base64" "timeout" "nc")
+                        (and darwin '("security"))))
+         (missing (cl-remove-if
+                   (lambda (name)
+                     (claude-manager-remote--absolute (funcall get name)))
+                   names))
+         (real (claude-manager-remote--absolute (funcall get "dir")))
+         (home (claude-manager-remote--absolute (funcall get "home")))
+         (auth (funcall get "auth")))
+    (unless (and os (string-match-p "\\`[A-Za-z0-9._-]+\\'" os) home)
+      (user-error "Respuesta no válida de %s" host))
+    (when missing
+      (user-error "Faltan programas en %s: %s" host
+                  (string-join missing ", ")))
+    (unless (equal (funcall get "ncunix") "1")
+      (user-error "El nc de %s no admite sockets Unix (-U)" host))
+    (unless real
+      (user-error "El directorio %s no existe en %s" dir host))
+    (unless (equal (funcall get "sockdir") "ok")
+      (user-error "El directorio de sockets ~/.cache/claude-manager de %s no es utilizable (¿es de otro usuario?)"
+                  host))
+    (when (equal auth "none")
+      (user-error "Claude Code no tiene la sesión iniciada en %s" host))
+    (unless (member auth '("ok" "locked"))
+      (user-error "Respuesta no válida de %s" host))
+    (list :os os
+          :claude (funcall get "claude") :jq (funcall get "jq")
+          :base64 (funcall get "base64") :timeout (funcall get "timeout")
+          :nc (funcall get "nc")
+          :security (and darwin (funcall get "security"))
+          :home home :dir real
+          :toplevel (and (not resume)
+                         (claude-manager-remote--absolute
+                          (funcall get "toplevel")))
+          :auth (if (equal auth "ok") 'ok 'locked)
+          :orphan (let ((pgid (funcall get "orphan")))
+                    (and resume pgid (string-match-p "\\`[0-9]+\\'" pgid)
+                         (string-to-number pgid))))))
+
+;;; Remote settings
+
+(defvar claude-manager-remote--script-text nil
+  "Cached text of the hook script embedded in remote settings.")
+
+(defun claude-manager-remote--script ()
+  "Return the text of the hook script."
+  (or claude-manager-remote--script-text
+      (setq claude-manager-remote--script-text
+            (with-temp-buffer
+              (let ((coding-system-for-read 'utf-8))
+                (insert-file-contents claude-manager-hooks-script))
+              (buffer-string)))))
+
+(defun claude-manager-remote--settings (emacs-id socket preflight)
+  "Return the `--settings' JSON of remote session EMACS-ID reporting to SOCKET.
+PREFLIGHT is the plist of `claude-manager-remote--preflight': its jq,
+base64, timeout and nc paths are given to the embedded hook script."
+  (claude-manager-hooks-settings-for-command
+   (concat "sh -c "
+           (claude-manager-remote--quote (claude-manager-remote--script))
+           " claude-manager-hook "
+           (mapconcat #'claude-manager-remote--quote
+                      (list emacs-id socket) " ")
+           " --nc "
+           (mapconcat (lambda (key)
+                        (claude-manager-remote--quote (plist-get preflight key)))
+                      '(:jq :base64 :timeout :nc) " "))))
+
+;;; Keychain password
+
+(defvar claude-manager-remote--passwords (make-hash-table :test #'equal)
+  "Nonce -> password (or nil), waiting to be collected once by a remote.")
+
+(defun claude-manager-remote-register-password (nonce password)
+  "Register NONCE as waiting for PASSWORD (a string, or nil for none)."
+  (puthash nonce password claude-manager-remote--passwords)
+  (run-at-time claude-manager-remote--password-lifetime nil
+               (lambda () (remhash nonce claude-manager-remote--passwords))))
+
+(defun claude-manager-remote-password (nonce)
+  "Return the base64 of the UTF-8 password of registered NONCE, once.
+Return nil for an unknown NONCE, one without password or already collected."
+  (let ((password (gethash nonce claude-manager-remote--passwords)))
+    (remhash nonce claude-manager-remote--passwords)
+    (and (stringp password)
+         (base64-encode-string (encode-coding-string password 'utf-8) t))))
+
+(defun claude-manager-remote--verify-password (remote password)
+  "Return non-nil when PASSWORD unlocks the keychain of REMOTE.
+PASSWORD goes to `security unlock-keychain' on stdin (never in argv); then
+`claude auth status' is judged by `loggedIn'.  Wait at most 10 seconds."
+  (let* ((script (concat "security unlock-keychain >/dev/null 2>&1\n"
+                         "claude auth status </dev/null 2>/dev/null\n"
+                         "exit 0"))
+         (result (claude-manager-remote--run
+                  remote (claude-manager-remote--login-command script)
+                  (concat password "\n"))))
+    (and (eql (nth 0 result) 0)
+         (string-match-p "\"loggedIn\"[[:space:]]*:[[:space:]]*true"
+                         (nth 1 result))
+         t)))
+
+;;; Transcript title
+
+(defun claude-manager-remote--title-from-output (output)
+  "Return the last `ai-title' in OUTPUT, the tail of a transcript, or nil."
+  (let ((lines (split-string output "\n" t)))
+    ;; A tail that filled the window starts mid-line: drop that line.
+    (when (>= (string-bytes output) claude-manager-naming--tail-bytes)
+      (pop lines))
+    (cl-some (lambda (line)
+               (claude-manager-naming--line-title
+                (decode-coding-string line 'utf-8)))
+             (nreverse lines))))
+
+(defun claude-manager-remote--read-title (remote transcript-path callback)
+  "Read the title of TRANSCRIPT-PATH on REMOTE without blocking.
+Start `tail' over ssh and return at once.  CALLBACK is called exactly once
+with the last `ai-title' or nil (no title, missing file, ssh failure, or the
+process killed after 15 seconds)."
+  (let* ((done nil) (timer nil)
+         (buf (generate-new-buffer " *claude-manager-title*"))
+         (finish
+          (lambda (proc exit)
+            (unless done
+              (setq done t)
+              (when timer (cancel-timer timer))
+              (let ((title (and (eql exit 0)
+                                (ignore-errors
+                                  (claude-manager-remote--title-from-output
+                                   (with-current-buffer buf (buffer-string)))))))
+                (when (process-live-p proc) (delete-process proc))
+                (kill-buffer buf)
+                (funcall callback title)))))
+         (proc (make-process
+                :name "claude-manager-title"
+                :buffer buf
+                :command (append
+                          (claude-manager-remote--ssh-args remote)
+                          (list (format "tail -c %d %s"
+                                        claude-manager-naming--tail-bytes
+                                        (claude-manager-remote--quote
+                                         transcript-path))))
+                :connection-type 'pipe :noquery t :stderr nil
+                :coding 'no-conversion
+                :sentinel (lambda (p _event)
+                            (unless (process-live-p p)
+                              (funcall finish p (process-exit-status p)))))))
+    (setq timer (run-at-time claude-manager-remote--title-timeout nil
+                             (lambda () (funcall finish proc nil))))
+    proc))
+
+(provide 'claude-manager-remote)
+;;; claude-manager-remote.el ends here

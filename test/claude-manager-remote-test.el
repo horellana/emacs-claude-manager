@@ -1,0 +1,243 @@
+;;; claude-manager-remote-test.el --- Unit tests of claude-manager-remote.el  -*- lexical-binding: t; -*-
+
+;; T32-T37 (parse), T39 (quote), T40 (preflight output parser), T61 (password
+;; handoff), T62 and T64 (remote settings JSON).  The integration cases of the
+;; same module are in claude-manager-remote-preflight-test.el.
+;;
+;; INTERFACE CHOSEN HERE (the implementer follows it; both test files use it).
+;; REMOTE is the plist returned by `--parse'.
+;;
+;;   (claude-manager-remote--parse PATH)
+;;     nil when PATH is local; else the plist
+;;     (:user USER-or-nil :host HOST :port PORT-or-nil :path REMOTE-PATH).
+;;     PORT may be a string or a number (tests compare with (format "%s")).
+;;     A remote method other than ssh, or a multi-hop path, signals
+;;     `user-error' whose message names the method or the path.  No process
+;;     is started and no TRAMP connection is opened.
+;;
+;;   (claude-manager-remote--quote STRING) -> POSIX single-quoted STRING.
+;;
+;;   (claude-manager-remote--parse-output OUTPUT)
+;;     -> alist (KEY . VALUE) of the `key=value' lines of OUTPUT.  A line is
+;;     one when it matches ^[A-Za-z0-9_]+=; the value is everything after the
+;;     FIRST `=' (may contain `=' and be empty).  Other lines (banner noise)
+;;     are skipped.  Keys are strings, looked up with
+;;     (alist-get KEY ALIST nil nil #\\='equal).
+;;
+;;   (claude-manager-remote--preflight REMOTE EMACS-ID &optional RESUME)
+;;     One synchronous ssh call (BatchMode=yes, ConnectTimeout=N, no -tt).
+;;     Returns a plist:
+;;       :os :claude :jq :base64 :timeout :nc   strings (absolute paths for
+;;                                              the programs)
+;;       :security   absolute path (Darwin only; nil otherwise)
+;;       :home       remote HOME            :dir  physical path of (:path REMOTE)
+;;       :toplevel   git toplevel or nil (create mode only; RESUME nil)
+;;       :auth       the symbol `ok' or `locked'
+;;       :orphan     pgid (integer) of a live remote claude of conversation
+;;                   EMACS-ID (argv has --resume ID or --session-id ID), or
+;;                   nil; only looked for when RESUME is non-nil.
+;;     Signals `user-error' naming the host (and the missing program, the
+;;     directory...) otherwise.  Auth none signals exactly
+;;     "Claude Code no tiene la sesión iniciada en HOST".  Side effects on the
+;;     remote: ~/.cache/claude-manager created 0700 (or chmod 0700), and
+;;     `<ID>-*.sock' removed when no live process belongs to ID.
+;;
+;;   (claude-manager-remote--settings EMACS-ID SOCKET PREFLIGHT)
+;;     The `--settings' JSON string for a remote session reporting to the
+;;     remote SOCKET.  PREFLIGHT is the plist above (:jq :base64 :timeout
+;;     :nc are used).  Each command is
+;;       sh -c '<bin/claude-manager-hook>' claude-manager-hook ID SOCKET --nc JQ B64 TIMEOUT NC
+;;     with every word quoted by `--quote'.
+;;
+;;   (claude-manager-remote--verify-password REMOTE PASSWORD)
+;;     Synchronous (cap 10 s), no tty: ssh passes PASSWORD on stdin to
+;;     `security unlock-keychain' then runs `claude auth status'.  Non-nil iff
+;;     loggedIn is true.  PASSWORD never appears in argv.
+;;
+;;   (claude-manager-remote-register-password NONCE PASSWORD)
+;;     Registers NONCE as waiting for PASSWORD (a string, or nil for none).
+;;   (claude-manager-remote-password NONCE)
+;;     base64 (no newlines) of the UTF-8 PASSWORD of a registered NONCE, once;
+;;     nil afterwards, for unknown nonces and for nonces without password.
+;;
+;;   (claude-manager-remote--read-title REMOTE TRANSCRIPT-PATH CALLBACK)
+;;     Starts an asynchronous `ssh ... HOST -- tail -c 65536 PATH' and
+;;     returns at once.  CALLBACK is called exactly once, on the main thread,
+;;     with the last ai-title string or nil (no title, missing file, ssh
+;;     failure, or the process killed after 15 s).
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'json)
+(require 'subr-x)
+(require 'tramp)
+(require 'claude-manager-test-helper)
+(require 'claude-manager-remote nil t)
+
+(defmacro claude-manager-remote-test--user-error (form)
+  "Evaluate FORM, expect a `user-error', and return its message."
+  `(cadr (should-error ,form :type 'user-error)))
+
+;;; Parsing (3.1)
+
+(ert-deftest claude-manager-remote-parse-extracts-host-and-path-without-user-or-port ()
+  (let ((r (claude-manager-remote--parse "/ssh:mac:/x")))
+    (should (equal (plist-get r :host) "mac"))
+    (should (null (plist-get r :user)))
+    (should (null (plist-get r :port)))
+    (should (equal (plist-get r :path) "/x"))))
+
+(ert-deftest claude-manager-remote-parse-extracts-user-and-port ()
+  (let ((r (claude-manager-remote--parse "/ssh:u@mac#2222:/x")))
+    (should (equal (plist-get r :host) "mac"))
+    (should (equal (plist-get r :user) "u"))
+    (should (equal (format "%s" (plist-get r :port)) "2222"))
+    (should (equal (plist-get r :path) "/x"))))
+
+(ert-deftest claude-manager-remote-parse-rejects-unsupported-methods-naming-them ()
+  (dolist (case '(("/sudo::/x" . "sudo") ("/scp:mac:/x" . "scp")
+                  ("/docker:c:/x" . "docker")))
+    (let ((msg (claude-manager-remote-test--user-error
+                (claude-manager-remote--parse (car case)))))
+      (should (string-match-p (regexp-quote (cdr case)) msg)))))
+
+(ert-deftest claude-manager-remote-parse-rejects-multi-hop-paths ()
+  (claude-manager-remote-test--user-error
+   (claude-manager-remote--parse "/ssh:a|ssh:b:/x")))
+
+(ert-deftest claude-manager-remote-parse-treats-local-paths-as-not-remote ()
+  (should (null (claude-manager-remote--parse "/home/x")))
+  (should (null (claude-manager-remote--parse "~/x"))))
+
+(ert-deftest claude-manager-remote-parse-starts-no-process-and-opens-no-tramp-connection ()
+  (let ((procs (process-list)))
+    (claude-manager-remote--parse "/ssh:u@mac#2222:/x")
+    (ignore-errors (claude-manager-remote--parse "/sudo::/x"))
+    (should (equal (process-list) procs))
+    (should (null (tramp-list-connections)))))
+
+;;; Quoting (3.2)
+
+(ert-deftest claude-manager-remote-quote-escapes-a-single-quote-as-close-escape-open ()
+  (should (equal (claude-manager-remote--quote "it's") "'it'\\''s'")))
+
+;;; Preflight output parser (3.4)
+
+(ert-deftest claude-manager-remote-parse-output-reads-key-value-lines ()
+  (let ((r (claude-manager-remote--parse-output "os=Linux\njq=/usr/bin/jq\n")))
+    (should (equal (alist-get "os" r nil nil #'equal) "Linux"))
+    (should (equal (alist-get "jq" r nil nil #'equal) "/usr/bin/jq"))))
+
+(ert-deftest claude-manager-remote-parse-output-keeps-values-containing-equals-whole ()
+  (let ((r (claude-manager-remote--parse-output "dir=/tmp/a=b=c\nempty=\n")))
+    (should (equal (alist-get "dir" r nil nil #'equal) "/tmp/a=b=c"))
+    (should (equal (alist-get "empty" r nil nil #'equal) ""))))
+
+(ert-deftest claude-manager-remote-parse-output-ignores-unknown-keys-and-login-noise ()
+  (let ((r (claude-manager-remote--parse-output
+            (concat "Last login: Mon Dec 14 10:00:00 on ttys001\n"
+                    "*** System restart required = soon ***\n"
+                    "\n"
+                    "os=Darwin\n"
+                    "somethingnew=whatever\n"
+                    "Welcome back\n"
+                    "nc=/usr/bin/nc\n"))))
+    (should (equal (alist-get "os" r nil nil #'equal) "Darwin"))
+    (should (equal (alist-get "nc" r nil nil #'equal) "/usr/bin/nc"))
+    (should-not (alist-get "Last login: Mon Dec 14 10:00:00 on ttys001" r
+                           nil nil #'equal))))
+
+(ert-deftest claude-manager-remote-parse-output-reports-a-missing-key-as-missing ()
+  (let ((r (claude-manager-remote--parse-output "os=Linux\n")))
+    (should (null (alist-get "jq" r nil nil #'equal)))))
+
+;;; Password handoff (3.5)
+
+(ert-deftest claude-manager-remote-password-returns-base64-of-utf8-password-once ()
+  (claude-manager-remote-register-password "n1" "contraseña ñ'$")
+  (let ((got (claude-manager-remote-password "n1")))
+    (should (stringp got))
+    (should (equal (decode-coding-string (base64-decode-string got) 'utf-8)
+                   "contraseña ñ'$"))
+    (should-not (string-match-p "\n" got)))
+  (should (null (claude-manager-remote-password "n1"))))
+
+(ert-deftest claude-manager-remote-password-is-nil-for-unknown-nonces ()
+  (should (null (claude-manager-remote-password "never-registered"))))
+
+(ert-deftest claude-manager-remote-password-is-nil-for-a-nonce-without-password ()
+  (claude-manager-remote-register-password "n2" nil)
+  (should (null (claude-manager-remote-password "n2"))))
+
+(ert-deftest claude-manager-remote-password-does-not-hand-out-a-password-for-another-nonce ()
+  (claude-manager-remote-register-password "n3" "secret")
+  (should (null (claude-manager-remote-password "n4")))
+  (should (claude-manager-remote-password "n3")))
+
+;;; Remote settings (4.2)
+
+(defconst claude-manager-remote-test--events
+  '("UserPromptSubmit" "PreToolUse" "PostToolUse" "PostToolUseFailure"
+    "PermissionRequest" "Notification" "Stop" "StopFailure" "Interrupt"
+    "SessionEnd"))
+
+(defconst claude-manager-remote-test--tool-events
+  '("PreToolUse" "PostToolUse" "PostToolUseFailure" "PermissionRequest"))
+
+(defconst claude-manager-remote-test--preflight
+  '(:os "Linux" :claude "/r/bin/claude" :jq "/r/bin/jq"
+    :base64 "/r/bin/base64" :timeout "/r/bin/timeout" :nc "/r/bin/nc"
+    :home "/r" :dir "/r/p" :auth ok))
+
+(defun claude-manager-remote-test--settings-hooks ()
+  "Parsed `hooks' alist (event . list of entries) of a sample remote JSON."
+  (let ((json (claude-manager-remote--settings
+               "11111111-2222-3333-4444-555555555555" "/r/.cache/s.sock"
+               claude-manager-remote-test--preflight)))
+    (alist-get 'hooks (json-parse-string json :object-type 'alist
+                                         :array-type 'list))))
+
+(ert-deftest claude-manager-remote-settings-register-the-ten-events-with-wildcard-on-tool-events ()
+  (let ((hooks (claude-manager-remote-test--settings-hooks)))
+    (should (equal (sort (mapcar (lambda (e) (symbol-name (car e))) hooks)
+                         #'string<)
+                   (sort (copy-sequence claude-manager-remote-test--events)
+                         #'string<)))
+    (dolist (e hooks)
+      (let* ((entry (car (cdr e)))
+             (matcher (alist-get 'matcher entry)))
+        (if (member (symbol-name (car e))
+                    claude-manager-remote-test--tool-events)
+            (should (equal matcher "*"))
+          (should (null matcher)))))))
+
+(ert-deftest claude-manager-remote-settings-use-one-identical-command-for-every-event ()
+  (let* ((hooks (claude-manager-remote-test--settings-hooks))
+         (commands (mapcar (lambda (e)
+                             (alist-get 'command
+                                        (car (alist-get 'hooks (cadr e)))))
+                           hooks)))
+    (should (= 10 (length commands)))
+    (should (cl-every #'stringp commands))
+    (should (= 1 (length (delete-dups (copy-sequence commands)))))))
+
+(ert-deftest claude-manager-remote-settings-command-needs-neither-local-script-nor-emacsclient ()
+  (let* ((hooks (claude-manager-remote-test--settings-hooks))
+         (command (alist-get 'command (car (alist-get 'hooks (cadr (car hooks)))))))
+    (should-not (string-match-p
+                 (regexp-quote (expand-file-name "../bin/claude-manager-hook"
+                                                 claude-manager-test-dir))
+                 command))
+    ;; The embedded script's own text mentions emacsclient (local mode), so
+    ;; only the arguments after the script are checked.
+    (let ((args (with-temp-buffer
+                  (insert command)
+                  (goto-char (point-max))
+                  (search-backward " claude-manager-hook ")
+                  (buffer-substring (point) (point-max)))))
+      (should (string-match-p "--nc" args))
+      (should-not (string-match-p "emacsclient" args)))))
+
+;;; claude-manager-remote-test.el ends here
