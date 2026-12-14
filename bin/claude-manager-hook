@@ -1,5 +1,6 @@
 #!/bin/sh
 # Usage: claude-manager-hook EMACS-ID SOCKET [JQ EMACSCLIENT BASE64 TIMEOUT]
+#        claude-manager-hook EMACS-ID SOCKET --nc JQ BASE64 TIMEOUT NC
 #        (hook payload on stdin)
 #
 # Slims the payload and hands it to the Emacs server at SOCKET.  Whatever
@@ -9,16 +10,27 @@
 # With the four program paths (what Emacs resolved at launch) they are used
 # as given, with no PATH lookup, and any unusable one ends the run silently.
 # With only the first two arguments the programs are looked up in PATH.
+#
+# With --nc there is no emacsclient: the request is written to SOCKET with NC
+# (the four paths are used as given, no PATH lookup), speaking the Emacs
+# server protocol directly.  Meant for hosts without emacsclient.
 
 id=$1
 socket=$2
+nc=
 
 case $id in
   [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
   *) exit 0 ;;
 esac
 
-if [ $# -ge 6 ]; then
+if [ "$3" = --nc ]; then
+  [ $# -ge 7 ] || exit 0
+  jq=$4 base64=$5 timeout=$6 nc=$7
+  for prog in "$jq" "$base64" "$timeout" "$nc"; do
+    [ -f "$prog" ] && [ -x "$prog" ] || exit 0
+  done
+elif [ $# -ge 6 ]; then
   jq=$3 emacsclient=$4 base64=$5 timeout=$6
   for prog in "$jq" "$emacsclient" "$base64" "$timeout"; do
     [ -f "$prog" ] && [ -x "$prog" ] || exit 0
@@ -39,7 +51,12 @@ b64=$(printf '%s' "$slim" | "$base64" | tr -d '\n') || exit 0
 # runs fully detached (stdio on /dev/null, in the background) and this script
 # returns at once.  Killing it after a timeout would lose the event; detached,
 # it delivers as soon as Emacs is free.  `timeout' only reaps one that hangs.
-if [ -n "$timeout" ]; then
+if [ -n "$nc" ]; then
+  # Server protocol: `&_' is a space; the trailing space after the form is
+  # required, then the newline ends the request.
+  { printf '%s\n' "-nowait -eval (claude-manager-hook-receive&_\"$id\"&_\"$b64\") " |
+      "$timeout" 60 "$nc" -U "$socket"; } >/dev/null 2>&1 &
+elif [ -n "$timeout" ]; then
   "$timeout" 60 "$emacsclient" --no-wait --socket-name="$socket" \
     --eval "(claude-manager-hook-receive \"$id\" \"$b64\")" \
     </dev/null >/dev/null 2>&1 &
