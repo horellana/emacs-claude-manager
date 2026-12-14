@@ -24,8 +24,8 @@ estado (`10s`, `5m`, `2h`, `3d`). Pasar a ver el buffer de una sesión en
 `TERMINÓ` la deja en `ESPERA`.
 
 Una sesión pasa a `MUERTA` solo cuando el proceso termina. El evento
-`SessionEnd` de Claude no cuenta: `/clear` o `/resume` dentro de una sesión
-mantienen la fila viva.
+`SessionEnd` de Claude no cuenta: `/clear` (y posiblemente `/resume`) dentro
+de una sesión mantienen la fila viva.
 
 ## Requisitos
 
@@ -126,7 +126,8 @@ vacío, avisa y mueve el archivo a `sessions.eld.bad-<fecha>` sin modificarlo.
 Si el archivo no se puede leer (por ejemplo, por permisos), el panel también
 arranca vacío y avisa con la causa, pero no mueve el archivo. Mientras no se
 pueda leer, no se guarda nada: las sesiones viven solo en memoria, para no
-sobrescribir tu registro con uno vacío.
+sobrescribir tu registro con uno vacío. Arreglar el permiso no basta: el
+registro se vuelve a leer recién al reiniciar Emacs.
 
 ## Cómo funciona
 
