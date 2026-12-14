@@ -261,7 +261,8 @@ Every global the production code may touch is rebound, so tests do not leak."
       (should (equal (list "--session-id" id
                            "--settings"
                            (claude-manager-hooks-settings-json
-                            id (claude-manager-hooks-socket)))
+                            id (claude-manager-hooks-socket)
+                            (claude-manager-hooks-programs)))
                      (plist-get rec :args)))
       (should (equal (file-truename dir) (file-truename (plist-get rec :cwd)))))))
 
@@ -380,11 +381,14 @@ Every global the production code may touch is rebound, so tests do not leak."
         (should (equal "MUERTA" (nth 0 (claude-manager-core-test-row id))))
         (should (equal before (claude-manager-core-test-file-signature)))))))
 
-(ert-deftest claude-manager-session-end-then-process-exit-marks-dead-once-with-the-first-time ()
-  "T90: SessionEnd then the on-exit leave one dead transition, stamped by SessionEnd."
+(ert-deftest claude-manager-session-end-keeps-the-session-alive-until-the-process-exits ()
+  "T121: SessionEnd changes nothing; only the process exit marks dead, once, with its own time."
   :tags '(:integration)
   (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
     (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
            (dead-events 0))
       (add-hook 'claude-manager-session-event-functions
                 (lambda (sess _event)
@@ -392,8 +396,11 @@ Every global the production code may touch is rebound, so tests do not leak."
                     (cl-incf dead-events))))
       (claude-manager-test-set-clock 2000.0)
       (claude-manager-core-test-hook s "session-end")
-      (should (eq 'dead (claude-manager-session-state s)))
-      (should (equal 2000.0 (claude-manager-session-changed-at s)))
+      (claude-manager-core-test-flush)
+      (should (eq 'idle (claude-manager-session-state s)))
+      (should (equal 1000.0 (claude-manager-session-changed-at s)))
+      (should (claude-manager-host-live-p (claude-manager-session-handle s)))
+      (should-not (equal "MUERTA" (nth 0 (claude-manager-core-test-row id))))
       (claude-manager-test-set-clock 3000.0)
       (claude-manager-host-contract-finish
        claude-manager-backend (claude-manager-session-handle s) 0)
@@ -401,9 +408,11 @@ Every global the production code may touch is rebound, so tests do not leak."
                (claude-manager-host-fake-handle-process
                 (claude-manager-session-handle s))))
       (claude-manager-test-settle 0.3)
+      (claude-manager-core-test-flush)
       (should (eq 'dead (claude-manager-session-state s)))
-      (should (equal 2000.0 (claude-manager-session-changed-at s)))
-      (should (= 1 dead-events)))))
+      (should (equal 3000.0 (claude-manager-session-changed-at s)))
+      (should (= 1 dead-events))
+      (should (equal "MUERTA" (nth 0 (claude-manager-core-test-row id)))))))
 
 ;;; T91 automatic title
 
@@ -626,7 +635,8 @@ Every global the production code may touch is rebound, so tests do not leak."
                        (expand-file-name (plist-get start :dir))))
         (should (equal (list "--resume" claude-id
                              "--settings" (claude-manager-hooks-settings-json
-                                           id (claude-manager-hooks-socket))
+                                           id (claude-manager-hooks-socket)
+                                           (claude-manager-hooks-programs))
                              "--name" "diseño-estados")
                        (plist-get start :args))))
       (should (eq 'idle (claude-manager-session-state s)))
@@ -650,7 +660,8 @@ Every global the production code may touch is rebound, so tests do not leak."
       (let ((args (plist-get (cadr (claude-manager-core-test--starts)) :args)))
         (should (equal (list "--resume" (claude-manager-session-claude-session-id s)
                              "--settings" (claude-manager-hooks-settings-json
-                                           id (claude-manager-hooks-socket)))
+                                           id (claude-manager-hooks-socket)
+                                           (claude-manager-hooks-programs)))
                        args))
         (should-not (member "--name" args))))))
 
@@ -672,7 +683,8 @@ Every global the production code may touch is rebound, so tests do not leak."
         (claude-manager-resume id)
         (should (equal (list "--resume" claude-id
                              "--settings" (claude-manager-hooks-settings-json
-                                           id (claude-manager-hooks-socket))
+                                           id (claude-manager-hooks-socket)
+                                           (claude-manager-hooks-programs))
                              "--name" "diseño-estados")
                        (plist-get (car (claude-manager-core-test--starts)) :args)))
         (should (equal (expand-file-name dir)
@@ -693,21 +705,25 @@ Every global the production code may touch is rebound, so tests do not leak."
       (should (= 1 (claude-manager-core-test--live-count))))))
 
 (ert-deftest claude-manager-resume-after-session-end-never-leaves-two-live-processes ()
-  "T103: SessionEnd marks dead while the old process lives; resume ends the old run first."
+  "T122: SessionEnd leaves the session live, so resume refuses; after the process ends resume works."
   :tags '(:integration)
   (claude-manager-core-test-with
     (let* ((s (claude-manager-core-test-create "proj"))
            (id (claude-manager-session-id s))
            (old (claude-manager-session-handle s)))
       (claude-manager-core-test-hook s "session-end")
-      (should (eq 'dead (claude-manager-session-state s)))
-      (should (claude-manager-host-live-p old))
-      (claude-manager-resume id)
+      (should-error (claude-manager-resume id) :type 'user-error)
+      (should (= 1 (length (claude-manager-core-test--starts))))
       (should (= 1 (claude-manager-core-test--live-count)))
+      (should (claude-manager-host-live-p old))
+      (claude-manager-core-test-die s)
+      (claude-manager-resume id)
+      (should (= 2 (length (claude-manager-core-test--starts))))
+      (should (= 1 (claude-manager-core-test--live-count)))
+      (should (eq 'idle (claude-manager-session-state s)))
       (let ((new (claude-manager-session-handle s)))
         (should-not (eq old new))
         (should (claude-manager-host-live-p new))
-        (should-not (claude-manager-host-live-p old))
         (claude-manager-test-settle 0.5)
         ;; The old handle's late on-exit must not mark the new run dead.
         (should (eq 'idle (claude-manager-session-state s)))
@@ -735,9 +751,11 @@ Every global the production code may touch is rebound, so tests do not leak."
   (claude-manager-core-test-with
     (claude-manager-registry-save
      (list (make-claude-manager-session :id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"
+                                        :claude-session-id "c1aude00-0000-4000-8000-00000000000a"
                                         :dir "/tmp/a" :tags '("a") :created 1.0
                                         :state 'working)
            (make-claude-manager-session :id "1a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"
+                                        :claude-session-id "c1aude00-0000-4000-8000-00000000000b"
                                         :dir "/tmp/b" :tags '("b") :created 2.0
                                         :state 'idle)))
     (claude-manager-startup)
@@ -750,6 +768,7 @@ Every global the production code may touch is rebound, so tests do not leak."
   (claude-manager-core-test-with
     (claude-manager-registry-save
      (list (make-claude-manager-session :id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"
+                                        :claude-session-id "c1aude00-0000-4000-8000-00000000000a"
                                         :dir "/tmp/a" :tags '("a") :created 1.0
                                         :state 'idle)))
     (claude-manager-startup)
@@ -848,6 +867,198 @@ Every global the production code may touch is rebound, so tests do not leak."
       (should (equal claude-id
                      (plist-get (claude-manager-core-test-saved-entry id)
                                 :claude-session-id))))))
+
+;;; Fix 2: event-triggered saves are deferred (T123-T126)
+
+(defun claude-manager-core-test--claude-id (n)
+  (format "c1aude00-0000-4000-8000-%012d" n))
+
+(ert-deftest claude-manager-a-new-claude-id-is-saved-from-a-timer-not-inside-the-hook ()
+  "T123: hook-receive neither writes the file nor calls registry-save; a timer does."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (new-id (claude-manager-core-test--claude-id 7))
+           (saves 0)
+           (before (claude-manager-core-test-file-signature)))
+      (should before)
+      (advice-add 'claude-manager-registry-save :before
+                  (lambda (&rest _) (cl-incf saves))
+                  '((name . cm-test-save-spy)))
+      (unwind-protect
+          (progn
+            (claude-manager-core-test-hook s "user-prompt-submit" new-id)
+            (should (= 0 saves))
+            (should (equal before (claude-manager-core-test-file-signature)))
+            (should (equal new-id (claude-manager-session-claude-session-id s)))
+            (claude-manager-core-test-flush)
+            (should (>= saves 1)))
+        (advice-remove 'claude-manager-registry-save 'cm-test-save-spy))
+      (should (equal new-id
+                     (plist-get (claude-manager-core-test-saved-entry id)
+                                :claude-session-id))))))
+
+(ert-deftest claude-manager-a-pending-id-save-does-not-resurrect-a-forgotten-session ()
+  "T124: the deferred save writes the sessions as they are then, not as they were."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((a (claude-manager-core-test-create "a"))
+           (b (claude-manager-core-test-create "b"))
+           (new-id (claude-manager-core-test--claude-id 8)))
+      (claude-manager-core-test-die b)
+      (claude-manager-core-test-hook a "user-prompt-submit" new-id)
+      (claude-manager-forget (claude-manager-session-id b))
+      (claude-manager-core-test-flush)
+      (let ((entries (claude-manager-core-test-saved)))
+        (should (= 1 (length entries)))
+        (should (equal (claude-manager-session-id a)
+                       (plist-get (car entries) :id)))
+        (should (equal new-id (plist-get (car entries) :claude-session-id)))
+        (should-not (claude-manager-core-test-saved-entry
+                     (claude-manager-session-id b)))))))
+
+(ert-deftest claude-manager-a-new-claude-id-is-saved-even-when-the-state-does-not-change ()
+  "T125: a PreToolUse on a working session with a new id still reaches the file."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (new-id (claude-manager-core-test--claude-id 9)))
+      (claude-manager-core-test-hook s "user-prompt-submit")
+      (claude-manager-core-test-flush)
+      (should (eq 'working (claude-manager-session-state s)))
+      (should (equal id (plist-get (claude-manager-core-test-saved-entry id)
+                                   :claude-session-id)))
+      (claude-manager-core-test-hook s "pre-tool-use" new-id)
+      (should (eq 'working (claude-manager-session-state s)))
+      (claude-manager-core-test-flush)
+      (should (equal new-id
+                     (plist-get (claude-manager-core-test-saved-entry id)
+                                :claude-session-id))))))
+
+(ert-deftest claude-manager-twenty-events-with-new-ids-leave-the-last-id-on-disk ()
+  "T126: a burst of different ids ends with the newest one in the file."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (dotimes (i 20)
+        (claude-manager-core-test-hook
+         s (nth (mod i 3) '("user-prompt-submit" "pre-tool-use" "post-tool-use"))
+         (claude-manager-core-test--claude-id (+ 100 i))))
+      (claude-manager-core-test-flush)
+      (should (equal (claude-manager-core-test--claude-id 119)
+                     (claude-manager-session-claude-session-id s)))
+      (should (equal (claude-manager-core-test--claude-id 119)
+                     (plist-get (claude-manager-core-test-saved-entry id)
+                                :claude-session-id))))))
+
+;;; Fix 3: dependencies checked before launching (T135-T139)
+
+(ert-deftest claude-manager-create-without-jq-refuses-and-leaves-nothing ()
+  "T135: a missing jq is a user-error naming it; no process, session, file or row."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let ((dir (claude-manager-core-test-mkdir "proj")))
+      (claude-manager-test-with-hidden-programs '("jq")
+        (let ((err (should-error (claude-manager-create dir) :type 'user-error)))
+          (should (string-match-p "jq" (error-message-string err)))))
+      (claude-manager-core-test-flush)
+      (should-not (claude-manager-core-test--starts))
+      (should (= 0 (claude-manager-core-test--live-count)))
+      (should-not (claude-manager-sessions))
+      (should-not (file-exists-p claude-manager-registry-file))
+      (should-not (claude-manager-core-test-rows)))))
+
+(ert-deftest claude-manager-resume-without-emacsclient-refuses-and-the-session-stays-dead ()
+  "T136: a missing emacsclient is a user-error naming it; nothing is launched or rewritten."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-core-test-die s)
+      (claude-manager-core-test-flush)
+      (set-file-times claude-manager-registry-file
+                      (time-subtract (current-time) 3600))
+      (let ((changed-at (claude-manager-session-changed-at s))
+            (signature (claude-manager-core-test-file-signature)))
+        (claude-manager-test-set-clock 5000.0)
+        (claude-manager-test-with-hidden-programs '("emacsclient")
+          (let ((err (should-error (claude-manager-resume id) :type 'user-error)))
+            (should (string-match-p "emacsclient" (error-message-string err)))))
+        (claude-manager-core-test-flush)
+        (should (eq 'dead (claude-manager-session-state s)))
+        (should (equal changed-at (claude-manager-session-changed-at s)))
+        (should (= 1 (length (claude-manager-core-test--starts))))
+        (should (= 0 (claude-manager-core-test--live-count)))
+        (should (equal signature (claude-manager-core-test-file-signature)))))))
+
+(ert-deftest claude-manager-resume-works-once-the-missing-program-is-back ()
+  "T137: after the refusal, with emacsclient visible again, resume launches the session."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (visible exec-path))
+      (claude-manager-core-test-die s)
+      (setq exec-path (claude-manager-test-exec-path-without '("emacsclient")))
+      (should-error (claude-manager-resume id) :type 'user-error)
+      (should (eq 'dead (claude-manager-session-state s)))
+      (setq exec-path visible)
+      (claude-manager-resume id)
+      (should (eq 'idle (claude-manager-session-state s)))
+      (should (= 2 (length (claude-manager-core-test--starts))))
+      (should (= 1 (claude-manager-core-test--live-count))))))
+
+(ert-deftest claude-manager-hook-command-uses-the-programs-found-first-on-exec-path ()
+  "T138: the launched --settings command is script, id, socket, then those four exact paths."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let* ((front (claude-manager-test-link-programs
+                   (expand-file-name "progs x" (getenv "HOME"))))
+           (exec-path (cons front exec-path))
+           (s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (args (plist-get (car (claude-manager-core-test--starts)) :args))
+           (json (cadr (member "--settings" args)))
+           (parsed (json-parse-string json :object-type 'alist :array-type 'list))
+           (command (alist-get 'command
+                               (car (alist-get 'hooks
+                                               (car (alist-get 'Stop (alist-get 'hooks parsed))))))))
+      (should (equal (mapconcat
+                      #'shell-quote-argument
+                      (list claude-manager-hooks-script id
+                            (claude-manager-hooks-socket)
+                            (expand-file-name "jq" front)
+                            (expand-file-name "emacsclient" front)
+                            (expand-file-name "base64" front)
+                            (expand-file-name "timeout" front))
+                      " ")
+                     command)))))
+
+(ert-deftest claude-manager-dependencies-are-checked-on-every-launch-not-cached ()
+  "T139: a program that disappears after a good create blocks the next one; it works again when back."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-core-test-create "one")
+    (should (= 1 (length (claude-manager-core-test--starts))))
+    (let ((dir (claude-manager-core-test-mkdir "two")))
+      (claude-manager-test-with-hidden-programs '("timeout")
+        (let ((err (should-error (claude-manager-create dir) :type 'user-error)))
+          (should (string-match-p "timeout" (error-message-string err)))))
+      (should (= 1 (length (claude-manager-core-test--starts))))
+      (should (= 1 (length (claude-manager-sessions))))
+      (claude-manager-create dir)
+      (should (= 2 (length (claude-manager-core-test--starts))))
+      (should (= 2 (length (claude-manager-sessions)))))))
 
 ) ; unless claude-manager-core-test--tests-defined
 

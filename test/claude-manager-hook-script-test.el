@@ -292,5 +292,93 @@ Return (:code N :out S :err S :elapsed SECONDS)."
         claude-manager-hook-test-id socket (claude-manager-test-fixture "stop")
         (list (concat "PATH=" bindir)))))))
 
+;;; T132 / T133: six-argument mode (resolved program paths, no PATH lookup)
+
+(defun claude-manager-hook-test--program-paths ()
+  "Return the real (JQ EMACSCLIENT BASE64 TIMEOUT) paths, as `executable-find' gives them."
+  (mapcar (lambda (n) (or (executable-find n) (error "Test setup: no %s" n)))
+          '("jq" "emacsclient" "base64" "timeout")))
+
+(defun claude-manager-hook-test--path-dir (names)
+  "Make a directory holding a symlink to each real program in NAMES; return it."
+  (let ((dir (make-temp-file (expand-file-name "path-" claude-manager-test-root) t)))
+    (dolist (n names)
+      (make-symbolic-link (or (executable-find n) (error "Test setup: no %s" n))
+                          (expand-file-name n dir)))
+    dir))
+
+(defun claude-manager-hook-test-run-script-with-programs (id socket programs stdin path)
+  "Run the script in six-argument mode with PROGRAMS, PATH being the whole PATH.
+PROGRAMS is a list (JQ EMACSCLIENT BASE64 TIMEOUT).  Like `-run', but the
+inherited PATH entries are removed first so PATH really is PATH."
+  (let ((env (list (concat "PATH=" path))))
+    (let ((process-environment
+           (cl-remove-if (lambda (e) (string-prefix-p "PATH=" e))
+                         process-environment)))
+      (claude-manager-hook-test-run claude-manager-hook-test-script
+                                    (append (list id socket) programs)
+                                    stdin env))))
+
+(ert-deftest claude-manager-hook-script-with-six-arguments-uses-exactly-the-given-programs ()
+  "T132: decoy jq/emacsclient/base64/timeout on PATH are never run; the real ones deliver."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (let* ((marker (expand-file-name "decoy-ran" claude-manager-test-root))
+             (decoys (make-temp-file
+                      (expand-file-name "decoys-" claude-manager-test-root) t))
+             (path (claude-manager-hook-test--path-dir '("tr"))))
+        (dolist (n '("jq" "emacsclient" "base64" "timeout"))
+          (let ((f (expand-file-name n decoys)))
+            (with-temp-file f
+              (insert (format "#!/bin/sh\n: > %s\nexit 1\n"
+                              (shell-quote-argument marker))))
+            (set-file-modes f #o755)))
+        (claude-manager-hook-test-capturing
+          (let* ((raw (claude-manager-test-fixture "stop"))
+                 (res (claude-manager-hook-test-run-script-with-programs
+                       claude-manager-hook-test-id socket
+                       (claude-manager-hook-test--program-paths) raw
+                       (concat decoys ":" path))))
+            (claude-manager-hook-test-should-be-silent res)
+            (should (claude-manager-hook-test-wait-captured))
+            (claude-manager-test-settle 0.2)
+            (should (= 1 (length claude-manager-hook-test-captured)))
+            (let ((got (car claude-manager-hook-test-captured)))
+              (should (equal claude-manager-hook-test-id (car got)))
+              (should (equal (claude-manager-hook-test-slim raw)
+                             (claude-manager-hook-test-slim (cdr got)))))))
+        (should-not (file-exists-p marker))))))
+
+(ert-deftest claude-manager-hook-script-with-six-arguments-gives-up-silently-when-a-program-is-unusable ()
+  "T133: any of the four paths missing or not executable: exit 0, silent, fast, nothing delivered.
+Checked with a PATH holding only `tr' and with a PATH holding the real programs,
+which would deliver if the script fell back to looking them up."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (let* ((real (claude-manager-hook-test--program-paths))
+             (plain (expand-file-name "not-executable" claude-manager-test-root))
+             (paths (list (claude-manager-hook-test--path-dir '("tr"))
+                          (claude-manager-hook-test--path-dir
+                           '("tr" "jq" "emacsclient" "base64" "timeout")))))
+        (with-temp-file plain (insert "#!/bin/sh\nexit 0\n"))
+        (set-file-modes plain #o644)
+        (claude-manager-hook-test-capturing
+          (dotimes (pos 4)
+            (dolist (bad (list (expand-file-name "no-such-program" claude-manager-test-root)
+                               plain))
+              (dolist (path paths)
+                (ert-info ((format "position %d, %s, PATH %s" pos
+                                   (file-name-nondirectory bad) path))
+                  (let ((programs (copy-sequence real)))
+                    (setf (nth pos programs) bad)
+                    (claude-manager-hook-test-should-be-silent
+                     (claude-manager-hook-test-run-script-with-programs
+                      claude-manager-hook-test-id socket programs
+                      (claude-manager-test-fixture "stop") path)))))))
+          (claude-manager-test-settle 0.4)
+          (should (null claude-manager-hook-test-captured)))))))
+
 (provide 'claude-manager-hook-script-test)
 ;;; claude-manager-hook-script-test.el ends here

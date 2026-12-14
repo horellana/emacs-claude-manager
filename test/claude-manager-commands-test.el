@@ -320,10 +320,12 @@
   (claude-manager-core-test-with
     (claude-manager-registry-save
      (list (make-claude-manager-session
-            :id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab" :dir "/tmp/a"
+            :id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"
+            :claude-session-id "c1aude00-0000-4000-8000-00000000000a" :dir "/tmp/a"
             :name "diseño-estados" :tags '("urgente") :created 1.0 :state 'working)
            (make-claude-manager-session
-            :id "1a1b2c3d-4e5f-4a6b-8c7d-0123456789ab" :dir "/tmp/b"
+            :id "1a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"
+            :claude-session-id "c1aude00-0000-4000-8000-00000000000b" :dir "/tmp/b"
             :title "Fix parser" :tags '("b") :created 2.0 :state 'idle)))
     (call-interactively #'claude-manager)
     (let ((rows (claude-manager-core-test-rows)))
