@@ -1,0 +1,32 @@
+;;; claude-manager-host.el --- Host backend contract  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Generic functions every terminal host backend implements.  Backends live
+;; in their own files; this one defines only the contract.
+
+;;; Code:
+
+(require 'cl-lib)
+
+(cl-defgeneric claude-manager-host-start (backend id dir args)
+  "Start a Claude process with BACKEND for session ID in directory DIR.
+ARGS is a list of command-line arguments.  Return an opaque handle.")
+
+(cl-defgeneric claude-manager-host-buffer (handle)
+  "Return the live terminal buffer of HANDLE, or nil if there is none.")
+
+(cl-defgeneric claude-manager-host-live-p (handle)
+  "Return non-nil if the process of HANDLE is still running.")
+
+(cl-defgeneric claude-manager-host-kill (handle)
+  "Terminate the process of HANDLE.
+Idempotent: killing an already ended process is not an error.")
+
+(cl-defgeneric claude-manager-host-on-exit (handle fn)
+  "Arrange for FN to be called with HANDLE when its process ends.
+FN is called exactly once, also when the process has already ended
+by the time this is called.")
+
+(provide 'claude-manager-host)
+;;; claude-manager-host.el ends here
