@@ -23,6 +23,10 @@ Cada fila muestra estado, nombre, tags y el tiempo desde el último cambio de
 estado (`10s`, `5m`, `2h`, `3d`). Pasar a ver el buffer de una sesión en
 `TERMINÓ` la deja en `ESPERA`.
 
+Una sesión pasa a `MUERTA` solo cuando el proceso termina. El evento
+`SessionEnd` de Claude no cuenta: `/clear` o `/resume` dentro de una sesión
+mantienen la fila viva.
+
 ## Requisitos
 
 - Emacs 30.1 o superior.
@@ -31,11 +35,15 @@ estado (`10s`, `5m`, `2h`, `3d`). Pasar a ver el buffer de una sesión en
   0.10.1 de Guix empaqueta otro código, sin la API que usa este proyecto
   (`claude-code-program-switches`, `claude-code-event-hook`): no sirve.
 - `eat` (terminal) y `transient` (menú `?`).
-- `jq`, que usa el script de hooks.
+- `jq`, `emacsclient`, `base64` y `timeout`, que usa el script de hooks.
 - La CLI `claude`, con sesión iniciada con tu propia cuenta. Funciona con la
   suscripción; no hace falta una clave de API.
 - El servidor de Emacs: lo reciben los hooks por `emacsclient`. Si no está
   activo, se arranca solo al crear la primera sesión y se avisa con un mensaje.
+
+Antes de crear o retomar una sesión se comprueba que `claude`, `jq`,
+`emacsclient`, `base64` y `timeout` estén en `exec-path`. Si falta alguno, se
+rechaza la acción con un error que nombra los que faltan y no se lanza nada.
 
 ## Instalación
 
@@ -43,7 +51,7 @@ estado (`10s`, `5m`, `2h`, `3d`). Pasar a ver el buffer de una sesión en
 
 Para desarrollo o para probarlo sin instalar nada, el `manifest.scm` del
 repositorio reúne Emacs, el commit fijado de `claude-code.el`, `eat`,
-`transient` y `jq`:
+`transient`, `jq` y `coreutils` (`base64`, `timeout`); `emacsclient` viene con Emacs:
 
 ```sh
 guix shell -m manifest.scm
@@ -115,6 +123,11 @@ una sesión muerta del panel y del archivo.
 Si el archivo está corrupto o es de una versión desconocida, el panel arranca
 vacío, avisa y mueve el archivo a `sessions.eld.bad-<fecha>` sin modificarlo.
 
+Si el archivo no se puede leer (por ejemplo, por permisos), el panel también
+arranca vacío y avisa con la causa, pero no mueve el archivo. Mientras no se
+pueda leer, no se guarda nada: las sesiones viven solo en memoria, para no
+sobrescribir tu registro con uno vacío.
+
 ## Cómo funciona
 
 Al lanzar cada sesión se pasa a `claude` un `--settings` con hooks propios de
@@ -122,6 +135,15 @@ esa sesión. Cada hook ejecuta `bin/claude-manager-hook`, que recorta el
 payload con `jq` y lo envía a este Emacs con `emacsclient --no-wait`, sin
 esperar respuesta. El estado se deduce de esos eventos y de la muerte del
 proceso, no de interpretar el texto de la terminal.
+
+Las rutas absolutas de `jq`, `emacsclient`, `base64` y `timeout` que Emacs
+encontró se pasan al script, que usa exactamente esos binarios aunque el `PATH`
+de Claude sea distinto. Si una de esas rutas desaparece después (por ejemplo,
+con `guix gc` de una ruta que no está en un perfil), esa sesión deja de
+actualizarse: el script no recurre al `PATH`.
+
+La columna de tiempo se actualiza cada segundo mientras el panel está visible,
+también cuando lo muestras con `C-x b`.
 
 Tu `~/.claude/settings.json` no se modifica nunca. Como los hooks viajan solo
 en las sesiones lanzadas por el paquete, las sesiones de otras terminales ni
@@ -139,6 +161,11 @@ siquiera llaman a Emacs, y tampoco aparecen en el panel.
   puede romperlo. Por eso se fija el commit `03199df`.
 - Un evento que espera más de 60 s a que un Emacs ocupado lo atienda se pierde.
   El siguiente evento corrige el estado.
+- Dos eventos muy seguidos pueden llegar desordenados, porque cada uno viaja en
+  su propio `emacsclient` desacoplado. Por ejemplo, un `PostToolUse` tardío
+  tras `Stop` dejaría la fila en `TRABAJANDO` hasta el siguiente evento.
+- Tras `/clear`, si Emacs muere antes del siguiente prompt, `R` retoma la
+  conversación anterior.
 - No hay notificaciones (sonido, escritorio) cuando una sesión cambia de estado.
 - Varios Emacs compartiendo el mismo registro no están soportados: gana el
   último que escribe.
