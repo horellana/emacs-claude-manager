@@ -22,8 +22,14 @@
 (require 'claude-manager-remote-core-test)
 (require 'claude-manager-remote nil t)
 
-(defconst claude-manager-remote-ssh-test--real-ssh (executable-find "ssh")
-  "The real ssh, found before any test puts the guard of test/bin first.")
+(defconst claude-manager-remote-ssh-test--real-ssh
+  (let ((override (getenv "CLAUDE_MANAGER_TEST_SSH_PROGRAM")))
+    (expand-file-name (if (and override (not (string-empty-p override)))
+                          override
+                        (or (executable-find "ssh") "ssh"))))
+  "Absolute path of the real ssh, resolved at load time.
+That is before any test puts the guard of test/bin first on PATH.  Set
+CLAUDE_MANAGER_TEST_SSH_PROGRAM to use another one.")
 
 (defconst claude-manager-remote-ssh-test--variable "CLAUDE_MANAGER_TEST_SSH_HOST")
 
@@ -61,7 +67,8 @@ Emacs keeps serving its sockets meanwhile.  Return (EXIT . OUTPUT)."
     (skip-unless host)
     (claude-manager-core-test-with
       (claude-manager-startup)
-      (let* ((s (claude-manager-core-test-create "proj"))
+      (let* ((claude-manager-ssh-program claude-manager-remote-ssh-test--real-ssh)
+             (s (claude-manager-core-test-create "proj"))
              (id (claude-manager-session-id s))
              (local-socket (claude-manager-hooks-socket))
              ;; (1) The real preflight passes.
@@ -95,8 +102,8 @@ Emacs keeps serving its sockets meanwhile.  Return (EXIT . OUTPUT)."
                               (format "ls -ld %s; ls -ld %s; sleep 1" sock2 cache)))
                      (out (cdr result)))
                 (should (eql 0 (car result)))
-                (should (string-match-p "^srw------- " out))
-                (should (string-match-p "^drwx------ .*claude-manager$" out))))
+                (should (string-match-p "^srw-------[@+.]? " out))
+                (should (string-match-p "^drwx------[@+.]? .*claude-manager$" out))))
           ;; (4) The real ssh leaves the sockets: remove them.
           (claude-manager-remote-ssh-test--ssh
            host nil nil (format "rm -f %s %s" sock1 sock2)))))))
