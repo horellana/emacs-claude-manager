@@ -215,10 +215,11 @@ estar bloqueado. Si el Mac tiene una sesión gráfica abierta, el llavero ya est
 desbloqueado y no se pide nada. Si no (por ejemplo, tras reiniciar sin entrar
 en el escritorio), Emacs pide en el minibuffer la contraseña de inicio de
 sesión del Mac, sin mostrarla, y la comprueba antes de lanzar nada: si es
-incorrecta, hay un error que nombra el host y no se crea la sesión. Puede
-recordarse en memoria con `password-cache` (caduca según
-`password-cache-expiry`). Nunca se escribe en disco, no aparece en los
-argumentos de ningún proceso ni en la terminal.
+incorrecta, hay un error que nombra el host y no se crea la sesión. Solo se
+guarda en memoria si `password-cache` no es nil, y entonces durante
+`password-cache-expiry`; con `password-cache` en nil se pide cada vez. Nunca se
+escribe en disco, no aparece en los argumentos de ningún proceso ni en la
+terminal.
 
 ### Pérdida de conexión y retomar
 
@@ -234,7 +235,17 @@ TERM, se espera hasta 10 s y solo entonces se relanza. Si no termina, hay un
 error y la sesión sigue `MUERTA`.
 
 Con `k` se termina la sesión; el proceso remoto y su socket desaparecen en unos
-segundos.
+segundos. Si retomas con `R` justo después de `k`, el proceso remoto puede
+tardar en terminar: durante unos 12 s tras la `k`, `R` vuelve a comprobar el
+host una vez por segundo antes de preguntar si terminar la conversación que
+siga activa, y Emacs espera mientras tanto.
+
+### Seguridad
+
+Mientras vive una sesión remota, el socket reenviado es el socket del servidor
+de este Emacs en el host remoto (directorio 0700, socket 0600). Cualquier
+proceso que corra con tu mismo usuario en ese host puede evaluar Lisp en tu
+Emacs local. Usa solo hosts en cuya cuenta confíes.
 
 ### Configuración de Claude en el remoto
 
