@@ -28,5 +28,10 @@ Idempotent: killing an already ended process is not an error.")
 FN is called exactly once, also when the process has already ended
 by the time this is called.")
 
+(cl-defgeneric claude-manager-host-exit-status (handle)
+  "Return the exit code of the process of HANDLE, or nil while it lives.
+Once the process has ended the code is already set when the functions
+registered with `claude-manager-host-on-exit' run.")
+
 (provide 'claude-manager-host)
 ;;; claude-manager-host.el ends here

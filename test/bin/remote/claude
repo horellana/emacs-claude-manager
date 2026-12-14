@@ -1,0 +1,42 @@
+#!/bin/sh
+# Fake remote `claude'.  `auth status' prints JSON like the real CLI: logged in
+# (exit 0) iff SSH_STUB_AUTH=ok, or SSH_STUB_KEYCHAIN is set and this
+# connection's marker (see remote/security) exists; logged out otherwise
+# (exit 1).  SSH_STUB_AUTH_EXIT overrides the exit code.  Any other call
+# records auth, TERM, COLORTERM, pid, ppid and pgid in the pipeline control
+# dir ($HOME/pipe, or $HOME/pipe/SID/ when $HOME/pipe-per-session exists) and
+# execs claude-pipeline-stub with the same arguments.
+logged_in() {
+  [ "$SSH_STUB_AUTH" = ok ] && return 0
+  [ -n "$SSH_STUB_KEYCHAIN" ] && [ -e "$HOME/.stub-keychain/unlocked-${SSH_STUB_CONN:-none}" ] && return 0
+  return 1
+}
+if [ "$1" = auth ] && [ "$2" = status ]; then
+  if logged_in; then
+    printf '{\n  "loggedIn": true,\n  "authMethod": "claude.ai",\n  "apiProvider": "firstParty"\n}\n'
+    code=0
+  else
+    printf '{\n  "loggedIn": false,\n  "authMethod": "none",\n  "apiProvider": "firstParty"\n}\n'
+    code=1
+  fi
+  exit "${SSH_STUB_AUTH_EXIT:-$code}"
+fi
+ctl="$HOME/pipe"
+if [ -e "$HOME/pipe-per-session" ]; then
+  sid=unknown
+  prev=
+  for a in "$@"; do
+    case $prev in --session-id|--resume) sid=$a ;; esac
+    prev=$a
+  done
+  ctl="$ctl/$sid"
+fi
+mkdir -p "$ctl"
+if logged_in; then echo ok > "$ctl/auth"; else echo none > "$ctl/auth"; fi
+printf '%s\n' "${TERM-}" > "$ctl/term"
+printf '%s\n' "${COLORTERM-}" > "$ctl/colorterm"
+echo "$$" > "$ctl/pid"
+echo "$PPID" > "$ctl/ppid"
+ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ' > "$ctl/pgid"
+self=$(readlink -f "$0")
+exec "$(dirname "$self")/../claude-pipeline-stub" "$@"

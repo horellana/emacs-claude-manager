@@ -1,0 +1,115 @@
+#!/bin/sh
+# Stand-in for `ssh' in tests.  Usage: ssh-stub [opts] HOST [--] WORDS...
+#
+# Understood options: -t -tt -T, -o VALUE / -oVALUE (ignored); -p PORT, -l USER
+# (ignored but logged); -R SOCKET:LOCAL (see below).  Any other option makes
+# the stub exit 255 with `ssh-stub: unsupported option X'.  The words after
+# HOST (or after `--') are joined with single spaces into the remote command.
+#
+# The "remote" is $SSH_STUB_HOME (required, short path): the command runs
+# there, as `setsid $SHELL -c CMD' in a background child that the stub waits
+# for, so the remote shell's parent is the stub (the sshd-session of the real
+# thing) and it leads its own session and process group.  Killing the stub
+# does not reach the remote side.  The remote environment is built with
+# `env -i' from a whitelist: HOME, PATH=$SSH_STUB_PATH, SHELL
+# (default remote/login-shell), TERM and SSH_STUB_TTY=1 (with -t/-tt), LANG, every SSH_STUB_*
+# variable and SSH_STUB_CONN (unique per call).  Nothing else leaks.
+#
+# -R S:L: S is created as a symlink to L before the command runs and is NEVER
+# removed (like the real ssh, spike S3).  S existing or its directory missing
+# gives the ExitOnForwardFailure error and exit 255.
+#
+# Log: if $SSH_STUB_LOG is set, each call appends `CALL pid', one base64 line
+# per argv element, `END'; on exit `EXIT pid code'.
+#
+# Control: SSH_STUB_EXIT=N exits N at once.  SSH_STUB_SLEEP=N prints nothing,
+# runs nothing, sleeps N seconds and exits 255 (TERM stops it).  SIGUSR1 while
+# the command runs makes the stub exit 255 and leaves the remote side running.
+exec 3<&0
+
+log=${SSH_STUB_LOG:-}
+if [ -n "$log" ]; then
+  block="CALL $$"
+  for a in "$@"; do
+    block="$block
+$(printf '%s' "$a" | base64 -w0)"
+  done
+  block="$block
+END"
+  printf '%s\n' "$block" >> "$log"
+fi
+
+finish() {
+  if [ -n "$log" ]; then printf 'EXIT %s %s\n' "$$" "$1" >> "$log"; fi
+  exit "$1"
+}
+
+tty=
+fwd=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -t|-tt) tty=1; shift ;;
+    -T) shift ;;
+    -o|-p|-l)
+      [ $# -ge 2 ] || { echo "ssh-stub: option $1 needs an argument" >&2; finish 255; }
+      shift 2 ;;
+    -o?*|-p?*|-l?*) shift ;;
+    -R)
+      [ $# -ge 2 ] || { echo "ssh-stub: option -R needs an argument" >&2; finish 255; }
+      fwd=$2; shift 2 ;;
+    -R?*) fwd=${1#-R}; shift ;;
+    -*) echo "ssh-stub: unsupported option $1" >&2; finish 255 ;;
+    *) break ;;
+  esac
+done
+[ $# -gt 0 ] || { echo "ssh-stub: no host" >&2; finish 255; }
+shift
+[ "$1" = "--" ] && shift
+cmd="$*"
+
+if [ -n "$SSH_STUB_EXIT" ]; then finish "$SSH_STUB_EXIT"; fi
+
+if [ -n "$SSH_STUB_SLEEP" ]; then
+  sleep "$SSH_STUB_SLEEP" &
+  sl=$!
+  trap 'kill "$sl" 2>/dev/null; finish 255' TERM INT HUP
+  wait "$sl"
+  finish 255
+fi
+
+[ -n "$cmd" ] || { echo "ssh-stub: no remote command" >&2; finish 255; }
+home=${SSH_STUB_HOME:-}
+[ -n "$home" ] && [ -d "$home" ] || { echo "ssh-stub: SSH_STUB_HOME is not a directory" >&2; finish 255; }
+
+if [ -n "$fwd" ]; then
+  sock=${fwd%%:*}
+  target=${fwd#*:}
+  fail() {
+    echo "Error: remote port forwarding failed for listen path $sock" >&2
+    finish 255
+  }
+  if [ -e "$sock" ] || [ -L "$sock" ]; then fail; fi
+  [ -d "$(dirname "$sock")" ] || fail
+  ln -s "$target" "$sock" 2>/dev/null || fail
+fi
+
+here=$(cd "$(dirname "$0")" && pwd)
+shell=${SSH_STUB_SHELL:-$here/remote/login-shell}
+setsid_bin=$(command -v setsid) || { echo "ssh-stub: setsid not found" >&2; finish 255; }
+conn="$$.$(date +%s%N 2>/dev/null)"
+
+set -- "HOME=$home" "PATH=${SSH_STUB_PATH:-}" "SHELL=$shell" \
+       "LANG=${LANG:-C.UTF-8}" "SSH_STUB_CONN=$conn"
+if [ -n "$tty" ]; then set -- "$@" "TERM=${TERM:-dumb}" "SSH_STUB_TTY=1"; fi
+for name in $(env | sed -n 's/^\(SSH_STUB_[A-Za-z0-9_]*\)=.*/\1/p'); do
+  case $name in SSH_STUB_CONN|SSH_STUB_TTY) continue ;; esac
+  eval "val=\${$name}"
+  set -- "$@" "$name=$val"
+done
+
+cd "$home" || finish 255
+env -i "$@" "$setsid_bin" "$shell" -c "$cmd" <&3 3<&- &
+pid=$!
+trap 'finish 255' USR1
+wait "$pid"
+finish $?

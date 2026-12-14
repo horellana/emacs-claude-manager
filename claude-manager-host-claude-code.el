@@ -20,7 +20,7 @@
 
 (cl-defstruct (claude-manager-host-claude-code-handle
                (:constructor claude-manager-host-claude-code-handle--create))
-  process exited on-exit-fns)
+  process exited exit-code on-exit-fns)
 
 (defun claude-manager-host-claude-code--finish (handle)
   "Mark HANDLE exited and run its on-exit functions once."
@@ -48,6 +48,8 @@
                   (add-function :after (process-sentinel proc)
                                 (lambda (p _event)
                                   (unless (process-live-p p)
+                                    (setf (claude-manager-host-claude-code-handle-exit-code handle)
+                                          (process-exit-status p))
                                     (claude-manager-host-claude-code--finish handle)))))
                 eat-exec-hook)))
     ;; The Emacs id is the instance name, so two sessions in one directory get
@@ -80,6 +82,10 @@
       (funcall fn h)
     ;; The sentinel still fires for a process that already died.
     (push fn (claude-manager-host-claude-code-handle-on-exit-fns h))))
+
+(cl-defmethod claude-manager-host-exit-status
+  ((h claude-manager-host-claude-code-handle))
+  (claude-manager-host-claude-code-handle-exit-code h))
 
 (defvar claude-manager-default-backend-function)
 (setq claude-manager-default-backend-function

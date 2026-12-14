@@ -49,22 +49,26 @@ looked up on every call.  Signal one `user-error' naming every missing one."
   "Return the `--settings' JSON for session EMACS-ID reporting to SOCKET.
 PROGRAMS is a plist as returned by `claude-manager-hooks-programs'; the hook
 script receives the paths of jq, emacsclient, base64 and timeout from it."
-  (let* ((command (mapconcat #'shell-quote-argument
-                             (list claude-manager-hooks-script emacs-id socket
-                                   (plist-get programs :jq)
-                                   (plist-get programs :emacsclient)
-                                   (plist-get programs :base64)
-                                   (plist-get programs :timeout))
-                             " "))
-         (hooks (mapcar
-                 (lambda (event)
-                   (cons (intern event)
-                         (vector
-                          (append (and (member event claude-manager-hooks--tool-events)
-                                       '((matcher . "*")))
-                                  `((hooks . [((type . "command")
-                                               (command . ,command))]))))))
-                 claude-manager-hooks--events)))
+  (claude-manager-hooks-settings-for-command
+   (mapconcat #'shell-quote-argument
+              (list claude-manager-hooks-script emacs-id socket
+                    (plist-get programs :jq)
+                    (plist-get programs :emacsclient)
+                    (plist-get programs :base64)
+                    (plist-get programs :timeout))
+              " ")))
+
+(defun claude-manager-hooks-settings-for-command (command)
+  "Return the `--settings' JSON that runs shell COMMAND on every event."
+  (let ((hooks (mapcar
+                (lambda (event)
+                  (cons (intern event)
+                        (vector
+                         (append (and (member event claude-manager-hooks--tool-events)
+                                      '((matcher . "*")))
+                                 `((hooks . [((type . "command")
+                                              (command . ,command))]))))))
+                claude-manager-hooks--events)))
     (json-serialize `((hooks . ,hooks)))))
 
 (provide 'claude-manager-hooks)
