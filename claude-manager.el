@@ -20,6 +20,8 @@
 (require 'claude-manager-host)
 (require 'claude-manager-state)
 (require 'claude-manager-events)
+(require 'claude-manager-naming)
+(require 'claude-manager-registry)
 
 (provide 'claude-manager)
 ;;; claude-manager.el ends here

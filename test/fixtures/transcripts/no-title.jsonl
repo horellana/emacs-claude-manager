@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"hola"},"sessionId":"s3"}
+{"type":"assistant","message":{"role":"assistant","content":"claro"},"sessionId":"s3"}
