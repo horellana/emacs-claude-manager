@@ -73,7 +73,7 @@ Concentra todo lo propio de SSH, para que el resto del paquete solo pregunte si 
 ### D3. Un socket reenviado por lanzamiento
 - **Ruta remota:** `~/.cache/claude-manager/<id-emacs>-<nonce>.sock`, con la `~` ya expandida por el preflight; en `mac` mide 84 bytes, por debajo del límite de 104. El nonce son 8 caracteres hexadecimales aleatorios.
 - **Por qué el nonce:** `StreamLocalBindUnlink` del lado remoto lo decide el `sshd_config`, que lo tiene en `no`, así que un socket huérfano impediría el bind. Además, retomar usa el mismo id de Emacs.
-- **Permisos:** el preflight crea el directorio con `mkdir -m 700` y comprueba que es del usuario. Con `StreamLocalBindMask 0177`, valor por defecto del cliente, el socket queda en 0600.
+- **Permisos:** el preflight crea el directorio con `mkdir -m 700` y comprueba que es del usuario. Si ya existe y es del usuario, lo deja en 0700 con `chmod`; si es de otro usuario, `user-error` que nombra el host y el directorio. Con `StreamLocalBindMask 0177`, valor por defecto del cliente, el socket queda en 0600.
 - **Limpieza:** el `trap` de D1 borra el socket al salir, y el preflight borra los `<id-emacs>-*.sock` de una sesión que no tiene proceso vivo.
 - **`ExitOnForwardFailure=yes`:** si el reenvío falla, por ejemplo porque sshd lo tiene desactivado, ssh termina y el error se ve en el buffer. Es mejor que una sesión sin eventos, clavada en ESPERA.
 - **`<L>`** es el socket del servidor local, `claude-manager-hooks-socket`.
@@ -145,7 +145,7 @@ Si el preflight devuelve `auth=locked`, el llavero del Mac está bloqueado de ve
 
 ### D10. Tests
 - **`test/bin/ssh-stub`.** El backend lo usa a través de `claude-manager-ssh-program`. El stub:
-  - interpreta `-R S:L`, crea S como symlink a L y lo borra al salir;
+  - interpreta `-R S:L`: crea S como symlink a L y **no** lo borra al salir, igual que `ssh` real (S3); si S ya existe o falta su directorio, sale con 255, como `ExitOnForwardFailure=yes`;
   - ignora `-o`, `-tt`, `-p` y `-l`;
   - ejecuta el comando remoto con `sh -c` en un HOME temporal, que hace de «remoto»;
   - simula el preflight con un PATH controlado y deja forzar el código 255;
@@ -154,7 +154,7 @@ Si el preflight devuelve `auth=locked`, el llavero del Mac está bloqueado de ve
 - **Suite de contrato de hospedaje** contra el backend con `:program ssh-stub`.
 - **Unitarios:** quoting (espacios, `'`, `$`, comillas dobles, saltos de línea, UTF-8), parseo TRAMP y rechazos, el analizador de la salida del preflight y la marca «MUERTA (conexión)».
 - **Tests del protocolo con `nc`:** entrega correcta, y que un mensaje sin el espacio final se descarte. Este último documenta la Ley de Hyrum.
-- **Test `:ssh` contra `ssh localhost`**, desactivado por defecto: se activa con `CLAUDE_MANAGER_TEST_SSH_HOST`.
+- **Test `:ssh` contra un host real**, desactivado por defecto: se activa con `CLAUDE_MANAGER_TEST_SSH_HOST` (por ejemplo `mac`; en esta máquina no hay `sshd`). Cubre el preflight y la entrega de eventos ejecutando el comando de hook generado por el socket reenviado real; no lanza `claude`, porque el preflight resuelve el `claude` real del PATH de login. El lanzamiento en un host real lo cubre la prueba manual 7.3.
 
 ## Risks / Trade-offs
 

@@ -44,7 +44,7 @@
 ## 7. Documentación e integración
 
 - [ ] 7.1 Documentar en `README.md` las sesiones remotas: requisitos del remoto, uso con `/ssh:host:/ruta`, alias de `~/.ssh/config`, «MUERTA (conexión)» y limitaciones (sin multi-hop, sin persistencia tras un corte). Verificación: los comandos documentados coinciden con los nombres reales de las funciones y las variables.
-- [ ] 7.2 Test opcional `:ssh` contra un host real definido por `CLAUDE_MANAGER_TEST_SSH_HOST`: preflight, lanzamiento con `claude-pipeline-stub` copiado al HOME remoto temporal y entrega de eventos. Verificación: `make test` lo omite sin la variable, y con `ssh localhost` pasa.
+- [ ] 7.2 Test opcional `:ssh` contra un host real definido por `CLAUDE_MANAGER_TEST_SSH_HOST`: preflight y entrega de eventos, ejecutando el comando de hook generado por el socket reenviado real (sin lanzar `claude`; eso queda en 7.3). Verificación: `make test` lo omite sin la variable, y con `CLAUDE_MANAGER_TEST_SSH_HOST=mac` pasa.
 - [ ] 7.3 Prueba manual contra `mac` con `claude` real: crear, prompt, permiso, Stop, título, `k` (sin procesos ni socket en el Mac después), corte de red, `R` con el proceso anterior vivo, y crear con el llavero bloqueado. Verificación: resultado registrado en este archivo con la fecha, las versiones de `claude` y el `sha256sum` de `~/.claude/settings.json` del Mac antes y después.
 - [ ] 7.4 `make compile` sin warnings, `make lint` limpio y `make test` en verde dentro de `guix shell --pure -m manifest.scm`. Verificación: salida de los tres comandos.
 
