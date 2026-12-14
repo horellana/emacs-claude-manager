@@ -63,6 +63,37 @@ Antes de crear o retomar una sesión remota, el sistema SHALL comprobar en el ho
 - **WHEN** el usuario la retoma
 - **THEN** el sistema muestra un error que nombra `nc` y la sesión sigue MUERTA
 
+### Requirement: Autenticación de Claude Code en el remoto
+Antes de crear o retomar una sesión remota, el sistema SHALL comprobar que Claude Code tiene una sesión iniciada en el host remoto. Si el host necesita una contraseña para desbloquear las credenciales del usuario (el llavero de macOS), el sistema SHALL pedirla en el minibuffer con entrada oculta. La contraseña MUST NOT aparecer en los argumentos de ningún proceso, MUST NOT escribirse en disco y MUST NOT mostrarse en el buffer de la terminal. Solo puede recordarse en memoria, con caducidad.
+
+#### Scenario: Llavero ya desbloqueado
+- **GIVEN** un host macOS con la sesión gráfica del usuario abierta y Claude Code con la sesión iniciada
+- **WHEN** el usuario crea una sesión en ese host
+- **THEN** la sesión se lanza sin pedir ninguna contraseña
+
+#### Scenario: Llavero bloqueado
+- **GIVEN** un host macOS cuyo llavero está bloqueado
+- **WHEN** el usuario crea una sesión en ese host
+- **THEN** el sistema pide la contraseña del host en el minibuffer sin mostrarla
+- **AND** con la contraseña correcta, la sesión se lanza con Claude Code autenticado
+
+#### Scenario: Contraseña incorrecta
+- **GIVEN** un host macOS cuyo llavero está bloqueado
+- **WHEN** el usuario escribe una contraseña incorrecta
+- **THEN** el sistema muestra un error que nombra el host
+- **AND** no se lanza ningún proceso, no aparece ninguna fila nueva y esa contraseña no queda recordada
+
+#### Scenario: Contraseña recordada
+- **GIVEN** el usuario escribió correctamente la contraseña de un host hace menos que el tiempo de caducidad
+- **WHEN** crea o retoma otra sesión en ese host con el llavero bloqueado
+- **THEN** la sesión se lanza sin volver a pedirla
+
+#### Scenario: Claude Code sin sesión iniciada en el remoto
+- **GIVEN** un host donde Claude Code no tiene ninguna sesión iniciada y no hay llavero que desbloquear
+- **WHEN** el usuario crea una sesión en ese host
+- **THEN** el sistema muestra un error que dice que Claude Code no tiene la sesión iniciada en ese host
+- **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
+
 ### Requirement: Eventos de sesiones remotas
 Los eventos de hooks de una sesión remota SHALL llegar al Emacs local y producir los mismos estados y tiempos que en una sesión local. El canal de vuelta MUST ser accesible solo para el usuario en el host remoto y MUST existir solo mientras dura la sesión.
 
@@ -141,9 +172,10 @@ Si una sesión remota termina porque se perdió la conexión SSH, la sesión SHA
 #### Scenario: Terminar una sesión remota
 - **WHEN** el usuario termina desde el panel una sesión remota viva y confirma
 - **THEN** el proceso de Claude Code en el host remoto termina y la sesión pasa a MUERTA
+- **AND** en a lo sumo 15 segundos no queda en el host remoto ningún proceso de esa sesión ni su canal de eventos
 
 ### Requirement: Retomar una sesión remota
-El usuario SHALL poder retomar una sesión remota MUERTA, lo que relanza Claude Code en el mismo host y directorio sobre la misma conversación. El sistema MUST negarse a retomarla si en el host remoto sigue vivo un proceso de Claude Code de esa misma conversación.
+El usuario SHALL poder retomar una sesión remota MUERTA, lo que relanza Claude Code en el mismo host y directorio sobre la misma conversación. Si en el host remoto sigue vivo un proceso de Claude Code de esa misma conversación, el sistema MUST NOT lanzar un segundo proceso sin antes terminar ese, y SHALL ofrecer al usuario terminarlo y retomar.
 
 #### Scenario: Retomar tras un corte
 - **GIVEN** una sesión remota MUERTA por pérdida de conexión, sin proceso de Claude Code vivo en el remoto
@@ -154,8 +186,24 @@ El usuario SHALL poder retomar una sesión remota MUERTA, lo que relanza Claude 
 #### Scenario: La conversación sigue viva en el remoto
 - **GIVEN** una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
 - **WHEN** el usuario la retoma
-- **THEN** el sistema muestra un error que dice que la conversación sigue activa en el host
-- **AND** no se lanza un segundo proceso y la sesión sigue MUERTA
+- **THEN** el sistema pregunta si terminar el proceso remoto de esa conversación para retomarla
+
+#### Scenario: El usuario rechaza terminar el proceso remoto
+- **GIVEN** una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
+- **WHEN** el usuario la retoma y responde que no a la pregunta
+- **THEN** el sistema muestra un mensaje que dice que la conversación sigue activa en el host
+- **AND** no se lanza un segundo proceso, el proceso remoto sigue vivo y la sesión sigue MUERTA
+
+#### Scenario: El usuario acepta terminar el proceso remoto
+- **GIVEN** una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
+- **WHEN** el usuario la retoma y responde que sí a la pregunta
+- **THEN** el proceso remoto anterior de esa conversación termina antes de lanzar el nuevo
+- **AND** se abre una terminal con la misma conversación y la sesión pasa a ESPERA
+
+#### Scenario: El proceso remoto no termina
+- **GIVEN** el usuario aceptó terminar el proceso remoto de una conversación
+- **WHEN** ese proceso sigue vivo tras el tiempo límite de terminación
+- **THEN** el sistema muestra un error que lo dice, no lanza un segundo proceso y la sesión sigue MUERTA
 
 ### Requirement: Persistencia de sesiones remotas
 El registro SHALL conservar entre reinicios de Emacs que una sesión es remota, con su host y su directorio, sin cambiar la versión del formato del registro.

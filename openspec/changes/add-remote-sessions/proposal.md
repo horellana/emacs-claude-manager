@@ -10,7 +10,9 @@ Hoy el panel solo administra sesiones de `claude` que corren en la misma máquin
 - Los eventos de hooks de la sesión remota vuelven al Emacs local por un socket Unix reenviado con `ssh -R`, que es propio de cada lanzamiento. En el remoto, el script de hook entrega el evento con `nc -U`, no con `emacsclient`.
 - Antes de crear o retomar una sesión remota se hace una comprobación previa en el host, con un tiempo límite. Comprueba que el host responde, que el directorio existe y que están los programas remotos (`claude`, `jq`, `base64`, `timeout` y `nc` con `-U`). Si algo falla, rechaza con un error que lo nombra, sin lanzar nada ni registrar la sesión.
 - El título generado (`ai-title`) de una sesión remota se lee del transcript del remoto de forma asíncrona, como mejor esfuerzo, con el nombre del directorio como respaldo. Ni el handler de eventos ni el panel hacen I/O remota síncrona.
-- Si la sesión termina porque se perdió la conexión SSH, el panel lo indica de forma distinta a una salida normal de `claude`. La sesión remota se puede retomar con `R`, y no se retoma si su proceso anterior sigue vivo en el remoto.
+- La comprobación previa también verifica que `claude` tiene la sesión iniciada en el remoto. En macOS, las credenciales están en el llavero, que una sesión SSH solo puede usar tras `security unlock-keychain`. Si el llavero está bloqueado, Emacs pide la contraseña en el minibuffer, como lo hace TRAMP, sin que pase por argumentos, disco ni la terminal.
+- Si la sesión termina porque se perdió la conexión SSH, el panel lo indica de forma distinta a una salida normal de `claude`. La sesión remota se puede retomar con `R`. Si su proceso anterior sigue vivo en el remoto, el sistema ofrece terminarlo antes de retomar.
+- Terminar una sesión no deja procesos ni sockets en el remoto: un vigilante en el comando remoto termina la sesión cuando se cierra su conexión.
 - Los tags de una sesión remota se calculan en el remoto, con la raíz del repositorio git como raíz de proyecto.
 - El registro guarda la sesión remota con su directorio TRAMP en `:dir`. El formato del archivo no cambia: no hay claves nuevas ni cambio de versión.
 - Nunca se modifica `~/.claude/settings.json`, ni el local ni el del remoto: los hooks siguen yendo por sesión con `--settings`, y el script viaja dentro del comando del hook, sin instalar nada en el remoto.
@@ -35,7 +37,7 @@ Hoy el panel solo administra sesiones de `claude` que corren en la misma máquin
 - **Contrato de hospedaje:** se añade una operación para leer el código de salida. El resto no cambia, y el backend de `claude-code.el` se reutiliza lanzando `ssh` como programa.
 - **Dependencias:**
   - local: `ssh` (OpenSSH);
-  - remoto: `claude`, `jq`, `base64`, `timeout`, `nc` con `-U` y una shell POSIX.
+  - remoto: `claude` con la sesión iniciada, `jq`, `base64`, `timeout`, `nc` con `-U` y una shell POSIX; en macOS, además, `security`.
 - **Tests:**
   - un stub de `ssh` en `test/bin/`, que simula el remoto y el reenvío del socket;
   - el `claude-pipeline-stub` actual, usado como `claude` remoto;

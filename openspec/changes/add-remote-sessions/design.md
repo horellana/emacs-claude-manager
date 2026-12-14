@@ -19,6 +19,14 @@ Hechos verificados el 2026-12-14 que condicionan el diseño:
   - cada argumento **debe terminar en espacio**: sin él, el servidor registra `request did not end in SPC` y descarta la petición sin avisar.
 - **`sun_path` en macOS** admite 104 bytes. `$TMPDIR` mide unos 49 caracteres, y con un UUID y un sufijo se pasa del límite.
 
+Resultados de los spikes contra `mac` (2026-12-14):
+
+- **S1 (`--settings` grande):** un JSON de unos 27 KB, con el script incrustado en los 10 eventos, se acepta. `claude` 2.1.332 no conoce `Interrupt`: avisa («Unknown hook event "Interrupt" was ignored»), ignora esa entrada y aplica el resto. Los hooks se ejecutan: llegaron `UserPromptSubmit`, `StopFailure` y `SessionEnd`. No hace falta filtrar eventos por versión.
+- **Autenticación:** por `ssh`, con o sin `-tt` y con `$SHELL -lc`, `claude auth status` da `loggedIn: false`. Las credenciales están en el llavero (`security find-generic-password -s "Claude Code-credentials"` las encuentra), pero `security show-keychain-info` falla con `User interaction is not allowed`. En la misma conexión, `security unlock-keychain </dev/null` (o con una contraseña incorrecta) devuelve 0 y después `loggedIn` pasa a `true`: con la sesión gráfica abierta el llavero ya está desbloqueado y la llamada solo lo habilita para esa sesión de seguridad. El efecto dura solo esa conexión. El código de salida de `security` no sirve para saber si funcionó; hay que mirar `claude auth status`. No se probó con el llavero bloqueado de verdad (S7).
+- **S3 (permisos):** el socket reenviado queda en `srw-------`, del usuario. No se pudo probar con otro uid (`sudo` pide contraseña). Al terminar `ssh` el socket **no** se borra.
+- **S4 (terminar):** al matar el `ssh` local con HUP, TERM o KILL, el `sshd-session` del pty termina, pero la shell de `-c` y su hijo siguen vivos, adoptados por launchd, 22 s después; el `trap … HUP` no se ejecuta y el socket queda. En macOS el cierre del pty no entrega SIGHUP a la sesión. Por eso existe el vigilante de D1.
+- **S6 (`nc` de Apple):** sin `-N`, entrega el evento y termina solo en menos de 1 s, tras `-emacs-pid N` y `-print nil&n`. Sin el espacio final, el servidor responde solo `-emacs-pid` y descarta la petición.
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -41,9 +49,13 @@ Una sesión remota usa una segunda instancia del backend existente, `(claude-man
 
 El comando remoto es una sola cadena, que la shell de login del usuario interpreta con `-c`:
 
-`trap 'rm -f <S>' EXIT HUP TERM; cd <DIR> && TERM=<term> <claude-abs> <args de claude…>`
+`p=$PPID; ( while kill -0 "$p" 2>/dev/null; do sleep 5; done; rm -f <S>; kill -HUP -$$; sleep 5; kill -KILL -$$ ) & w=$!; trap 'kill "$w" 2>/dev/null; rm -f <S>' EXIT; [<desbloqueo D11>;] cd <DIR> && TERM=<term> <claude-abs> <args de claude…>`
 
-Todos los valores van entre comillas simples con el quoting POSIX de D2. El `trap` limpia el socket como mejor esfuerzo, por eso no se usa `exec`.
+Todos los valores van entre comillas simples con el quoting POSIX de D2. No se usa `exec`, porque la shell tiene que seguir viva para el `trap` y el vigilante.
+
+- **Vigilante:** S4 mostró que en macOS, al cerrarse la conexión, la shell y `claude` quedan huérfanos. El vigilante comprueba cada 5 s que el `sshd-session` padre (`$PPID`, guardado antes del subshell) sigue vivo. Cuando muere, borra el socket y termina el grupo de procesos de la shell (HUP y, 5 s después, KILL). Con `-tt` la shell de `-c` es líder de su grupo, y `claude` y el vigilante están en él. En una salida normal, el `trap … EXIT` mata al vigilante y borra el socket. Hay que verificarlo de nuevo (tarea 1.8).
+- **Límite:** el vigilante depende de que `sshd` note el cierre. Si se corta la red, con `ClientAliveInterval 0` el `sshd-session` puede seguir vivo hasta que actúe el keepalive TCP, y con él la sesión huérfana (ver D6).
+- **Desbloqueo del llavero:** solo si el preflight dijo `os=Darwin`; ver D11.
 
 - **Alternativa A:** `default-directory` TRAMP y que eat lance por `:file-handler`. Se descarta porque no permite `-R`, acopla el lanzamiento a TRAMP y a eat a la vez, y deja un `executable-find` local y un `TERMINFO` local.
 - **Alternativa B:** un script wrapper en `claude-code-program`. Es equivalente, pero suma un archivo y doble quoting sin ganar nada, porque eat ya recibe argv sin pasar por una shell.
@@ -71,14 +83,16 @@ Concentra todo lo propio de SSH, para que el resto del paquete solo pregunte si 
 ### D4. Comprobación previa: un solo `ssh`, síncrono y con tope de tiempo
 Al crear o retomar se ejecuta, con `call-process` y un tope de 10 s, `ssh -o BatchMode=yes -o ConnectTimeout=5 [opts] HOST -- <script>`. El script corre con `$SHELL -lc` para que el PATH incluya el de login, y devuelve líneas `clave=valor`:
 
-- la ruta absoluta de `claude`, `jq`, `base64`, `timeout` y `nc` (`command -v`);
+- `os`, de `uname -s`;
+- la ruta absoluta de `claude`, `jq`, `base64`, `timeout` y `nc` (`command -v`), y en Darwin también `security`;
+- `auth`: en Darwin ejecuta antes `security unlock-keychain </dev/null`, luego `claude auth status`. Da `ok` si `loggedIn` es true, `locked` si es Darwin y false, y `none` en otro caso. El código de salida de `security` se ignora (ver Context);
 - si `nc` acepta `-U`;
 - `HOME` y, con `cd DIR && pwd -P`, si el directorio existe y cuál es su ruta física;
 - `git -C DIR rev-parse --show-toplevel`, solo al crear (para los tags, D8);
-- al retomar, si hay un proceso vivo con `--session-id ID` o `--resume ID` (`pgrep -f`);
+- al retomar, si hay un proceso vivo con `--session-id ID` o `--resume ID` (`pgrep -f`), y su grupo de procesos;
 - además, crea el directorio de sockets y borra los sockets huérfanos de la sesión.
 
-Si falta algo, `user-error` nombrando el host y lo que falta. Las rutas absolutas resueltas se usan en el lanzamiento y en los hooks, igual que hoy `claude-manager-hooks-programs` resuelve las rutas locales al lanzar.
+Si falta algo, `user-error` nombrando el host y lo que falta. `auth=none` es un `user-error` que dice que `claude` no tiene la sesión iniciada en ese host; `auth=locked` pasa a D11. Las rutas absolutas resueltas se usan en el lanzamiento y en los hooks, igual que hoy `claude-manager-hooks-programs` resuelve las rutas locales al lanzar.
 
 - **Por qué síncrono:** lo dispara el usuario, tarda alrededor de 1 s y tiene un tope. Hacerlo asíncrono obligaría a crear y retomar en dos fases, sin que el usuario gane nada.
 - **Alternativa:** comprobar con TRAMP (`file-directory-p`, `executable-find … t`). Se descarta porque son varias llamadas síncronas de unos 0,25 s cada una y pueden quedarse colgadas hasta `tramp-connection-timeout`.
@@ -87,17 +101,17 @@ Si falta algo, `user-error` nombrando el host y lo que falta. Las rutas absoluta
 - **Sesiones remotas:** el comando de cada hook es `sh -c '<contenido de bin/claude-manager-hook>' claude-manager-hook ID S --nc JQ BASE64 TIMEOUT NC`, con las rutas del preflight.
 - **Sesiones locales:** se mantiene el comando actual, con la ruta del script local y la entrega con `emacsclient`.
 - **Cambios en el script:** se añade un modo `--nc`, que valida y usa las rutas dadas igual que el modo de 6 argumentos. En ese modo construye la petición `-nowait -eval (claude-manager-hook-receive&_"ID"&_"B64") ` más un salto de línea (ID es un UUID ya validado y B64 solo lleva `[A-Za-z0-9+/=]`, así que basta con convertir los espacios en `&_`). La envía con `timeout 60 nc -U S`, desacoplado y con la salida y los errores en `/dev/null`, igual que hoy.
-- **Cierre de la conexión:** con `-nowait` el servidor cierra tras responder, así que `nc` termina sin necesitar `-N`. Hay que confirmarlo con el `nc` de Apple (S6).
+- **Cierre de la conexión:** con `-nowait` el servidor cierra tras responder, así que `nc` termina sin necesitar `-N`. Confirmado con el `nc` de Apple (S6).
 - **Por qué incrustado:** no hay nada que instalar ni versionar en el remoto, y el texto que se ejecuta es el del archivo, que ya cubren los tests del script. El coste es un `--settings` de unos 15 KB.
-- **Alternativa:** instalar una sola vez `~/.cache/claude-manager/hook-<sha256>.sh`. Queda como plan B si el JSON grande da problemas (S1).
+- **Alternativa:** instalar una sola vez `~/.cache/claude-manager/hook-<sha256>.sh`. Era el plan B si el JSON grande daba problemas; S1 mostró que no los da.
 - **Por qué `nc` y no `emacsclient`:** el remoto no necesita Emacs. A cambio dependemos del protocolo interno de `server.el` (Ley de Hyrum), así que un test de integración contra un servidor real fija el formato, incluido el espacio final.
 
 ### D6. Fin del proceso: código de salida y conexión perdida
 - **Contrato de hospedaje:** se añade una operación, `claude-manager-host-exit-status (handle)`, que devuelve el código de salida, o nil mientras el proceso vive. El backend de `claude-code.el` lo guarda en el sentinel, y el backend falso también lo implementa.
 - **Detección:** si la sesión es remota y ssh salió con 255, `core` marca la sesión como `:lost-connection t`, solo en memoria. El panel muestra entonces «MUERTA (conexión)», aunque el estado siga siendo `dead`: el orden y la máquina de estados no cambian.
 - **Tiempo:** `ServerAliveInterval=15` y `ServerAliveCountMax=3` detectan el corte en unos 45 s, dentro de los 60 s que pide la spec.
-- **Retomar:** el preflight se niega si `pgrep` encuentra un `claude` vivo de esa conversación. Ocurre porque `ClientAliveInterval 0` puede dejar huérfano al proceso remoto.
-- **Terminar:** `claude-code--kill-buffer` mata el ssh local; sshd cierra el pty y `claude` recibe SIGHUP. Hay que confirmarlo (S4).
+- **Retomar con un proceso vivo:** si el preflight encuentra con `pgrep` un `claude` vivo de esa conversación (por ejemplo, tras un corte que `sshd` no detectó), `core` pregunta con `y-or-n-p` si terminarlo. Si no, `user-error` que dice que la conversación sigue activa en el host. Si sí, un segundo `ssh` síncrono, con tope de 15 s, manda TERM al grupo de procesos encontrado, espera hasta 10 s a que desaparezca y, si sigue, `user-error` sin lanzar nada. Solo entonces se lanza con `--resume`.
+- **Terminar:** `claude-code--kill-buffer` mata el ssh local. S4 mostró que eso **no** basta en macOS: lo cubre el vigilante de D1, que termina la sesión remota en unos 5 a 10 s.
 
 ### D7. Título remoto: lectura asíncrona
 Cuando llega `Stop` o `StopFailure` en una sesión remota, `core` lanza `make-process` con `ssh -o BatchMode=yes -o ConnectTimeout=5 HOST -- tail -c 65536 <transcript_path entre comillas>`:
@@ -118,12 +132,24 @@ Los fallos se ignoran y queda el nombre de respaldo. TRAMP no interviene: con co
 ### D9. `TERM` en el remoto
 El remoto no tiene la terminfo de eat. El comando remoto fija `TERM` según el resultado del spike S2. Por defecto será `xterm-256color` y `COLORTERM=truecolor`, y quedará configurable con `claude-manager-remote-term`.
 
+### D11. Contraseña del llavero desde el minibuffer
+Si el preflight devuelve `auth=locked`, el llavero del Mac está bloqueado de verdad (por ejemplo, tras reiniciar sin entrar en la sesión gráfica):
+
+- **Pedirla:** `core` la pide con `password-read` (`read-passwd` más `password-cache`), con la clave `claude-manager:<host>`. Es el mecanismo que usa TRAMP, y respeta `password-cache-expiry`.
+- **Entregarla:** el comando remoto de D1 la pide por el socket reenviado, ya existente, con `nc -U <S>` y la petición `-eval (claude-manager-remote-password&_"NONCE") `. Emacs responde con la contraseña en base64 solo una vez por nonce, y solo si ese nonce espera una contraseña. El remoto la decodifica con `base64 -D` y la pasa a `security unlock-keychain` por stdin con `printf` (builtin). No aparece en argumentos, disco ni pty, y no se depende del texto del prompt de macOS.
+- **Verificar antes de lanzar:** con la contraseña leída, un `ssh -o BatchMode=yes` síncrono (sin tty, tope de 10 s) se la pasa por stdin a `security unlock-keychain` y ejecuta `claude auth status`. Si sigue en false, se borra de `password-cache` y se lanza un `user-error` que nombra el host, sin lanzar nada ni registrar fila. Así una contraseña incorrecta se detecta antes de crear nada, como cualquier otro fallo del preflight.
+- **Fallo al lanzar:** si aun así el desbloqueo de la sesión falla (por ejemplo, el llavero se volvió a bloquear entre medias), el comando remoto escribe `claude-manager: keychain-unlock-failed` y sale con 3. La sesión queda MUERTA como cualquier salida de `claude`, y la contraseña se borra de `password-cache`.
+- **Sin verificar (S7):** que `security unlock-keychain` lea la contraseña de stdin con el llavero bloqueado, sin tty (verificación) y con tty (`-tt`, lanzamiento). Si con tty la lee de `/dev/tty`, el comando remoto la ejecuta con la entrada y la salida redirigidas y sin terminal de control; si tampoco funciona, hay que volver a decidir.
+- **Alternativa:** detectar el prompt de macOS en el buffer de eat y enviar la contraseña con `process-send-string`. Se descarta: depende del texto del prompt, compite con eat por la salida y, si la contraseña llega antes de que se desactive el eco, se ve en la terminal.
+- **Alternativa:** un token de `claude setup-token` exportado como `CLAUDE_CODE_OAUTH_TOKEN`. Se descarta porque obliga a guardar un secreto de larga vida en el remoto.
+
 ### D10. Tests
 - **`test/bin/ssh-stub`.** El backend lo usa a través de `claude-manager-ssh-program`. El stub:
   - interpreta `-R S:L`, crea S como symlink a L y lo borra al salir;
   - ignora `-o`, `-tt`, `-p` y `-l`;
   - ejecuta el comando remoto con `sh -c` en un HOME temporal, que hace de «remoto»;
-  - simula el preflight con un PATH controlado y deja forzar el código 255.
+  - simula el preflight con un PATH controlado y deja forzar el código 255;
+  - simula `uname` y un `security`/`claude auth status` falsos para los casos `ok`, `locked` (con contraseña correcta e incorrecta) y `none`.
 - **El `claude` remoto** es `test/bin/claude-pipeline-stub`. Ejecuta el comando de hook real (el script incrustado con `--nc`) y requiere `netcat-openbsd` en `manifest.scm`.
 - **Suite de contrato de hospedaje** contra el backend con `:program ssh-stub`.
 - **Unitarios:** quoting (espacios, `'`, `$`, comillas dobles, saltos de línea, UTF-8), parseo TRAMP y rechazos, el analizador de la salida del preflight y la marca «MUERTA (conexión)».
@@ -132,13 +158,16 @@ El remoto no tiene la terminfo de eat. El comando remoto fija `TERM` según el r
 
 ## Risks / Trade-offs
 
-- [Versiones distintas de `claude` (remoto 2.1.332, local 2.1.346): puede no conocer algún evento de hook (`Interrupt`, `StopFailure`, `PermissionRequest`) y rechazar el `--settings`] → Spike S1 antes de construir. Si lo rechaza, el preflight registra `claude --version` y los eventos se filtran por versión.
+- [Versiones distintas de `claude` (remoto 2.1.332, local 2.1.346)] → S1: el remoto ignora `Interrupt` con un aviso y acepta el resto. Se acepta el aviso; no se filtra por versión.
+- [El socket reenviado es el servidor de Emacs, que evalúa cualquier expresión] → Cualquier proceso del mismo uid en el remoto puede ejecutar código en el Emacs local mientras la sesión vive. Ya era así con el socket local; el socket es 0600 (S3). Se acepta: el usuario remoto es el mismo usuario.
+- [La contraseña del llavero pasa por el socket] → Solo una vez por nonce y solo si se pidió; en el remoto vive en una variable de shell y se entrega por stdin. Pendiente de S7.
+- [Tras un corte que `sshd` no detecta, el `claude` remoto puede seguir vivo horas] → Al retomar se ofrece terminarlo (D6).
 - [El protocolo de `server.el` es interno] → Test de integración que fija el formato. Si cambia, el síntoma es que no llegan eventos remotos, no un fallo de Emacs.
-- [Un `claude` huérfano tras un corte puede seguir escribiendo el transcript] → Comprobación con `pgrep` al retomar (D6). No se mata automáticamente.
+- [Un `claude` huérfano tras un corte puede seguir escribiendo el transcript] → Comprobación con `pgrep` al retomar (D6). Solo se termina si el usuario lo acepta.
 - [Variantes de `nc`: GNU netcat no tiene `-U` y el de Apple no tiene `-N`] → El preflight comprueba `-U`, y el diseño no depende de `-N` (S6).
 - [El preflight bloquea Emacs hasta 10 s si el host no responde] → Solo ocurre en una acción del usuario, con tope y mensaje. La spec lo acota a 10 s.
 - [El `--settings` con el script incrustado mide unos 15 KB y se ve en `ps` y en `/hooks`] → Es aceptable. El plan B es el script instalado con el hash en el nombre (D5).
-- [El `trap` impide usar `exec`: hay un `sh` intermedio entre sshd y `claude`] → Las señales del pty llegan a todo el grupo de procesos de primer plano. Se verifica en S4.
+- [El `trap` y el vigilante impiden usar `exec`: hay una shell intermedia entre sshd y `claude`] → S4 mostró que el cierre del pty no entrega SIGHUP en macOS; el vigilante termina el grupo. Se verifica en la tarea 1.8.
 - [El nombre del buffer muestra el directorio local] → Es cosmético. Se puede ajustar más adelante con `claude-code--buffer-name` si molesta.
 
 ## Migration Plan
@@ -149,3 +178,4 @@ No hay migración: el formato del registro no cambia y las sesiones locales sigu
 
 - Si el nombre del buffer de una sesión remota debe incluir el host. Es cosmético y no afecta a la spec.
 - El valor final de `TERM` (S2).
+- Si `security unlock-keychain` lee stdin con tty y el llavero bloqueado (S7).
