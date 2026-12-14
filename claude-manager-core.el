@@ -256,7 +256,7 @@ password that PASSWORD (non-nil: one is waiting) is fetched by."
                    (funcall q (plist-get pre :claude))
                    (funcall q "\"loggedIn\"[[:space:]]*:[[:space:]]*true")))
           "\n")))
-       (format "cd %s && TERM=%s %s %s"
+       (format "cd %s && TERM=%s COLORTERM=truecolor %s %s"
                (funcall q dir) (funcall q claude-manager-remote-term)
                (funcall q (plist-get pre :claude))
                (mapconcat q args " "))))
