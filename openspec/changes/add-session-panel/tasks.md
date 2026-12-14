@@ -2,14 +2,14 @@
 
 ## 1. Spikes (resolver riesgos antes de construir)
 
-- [ ] 1.1 S1: capturar los payloads JSON reales de `UserPromptSubmit`, `PreToolUse`, `Notification` (permiso e inactividad), `Stop` y `SessionEnd` con `claude` 2.1.346. Guardar ejemplos anonimizados en `test/fixtures/hooks/` y anotar en `design.md` qué campo distingue un pedido de permiso de la inactividad (o confirmar el plan B de D4). Verificación: un fixture por cada evento y D4 actualizado.
-- [ ] 1.2 S2: confirmar si `--settings <json>` con hooks se **suma** a los hooks de `~/.claude/settings.json` o los **reemplaza**. Prueba: un hook global que escribe en el archivo A y otro inyectado que escribe en B; ver cuáles se ejecutan. Anotar el resultado en D3. Verificación: resultado registrado y, si reemplaza, D3 vuelto a decidir con el usuario antes de seguir.
-- [ ] 1.3 S3: medir cuándo aparece la primera entrada `ai-title` en el transcript (tras cuántos turnos) y si cambia después. Anotar en D6. Verificación: observación registrada con versión de `claude` y fecha.
+- [x] 1.1 S1: capturar los payloads JSON reales de los eventos de hook con `claude` 2.1.346 y guardarlos anonimizados en `test/fixtures/hooks/`. Resultado: 10 fixtures; `PermissionRequest` (inmediato) e `Interrupt` (rechazo y Esc) incorporados a D4; `notification_type: "permission_prompt"` distingue el permiso. No se capturó `idle_prompt` (no cambia el estado). Verificación: fixtures en el repo y D4 reescrito con la tabla verificada.
+- [x] 1.2 S2: confirmar si `--settings <json>` con hooks se suma a las otras fuentes o las reemplaza. Resultado: **se suma** (probado con un settings de proyecto como sustituto, sin tocar el global; coincide con la documentación). Verificación: resultado registrado en D3.
+- [x] 1.3 S3: medir cuándo aparece `ai-title` en el transcript. Resultado: presente al `Stop` del primer turno; no cambió en el segundo (2 sesiones). Verificación: observación registrada en D6 con versión y fecha.
 
 ## 2. Esqueleto y entorno
 
 - [ ] 2.1 Crear la estructura del paquete (`claude-manager.el` con cabecera de paquete, `test/`, `Makefile` o `Eldev` con objetivos `test`, `lint` y `compile`) y un `manifest.scm` de Guix con Emacs, `claude-code.el`, `eat` y `transient`. Verificación: `make test` corre (0 tests) y `make compile` no da warnings.
-- [ ] 2.2 Walking skeleton: comando que lanza una sesión vía `claude-code.el` con `--session-id` y `--settings`, recibe un evento `Stop` real y lo muestra con `message`. Verificación: prueba manual documentada en `README.md` (lanzar, enviar "hola", ver el mensaje); sin cambios en `~/.claude/settings.json`, comprobado con `sha256sum` antes y después.
+- [ ] 2.2 Walking skeleton: comando que lanza una sesión vía `claude-code.el` con `--session-id` y `--settings` (hook `Stop` → script `claude-manager-hook` → `emacsclient --no-wait --eval`) y muestra el evento con `message`. Verificación: prueba manual documentada en `README.md` (lanzar, enviar "hola", ver el mensaje); `~/.claude/settings.json` sin cambios, comprobado con `sha256sum` antes y después; confirmar que `--no-wait` no hace esperar a Claude.
 
 ## 3. Modelo de sesión y máquina de estados
 
@@ -17,12 +17,14 @@
 - [ ] 3.2 Validación del payload de hooks en la frontera (D5): campos requeridos, `session_id` registrado; los demás se descartan. Verificación: tests ERT con los fixtures de 1.1 y con payloads malformados (JSON inválido, campos ausentes, id desconocido) que se descartan sin errores.
 - [ ] 3.3 Orden por atención y desempate por antigüedad. Verificación: tests ERT de los escenarios de "Orden por atención".
 
-## 4. Integración con claude-code.el
+## 4. Hospedaje y canal de eventos
 
-- [ ] 4.1 Módulo adaptador único: lanzar o retomar con `--session-id`, `--settings`, `--name` y `--resume`; generar el JSON de hooks por sesión; suscribirse a `claude-code-event-hook`; sentinel del proceso para MUERTA. Verificación: test de integración que lanza un `claude` falso (script que emite los eventos de los fixtures vía el wrapper) y comprueba la secuencia de estados.
-- [ ] 4.2 Handler diferido (D5): actualizar estado y coalescer el redibujado en un timer. Verificación: test que envía 100 eventos seguidos y comprueba un solo redibujado agendado; medir el tiempo del handler y registrar el p99 (objetivo < 50 ms) con máquina y versión de Emacs.
-- [ ] 4.3 Transición de TERMINÓ a ESPERA al hacer visible el buffer (D4). Verificación: test ERT que muestra el buffer en una ventana y comprueba el cambio de estado.
-- [ ] 4.4 Aviso si el servidor de Emacs no está activo al crear la primera sesión. Verificación: test con el servidor apagado que comprueba el aviso.
+- [ ] 4.1 Interfaz de hospedaje (D1: `start`, `buffer`, `live-p`, `kill`, `on-exit`) y backend falso que reproduce eventos de fixtures. Verificación: suite de contrato ERT que pasa contra el backend falso (`kill` idempotente, `on-exit` llamado exactamente una vez, `buffer` nil tras morir).
+- [ ] 4.2 Script `claude-manager-hook` y generación del JSON de `--settings` con los eventos de D4. Verificación: test que pasa cada fixture por el script hacia un servidor de Emacs de prueba y comprueba que llega; con el servidor apagado el script sale con código 0, sin salida, en menos de 1 s.
+- [ ] 4.3 Backend `claude-code.el` (único archivo que nombra sus símbolos): `start` con `--session-id`/`--resume`, `--settings` y `--name`. Verificación: la suite de contrato de 4.1 pasa contra este backend con `claude-code-program` apuntando a un `claude` falso; un test comprueba que ningún otro archivo del paquete menciona `claude-code-`.
+- [ ] 4.4 Handler diferido (D5): actualizar estado y coalescer el redibujado en un timer. Verificación: test que envía 100 eventos seguidos y comprueba un solo redibujado agendado; medir el tiempo del handler y registrar el p99 (objetivo < 50 ms) con máquina y versión de Emacs.
+- [ ] 4.5 Transición de TERMINÓ a ESPERA al hacer visible el buffer (D4). Verificación: test ERT que muestra el buffer en una ventana y comprueba el cambio de estado.
+- [ ] 4.6 Aviso si el servidor de Emacs no está activo al crear la primera sesión. Verificación: test con el servidor apagado que comprueba el aviso.
 
 ## 5. Nombre y tags
 

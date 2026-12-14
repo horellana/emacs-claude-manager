@@ -49,6 +49,21 @@ El sistema SHALL mantener para cada sesión uno de estos estados: NECESITA-PERMI
 - **WHEN** el usuario responde y Claude Code continúa trabajando
 - **THEN** la sesión vuelve a TRABAJANDO
 
+#### Scenario: El usuario rechaza el permiso
+- **GIVEN** una sesión en NECESITA-PERMISO
+- **WHEN** el usuario rechaza el pedido de permiso
+- **THEN** la sesión pasa a ESPERA
+
+#### Scenario: El usuario interrumpe a Claude
+- **GIVEN** una sesión en TRABAJANDO
+- **WHEN** el usuario interrumpe el turno (Esc)
+- **THEN** la sesión pasa a ESPERA
+
+#### Scenario: El turno termina por un error
+- **GIVEN** una sesión en TRABAJANDO
+- **WHEN** el turno de Claude Code termina por un error de la API
+- **THEN** la sesión pasa a TERMINÓ
+
 #### Scenario: Claude termina su turno
 - **GIVEN** una sesión en TRABAJANDO
 - **WHEN** Claude Code termina de responder
