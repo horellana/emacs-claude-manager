@@ -47,7 +47,9 @@
 ## 8. Verificación integral
 
 - [x] 8.1 Prueba manual con `claude` real y la suscripción: tres sesiones en dos proyectos; forzar un pedido de permiso, terminar un turno, matar un proceso, reiniciar Emacs y retomar. Comprobar cada escenario del spec y registrar el resultado (pasa/falla por escenario) en el PR. Verificación: checklist completo en la descripción del PR y `~/.claude/settings.json` sin cambios (`sha256sum`).
-- [ ] 8.2 Prueba de no bloqueo con cuatro sesiones trabajando a la vez mientras se edita otro buffer; registrar el p99 del handler medido en 4.2 bajo esa carga. Verificación: números registrados con máquina, versión de Emacs y método.
+- [x] 8.2 Prueba de no bloqueo con cuatro sesiones trabajando a la vez mientras se edita otro buffer; registrar el p99 del handler medido en 4.2 bajo esa carga. Verificación: números registrados con máquina, versión de Emacs y método.
+  - Resultado (2026-12-14, AMD Ryzen 7 PRO 4750U, 16 hilos, Linux 7.3.6, GNU Emacs 31.1 del manifest, commit c349bf2): dos corridas de 30 s; ~3500 eventos cada una. Handler `claude-manager-hook-receive`: p50 0,030/0,031 ms, p99 0,217/0,219 ms, máx 0,603/0,501 ms. Timer de "tecleo" de 10 ms en otro buffer: p50 10,0 ms, p99 10,8/10,6 ms, máx 34,6/29,4 ms.
+  - Método: variante de T115 en `emacs --batch` (sin redisplay). Cuatro sesiones con el backend de prueba; un `sh` dispara en paralelo, cada ~20 ms, el `bin/claude-manager-hook` real (vía `emacsclient`) por sesión con los fixtures UserPromptSubmit, PreToolUse, PostToolUse y Stop. Duración de cada llamada medida con un advice `:around`. La edición se simula con un timer de 10 ms que inserta en otro buffer; se mide el intervalo real entre disparos. No se usó `claude` real.
 
 ## Workflow follow-up
 
