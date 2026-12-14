@@ -1,0 +1,369 @@
+;;; claude-manager-panel-test.el --- Tests for panel rendering  -*- lexical-binding: t; -*-
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'claude-manager-test-helper)
+(require 'claude-manager-model nil t)
+(require 'claude-manager-panel nil t)
+
+(defconst claude-manager-panel-test--t0 100000.0 "Fixed clock origin.")
+
+(defun claude-manager-panel-test--mk (id state ago &rest args)
+  "Register a session ID in STATE that changed AGO seconds before the fixed clock."
+  (claude-manager-session-register
+   (apply #'make-claude-manager-session
+          :id id :dir (format "/tmp/proj-%s" id) :state state
+          :changed-at (- claude-manager-panel-test--t0 ago)
+          args)))
+
+(defmacro claude-manager-panel-test--with (&rest body)
+  "Run BODY with an empty registry, a fixed clock and a clean panel."
+  (declare (indent 0))
+  `(let ((claude-manager--registry (make-hash-table :test 'equal))
+         (claude-manager-redraw-functions nil))
+     (claude-manager-test-with-clock claude-manager-panel-test--t0
+       (unwind-protect (progn ,@body)
+         (when-let* ((b (get-buffer "*claude-manager*")))
+           (let ((kill-buffer-query-functions nil)) (kill-buffer b)))
+         (when (and (boundp 'claude-manager-panel--tick-timer)
+                    (timerp claude-manager-panel--tick-timer))
+           (cancel-timer claude-manager-panel--tick-timer))))))
+
+(defun claude-manager-panel-test--ids (sessions)
+  (mapcar #'claude-manager-session-id sessions))
+
+(defun claude-manager-panel-test--rows ()
+  "Return the panel rows as a list of (ID . COLUMN-VECTOR)."
+  (with-current-buffer (claude-manager-panel-buffer)
+    (save-excursion
+      (goto-char (point-min))
+      (let (rows)
+        (while (not (eobp))
+          (when-let* ((id (tabulated-list-get-id)))
+            (push (cons id (append (tabulated-list-get-entry) nil)) rows))
+          (forward-line 1))
+        (nreverse rows)))))
+
+(defun claude-manager-panel-test--row-ids ()
+  (mapcar #'car (claude-manager-panel-test--rows)))
+
+(defun claude-manager-panel-test--show ()
+  "Display the panel buffer in the selected window."
+  (set-window-buffer (selected-window) (claude-manager-panel-buffer)))
+
+(defun claude-manager-panel-test--hide ()
+  (set-window-buffer (selected-window) (get-buffer-create "*cm-other*")))
+
+(defun claude-manager-panel-test--timer-live-p ()
+  (and (boundp 'claude-manager-panel--tick-timer)
+       (timerp claude-manager-panel--tick-timer)
+       (memq claude-manager-panel--tick-timer timer-list)
+       t))
+
+(defun claude-manager-panel-test--fire-tick ()
+  (let ((tm claude-manager-panel--tick-timer))
+    (apply (timer--function tm) (timer--args tm))))
+
+;;; Ordering (T75, T76, T77)
+
+(ert-deftest claude-manager-panel-sort-puts-states-in-attention-order ()
+  (claude-manager-panel-test--with
+    (let* ((ss (list (claude-manager-panel-test--mk "dead" 'dead 5)
+                     (claude-manager-panel-test--mk "idle" 'idle 5)
+                     (claude-manager-panel-test--mk "work" 'working 5)
+                     (claude-manager-panel-test--mk "done" 'done 5)
+                     (claude-manager-panel-test--mk "perm" 'needs-permission 5))))
+      (should (equal '("perm" "done" "work" "idle" "dead")
+                     (claude-manager-panel-test--ids
+                      (claude-manager-panel-sort ss)))))))
+
+(ert-deftest claude-manager-panel-sort-puts-older-state-change-first-within-a-state ()
+  (claude-manager-panel-test--with
+    (let ((ss (list (claude-manager-panel-test--mk "recent" 'done 60)
+                    (claude-manager-panel-test--mk "old" 'done 600))))
+      (should (equal '("old" "recent")
+                     (claude-manager-panel-test--ids
+                      (claude-manager-panel-sort ss)))))))
+
+(ert-deftest claude-manager-panel-sort-breaks-equal-timestamps-deterministically-by-id ()
+  (claude-manager-panel-test--with
+    (let* ((a (claude-manager-panel-test--mk "a" 'working 30))
+           (b (claude-manager-panel-test--mk "b" 'working 30))
+           (c (claude-manager-panel-test--mk "c" 'working 30)))
+      (should (equal '("a" "b" "c")
+                     (claude-manager-panel-test--ids
+                      (claude-manager-panel-sort (list c a b)))))
+      (should (equal '("a" "b" "c")
+                     (claude-manager-panel-test--ids
+                      (claude-manager-panel-sort (list b c a))))))))
+
+(ert-deftest claude-manager-panel-session-needing-permission-moves-to-first-row-on-refresh ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "w" 'working 50)
+    (claude-manager-panel-test--mk "i" 'idle 40)
+    (let ((x (claude-manager-panel-test--mk "x" 'working 10)))
+      (claude-manager-panel-open)
+      (should-not (equal "x" (car (claude-manager-panel-test--row-ids))))
+      (setf (claude-manager-session-state x) 'needs-permission)
+      (claude-manager-panel-refresh)
+      (should (equal "x" (car (claude-manager-panel-test--row-ids)))))))
+
+;;; Listing (T78)
+
+(ert-deftest claude-manager-panel-lists-sessions-of-different-projects-as-three-flat-rows ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "s1" 'working 5 :dir "/home/u/proj-a")
+    (claude-manager-panel-test--mk "s2" 'idle 5 :dir "/home/u/proj-a")
+    (claude-manager-panel-test--mk "s3" 'dead 5 :dir "/home/u/proj-b")
+    (claude-manager-panel-open)
+    (should (= 3 (length (claude-manager-panel-test--rows))))
+    (with-current-buffer (claude-manager-panel-buffer)
+      ;; Every body line is a session row: no section or header lines.
+      (goto-char (point-min))
+      (while (not (eobp))
+        (should (tabulated-list-get-id))
+        (forward-line 1)))))
+
+;;; Row content (T79, T80, T81)
+
+(ert-deftest claude-manager-panel-row-shows-state-name-tag-and-elapsed-time ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "s1" 'working 10
+                                   :name "Fix parser" :tags '("aoc-2026"))
+    (claude-manager-panel-open)
+    (should (equal '("s1" "TRABAJANDO" "Fix parser" "aoc-2026" "10s")
+                   (car (claude-manager-panel-test--rows))))))
+
+(ert-deftest claude-manager-panel-tags-render-joined-by-a-single-space ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "s1" 'idle 5 :name "n" :tags '("guix" "urgente"))
+    (claude-manager-panel-open)
+    (should (equal "guix urgente"
+                   (nth 3 (car (claude-manager-panel-test--rows)))))))
+
+(ert-deftest claude-manager-panel-state-labels-are-in-spanish ()
+  (should (equal "PERMISO" (claude-manager-panel-state-label 'needs-permission)))
+  (should (equal "TERMINÓ" (claude-manager-panel-state-label 'done)))
+  (should (equal "TRABAJANDO" (claude-manager-panel-state-label 'working)))
+  (should (equal "ESPERA" (claude-manager-panel-state-label 'idle)))
+  (should (equal "MUERTA" (claude-manager-panel-state-label 'dead))))
+
+(ert-deftest claude-manager-panel-elapsed-time-uses-the-largest-whole-unit ()
+  (should (equal "0s" (claude-manager-panel-format-elapsed 0)))
+  (should (equal "59s" (claude-manager-panel-format-elapsed 59)))
+  (should (equal "1m" (claude-manager-panel-format-elapsed 60)))
+  (should (equal "59m" (claude-manager-panel-format-elapsed 3599)))
+  (should (equal "1h" (claude-manager-panel-format-elapsed 3600)))
+  (should (equal "23h" (claude-manager-panel-format-elapsed 86399)))
+  (should (equal "1d" (claude-manager-panel-format-elapsed 86400))))
+
+(ert-deftest claude-manager-panel-elapsed-time-floors-fractions ()
+  (should (equal "59s" (claude-manager-panel-format-elapsed 59.9)))
+  (should (equal "1m" (claude-manager-panel-format-elapsed 119.9))))
+
+;;; Name column
+
+(ert-deftest claude-manager-panel-name-prefers-manual-name-over-title-and-directory ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "s1" 'idle 5 :name "Manual" :title "Auto"
+                                   :dir "/home/u/cv-maker")
+    (claude-manager-panel-open)
+    (should (equal "Manual" (nth 2 (car (claude-manager-panel-test--rows)))))))
+
+(ert-deftest claude-manager-panel-name-falls-back-to-title-then-directory-basename ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "t" 'idle 5 :title "Auto title"
+                                   :dir "/home/u/cv-maker")
+    (claude-manager-panel-test--mk "d" 'idle 5 :dir "/home/u/cv-maker")
+    (claude-manager-panel-open)
+    (let ((rows (claude-manager-panel-test--rows)))
+      (should (equal "Auto title" (nth 2 (assoc "t" rows))))
+      (should (equal "cv-maker" (nth 2 (assoc "d" rows)))))))
+
+(ert-deftest claude-manager-panel-empty-manual-name-falls-back-to-automatic-name ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "e" 'idle 5 :name "" :title "Auto title"
+                                   :dir "/home/u/cv-maker")
+    (claude-manager-panel-test--mk "f" 'idle 5 :name "" :dir "/home/u/cv-maker/")
+    (claude-manager-panel-open)
+    (let ((rows (claude-manager-panel-test--rows)))
+      (should (equal "Auto title" (nth 2 (assoc "e" rows))))
+      (should (equal "cv-maker" (nth 2 (assoc "f" rows)))))))
+
+(ert-deftest claude-manager-panel-name-column-uses-the-name-function ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "s1" 'idle 5 :name "Manual")
+    (let ((claude-manager-panel-name-function
+           (lambda (s) (concat "custom-" (claude-manager-session-id s)))))
+      (claude-manager-panel-open)
+      (should (equal "custom-s1" (nth 2 (car (claude-manager-panel-test--rows))))))))
+
+;;; Cursor (T82)
+
+(ert-deftest claude-manager-panel-cursor-follows-its-session-when-rows-move ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "a" 'working 50)
+    (claude-manager-panel-test--mk "b" 'working 40)
+    (let ((c (claude-manager-panel-test--mk "c" 'idle 30)))
+      (claude-manager-panel-open)
+      (with-current-buffer (claude-manager-panel-buffer)
+        (goto-char (point-min))
+        (while (not (equal "c" (tabulated-list-get-id)))
+          (forward-line 1)))
+      (setf (claude-manager-session-state c) 'needs-permission)
+      (claude-manager-panel-refresh)
+      (should (equal "c" (car (claude-manager-panel-test--row-ids))))
+      (with-current-buffer (claude-manager-panel-buffer)
+        (should (equal "c" (tabulated-list-get-id)))))))
+
+(ert-deftest claude-manager-panel-cursor-lands-on-a-valid-row-when-its-session-is-removed ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "a" 'working 50)
+    (claude-manager-panel-test--mk "b" 'working 40)
+    (claude-manager-panel-test--mk "c" 'idle 30)
+    (claude-manager-panel-open)
+    (with-current-buffer (claude-manager-panel-buffer)
+      (goto-char (point-min))
+      (while (not (equal "c" (tabulated-list-get-id)))
+        (forward-line 1)))
+    (claude-manager-session-remove "c")
+    (claude-manager-panel-refresh)
+    (with-current-buffer (claude-manager-panel-buffer)
+      (should (member (tabulated-list-get-id) '("a" "b"))))))
+
+(ert-deftest claude-manager-panel-refresh-of-an-empty-registry-renders-no-rows-without-error ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "a" 'working 50)
+    (claude-manager-panel-open)
+    (claude-manager-session-remove "a")
+    (claude-manager-panel-refresh)
+    (should (null (claude-manager-panel-test--rows)))
+    (claude-manager-panel-open)
+    (should (null (claude-manager-panel-test--rows)))))
+
+;;; Refresh without panel (T83) and redraw hook
+
+(ert-deftest claude-manager-panel-refresh-without-a-panel-does-nothing-and-creates-none ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "a" 'working 5)
+    (should-not (get-buffer "*claude-manager*"))
+    (claude-manager-panel-refresh)
+    (should-not (get-buffer "*claude-manager*"))))
+
+(ert-deftest claude-manager-panel-refresh-after-the-panel-was-killed-does-not-recreate-it ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "a" 'working 5)
+    (claude-manager-panel-open)
+    (kill-buffer (claude-manager-panel-buffer))
+    (should-not (claude-manager-panel-buffer))
+    (claude-manager-panel-refresh)
+    (should-not (get-buffer "*claude-manager*"))
+    (should-not (claude-manager-panel-buffer))))
+
+(ert-deftest claude-manager-panel-mode-hooks-refresh-into-the-redraw-functions ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-open)
+    (should (memq 'claude-manager-panel-refresh claude-manager-redraw-functions))))
+
+(ert-deftest claude-manager-panel-refresh-shows-sessions-registered-after-opening ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-open)
+    (should (null (claude-manager-panel-test--rows)))
+    (claude-manager-panel-test--mk "late" 'working 5)
+    (claude-manager-panel-refresh)
+    (should (equal '("late") (claude-manager-panel-test--row-ids)))))
+
+;;; Tick (T84)
+
+(ert-deftest claude-manager-panel-tick-timer-is-not-running-while-the-panel-is-hidden ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "a" 'working 10)
+    (claude-manager-panel-open)
+    (claude-manager-panel-test--hide)
+    (should (boundp 'claude-manager-panel--tick-timer))
+    (when (claude-manager-panel-test--timer-live-p)
+      (claude-manager-panel-test--fire-tick))
+    (should-not (claude-manager-panel-test--timer-live-p))))
+
+(ert-deftest claude-manager-panel-tick-updates-elapsed-column-while-visible ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "a" 'working 10)
+    (claude-manager-panel-open)
+    (claude-manager-panel-test--show)
+    (claude-manager-panel-open)
+    (should (claude-manager-panel-test--timer-live-p))
+    (should (equal "10s" (nth 4 (car (claude-manager-panel-test--rows)))))
+    (claude-manager-test-set-clock (+ claude-manager-panel-test--t0 5))
+    (claude-manager-panel-test--fire-tick)
+    (should (equal "15s" (nth 4 (car (claude-manager-panel-test--rows)))))))
+
+(ert-deftest claude-manager-panel-tick-timer-repeats-every-second ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-open)
+    (claude-manager-panel-test--show)
+    (claude-manager-panel-open)
+    (should (claude-manager-panel-test--timer-live-p))
+    (should (equal 1 (timer--repeat-delay claude-manager-panel--tick-timer)))))
+
+(ert-deftest claude-manager-panel-tick-timer-is-cancelled-when-the-buffer-is-killed ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-open)
+    (claude-manager-panel-test--show)
+    (claude-manager-panel-open)
+    (should (claude-manager-panel-test--timer-live-p))
+    (claude-manager-panel-test--hide)
+    (kill-buffer (claude-manager-panel-buffer))
+    (should-not (claude-manager-panel-test--timer-live-p))))
+
+(ert-deftest claude-manager-panel-tick-timer-restarts-when-the-panel-is-shown-again ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-open)
+    (claude-manager-panel-test--show)
+    (claude-manager-panel-open)
+    (claude-manager-panel-test--hide)
+    (when (claude-manager-panel-test--timer-live-p)
+      (claude-manager-panel-test--fire-tick))
+    (should-not (claude-manager-panel-test--timer-live-p))
+    (claude-manager-panel-test--show)
+    (claude-manager-panel-open)
+    (should (claude-manager-panel-test--timer-live-p))))
+
+(ert-deftest claude-manager-panel-never-runs-two-tick-timers-at-once ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-open)
+    (claude-manager-panel-test--show)
+    (claude-manager-panel-open)
+    (claude-manager-panel-open)
+    (claude-manager-panel-refresh)
+    (should (claude-manager-panel-test--timer-live-p))
+    (let ((fn (timer--function claude-manager-panel--tick-timer)))
+      (should (= 1 (cl-count-if (lambda (tm) (eq fn (timer--function tm)))
+                                timer-list))))))
+
+;;; Mode and buffer (T85)
+
+(ert-deftest claude-manager-panel-buffer-is-read-only-and-in-panel-mode ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "a" 'working 5)
+    (claude-manager-panel-open)
+    (with-current-buffer (claude-manager-panel-buffer)
+      (should (equal "*claude-manager*" (buffer-name)))
+      (should (derived-mode-p 'claude-manager-panel-mode))
+      (should (derived-mode-p 'tabulated-list-mode))
+      (should buffer-read-only)
+      (should-error (insert "x") :type 'buffer-read-only))))
+
+(ert-deftest claude-manager-panel-opening-twice-reuses-one-buffer ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-open)
+    (let ((first (claude-manager-panel-buffer)))
+      (should (buffer-live-p first))
+      (claude-manager-panel-open)
+      (should (eq first (claude-manager-panel-buffer)))
+      (should (= 1 (cl-count-if (lambda (b) (equal "*claude-manager*" (buffer-name b)))
+                                (buffer-list)))))))
+
+(provide 'claude-manager-panel-test)
+;;; claude-manager-panel-test.el ends here
