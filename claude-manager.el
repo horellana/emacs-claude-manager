@@ -18,6 +18,8 @@
 
 (require 'claude-manager-model)
 (require 'claude-manager-host)
+(require 'claude-manager-state)
+(require 'claude-manager-events)
 
 (provide 'claude-manager)
 ;;; claude-manager.el ends here
