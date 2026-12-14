@@ -1,0 +1,620 @@
+;;; claude-manager-remote-preflight-test.el --- Integration tests of claude-manager-remote.el  -*- lexical-binding: t; -*-
+
+;; T38 (quote round trip), T41-T60 (preflight and password verification),
+;; T63 (remote hook command), T65-T70 (asynchronous title read), all against
+;; the fake remote of claude-manager-remote-test-helper.el (test/bin/ssh-stub).
+;;
+;; The interface of claude-manager-remote.el these tests pin down is
+;; documented at the top of claude-manager-remote-test.el.  Remember: REMOTE
+;; is a plist (:user :host :port :path); these tests build it by hand with
+;; host "testhost" so they do not depend on `--parse'.
+;;
+;; Test-only conventions:
+;; - Programs hidden or exposed on the fake remote come from
+;;   `claude-manager-remote-test-with' (:hide, :programs, :login-programs).
+;; - Stub processes are recognised by SSH_STUB_LOG in their environment.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'subr-x)
+(require 'tramp)
+(require 'claude-manager-test-helper)
+(require 'claude-manager-remote-test-helper)
+(require 'claude-manager-remote nil t)
+
+(defconst claude-manager-remote-preflight-test--id
+  "11111111-2222-3333-4444-555555555555")
+
+(defconst claude-manager-remote-preflight-test--darwin-programs
+  '("uname" "claude" "git" "security"))
+
+(defconst claude-manager-remote-preflight-test--no-auth "SSH_STUB_AUTH"
+  "A bare variable name in :env unsets it: the fake claude is logged out.")
+
+(defun claude-manager-remote-preflight-test--remote (&optional path)
+  "REMOTE plist for the fake host, with PATH (default the remote HOME)."
+  (list :user nil :host "testhost" :port nil
+        :path (or path claude-manager-remote-test-home)))
+
+(defun claude-manager-remote-preflight-test--preflight (&optional path resume id)
+  (claude-manager-remote--preflight
+   (claude-manager-remote-preflight-test--remote path)
+   (or id claude-manager-remote-preflight-test--id)
+   resume))
+
+(defun claude-manager-remote-preflight-test--error (&optional path resume)
+  "Run a preflight expected to fail; return the `user-error' message."
+  (cadr (should-error (claude-manager-remote-preflight-test--preflight path resume)
+                      :type 'user-error)))
+
+(defun claude-manager-remote-preflight-test--stub-pids ()
+  "Pids of live processes started with this test's SSH_STUB_LOG."
+  (let ((needle (concat "SSH_STUB_LOG=" claude-manager-remote-test-log "\0"))
+        pids)
+    (dolist (pid (list-system-processes))
+      (let ((env (claude-manager-remote-test--read-file
+                  (format "/proc/%d/environ" pid))))
+        (when (and env (not (= pid (emacs-pid)))
+                   (string-match-p (regexp-quote needle) (concat env "\0"))
+                   (claude-manager-remote-test-process-alive-p pid))
+          (push pid pids))))
+    pids))
+
+(defun claude-manager-remote-preflight-test--socket-dir ()
+  (claude-manager-remote-test-file ".cache/claude-manager"))
+
+(defun claude-manager-remote-preflight-test--spawn-session-id-orphan (id)
+  "Start a detached fake claude with `--session-id ID'; return its pgid."
+  (let ((process-environment
+         (cons (concat "HOME=" claude-manager-remote-test-home)
+               process-environment)))
+    (call-process "sh" nil nil nil "-c"
+                  "setsid \"$@\" </dev/null >/dev/null 2>&1 &"
+                  "spawn" "sh" "-c" "while :; do sleep 0.2; done"
+                  "claude" "--session-id" id))
+  (let ((deadline (+ (float-time) 3)) pgid)
+    (while (and (not pgid) (< (float-time) deadline))
+      (dolist (pid (list-system-processes))
+        (let ((cl (claude-manager-remote-test--cmdline pid)))
+          (when (and cl (equal (last cl 3) (list "claude" "--session-id" id))
+                     (equal (car cl) "sh"))
+            (setq pgid (alist-get 'pgrp (process-attributes pid))))))
+      (unless pgid (sleep-for 0.02)))
+    (unless pgid (error "Orphan for %s did not start" id))
+    (push pgid claude-manager-remote-test--orphans)
+    pgid))
+
+;;; Quoting (3.2)
+
+(ert-deftest claude-manager-remote-quote-survives-a-posix-shell-round-trip ()
+  :tags '(:integration)
+  (let* ((words (list "" "con espacios" "it's" "dos \"comillas\"" "$HOME $(x)"
+                      "`back`" "back\\slash" "line1\nline2" "café 日本"
+                      "-leading" "*" "~" "~/x" "a;b&c|d"))
+         (script (concat "printf '%s\\000' "
+                         (mapconcat #'claude-manager-remote--quote words " ")))
+         (out (let ((coding-system-for-read 'utf-8)
+                    (coding-system-for-write 'utf-8))
+                (with-temp-buffer
+                  (call-process "sh" nil t nil "-c"
+                                (encode-coding-string script 'utf-8))
+                  (buffer-string)))))
+    (should (equal (butlast (split-string out "\0")) words))))
+
+;;; Preflight (3.4)
+
+(ert-deftest claude-manager-remote-preflight-reports-programs-dir-home-and-auth-in-one-ssh-call ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((r (claude-manager-remote-preflight-test--preflight)))
+      (should (equal (plist-get r :os) "Linux"))
+      (should (equal (plist-get r :claude)
+                     (expand-file-name "claude" claude-manager-remote-test-bin)))
+      (dolist (key '(:jq :base64 :timeout :nc))
+        (should (file-name-absolute-p (plist-get r key)))
+        (should (file-executable-p (plist-get r key))))
+      (should (equal (file-name-nondirectory (plist-get r :jq)) "jq"))
+      (should (equal (file-name-nondirectory (plist-get r :nc)) "nc"))
+      (should (equal (file-truename (plist-get r :dir))
+                     (file-truename claude-manager-remote-test-home)))
+      (should (equal (file-truename (plist-get r :home))
+                     (file-truename claude-manager-remote-test-home)))
+      (should (eq (plist-get r :auth) 'ok))
+      (should (null (plist-get r :security))))
+    (let ((calls (claude-manager-remote-test-calls)))
+      (should (= 1 (length calls)))
+      (let ((argv (plist-get (car calls) :argv)))
+        (should (member "BatchMode=yes" argv))
+        (should (cl-some (lambda (a) (string-prefix-p "ConnectTimeout=" a)) argv))
+        (should (member "testhost" argv))
+        (should-not (member "-tt" argv))))))
+
+(ert-deftest claude-manager-remote-preflight-names-host-and-jq-when-jq-is-missing ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with :hide '("jq")
+    (let ((msg (claude-manager-remote-preflight-test--error)))
+      (should (string-match-p "testhost" msg))
+      (should (string-match-p "jq" msg)))))
+
+(ert-deftest claude-manager-remote-preflight-names-every-missing-program ()
+  :tags '(:integration)
+  (dolist (name '("base64" "timeout" "nc"))
+    (claude-manager-remote-test-with :hide (list name)
+      (let ((msg (claude-manager-remote-preflight-test--error)))
+        (should (string-match-p "testhost" msg))
+        (should (string-match-p (regexp-quote name) msg)))))
+  (claude-manager-remote-test-with :programs '("uname" "git")
+    (let ((msg (claude-manager-remote-preflight-test--error)))
+      (should (string-match-p "claude" msg)))))
+
+(ert-deftest claude-manager-remote-preflight-names-all-missing-programs-in-one-error ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with :hide '("jq" "base64")
+    (let ((msg (claude-manager-remote-preflight-test--error)))
+      (should (string-match-p "jq" msg))
+      (should (string-match-p "base64" msg)))))
+
+(ert-deftest claude-manager-remote-preflight-rejects-an-nc-without-unix-socket-support ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with :programs '("uname" "claude" "git" "nc")
+    (let ((msg (claude-manager-remote-preflight-test--error)))
+      (should (string-match-p "testhost" msg))
+      (should (string-match-p "nc" msg)))))
+
+(ert-deftest claude-manager-remote-preflight-finds-claude-that-is-only-on-the-login-path ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with :programs '("uname" "git")
+                                   :login-programs '("claude")
+                                   :env '("SSH_STUB_MOTD=Bienvenido = al host")
+    (let ((r (claude-manager-remote-preflight-test--preflight)))
+      (should (equal (plist-get r :claude)
+                     (expand-file-name "claude"
+                                       claude-manager-remote-test-login-bin))))))
+
+(ert-deftest claude-manager-remote-preflight-gives-up-on-a-silent-host-within-ten-seconds ()
+  :tags '(:integration :slow)
+  (claude-manager-remote-test-with :env '("SSH_STUB_SLEEP=30")
+    (let* ((start (float-time))
+           (msg (claude-manager-remote-preflight-test--error))
+           (elapsed (- (float-time) start)))
+      (should (string-match-p "testhost" msg))
+      (should (< elapsed 10.5))
+      (claude-manager-test-settle 0.5)
+      (should-not (claude-manager-remote-preflight-test--stub-pids)))))
+
+(ert-deftest claude-manager-remote-preflight-fails-fast-naming-the-host-when-ssh-exits-255 ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with :env '("SSH_STUB_EXIT=255")
+    (let* ((start (float-time))
+           (msg (claude-manager-remote-preflight-test--error)))
+      (should (string-match-p "testhost" msg))
+      (should (< (- (float-time) start) 5)))))
+
+(ert-deftest claude-manager-remote-preflight-names-a-missing-directory ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let* ((dir (claude-manager-remote-test-file "no-existe"))
+           (msg (claude-manager-remote-preflight-test--error dir)))
+      (should (string-match-p (regexp-quote dir) msg)))))
+
+(ert-deftest claude-manager-remote-preflight-rejects-a-regular-file-as-directory ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((file (claude-manager-remote-test-file "archivo.txt")))
+      (write-region "x" nil file nil 'silent)
+      (let ((msg (claude-manager-remote-preflight-test--error file)))
+        (should (string-match-p (regexp-quote file) msg))))))
+
+(ert-deftest claude-manager-remote-preflight-returns-directories-with-special-characters-exactly ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let* ((dir (claude-manager-remote-test-file "pro yecto's $x \"q\""))
+           (real (claude-manager-remote-test-file "real dir")))
+      (make-directory dir t)
+      (make-directory real t)
+      (make-symbolic-link real (claude-manager-remote-test-file "enlace"))
+      (should (equal (plist-get (claude-manager-remote-preflight-test--preflight dir)
+                                :dir)
+                     (file-truename dir)))
+      (should (equal (plist-get (claude-manager-remote-preflight-test--preflight
+                                 (claude-manager-remote-test-file "enlace"))
+                                :dir)
+                     (file-truename real))))))
+
+(ert-deftest claude-manager-remote-preflight-returns-the-git-toplevel-or-nothing ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let* ((repo (claude-manager-remote-test-make-repo "mi repo" '("lisp")))
+           (outside (claude-manager-remote-test-file "fuera")))
+      (make-directory outside t)
+      (should (equal (plist-get (claude-manager-remote-preflight-test--preflight
+                                 (expand-file-name "lisp" repo))
+                                :toplevel)
+                     (file-truename repo)))
+      (should (null (plist-get (claude-manager-remote-preflight-test--preflight
+                                outside)
+                               :toplevel))))))
+
+(ert-deftest claude-manager-remote-preflight-creates-the-socket-directory-private ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((dir (claude-manager-remote-preflight-test--socket-dir)))
+      (should-not (file-exists-p dir))
+      (claude-manager-remote-preflight-test--preflight)
+      (should (file-directory-p dir))
+      (should (= (file-modes dir) #o700)))))
+
+(ert-deftest claude-manager-remote-preflight-tightens-an-existing-socket-directory ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((dir (claude-manager-remote-preflight-test--socket-dir)))
+      (make-directory dir t)
+      (set-file-modes dir #o755)
+      (claude-manager-remote-preflight-test--preflight)
+      (should (= (file-modes dir) #o700)))))
+
+(ert-deftest claude-manager-remote-preflight-removes-stale-sockets-of-the-conversation-only ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let* ((dir (claude-manager-remote-preflight-test--socket-dir))
+           (id claude-manager-remote-preflight-test--id)
+           (mine (expand-file-name (concat id "-aaaaaaaa.sock") dir))
+           (mine2 (expand-file-name (concat id "-bbbbbbbb.sock") dir))
+           (other (expand-file-name "99999999-2222-3333-4444-555555555555-cccccccc.sock"
+                                    dir)))
+      (make-directory dir t)
+      (dolist (f (list mine mine2 other)) (write-region "" nil f nil 'silent))
+      (claude-manager-remote-preflight-test--preflight nil t)
+      (should-not (file-exists-p mine))
+      (should-not (file-exists-p mine2))
+      (should (file-exists-p other)))))
+
+(ert-deftest claude-manager-remote-preflight-reports-a-live-orphan-of-the-conversation ()
+  :tags '(:integration)
+  (let ((id claude-manager-remote-preflight-test--id))
+    (claude-manager-remote-test-with
+      (let ((pgid (claude-manager-remote-test-spawn-orphan id)))
+        (should (eql (plist-get (claude-manager-remote-preflight-test--preflight
+                                 nil t)
+                                :orphan)
+                     pgid))))
+    (claude-manager-remote-test-with
+      (let ((pgid (claude-manager-remote-preflight-test--spawn-session-id-orphan id)))
+        (should (eql (plist-get (claude-manager-remote-preflight-test--preflight
+                                 nil t)
+                                :orphan)
+                     pgid))))))
+
+(ert-deftest claude-manager-remote-preflight-reports-no-orphan-when-none-is-alive ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (should (null (plist-get (claude-manager-remote-preflight-test--preflight nil t)
+                             :orphan)))))
+
+(ert-deftest claude-manager-remote-preflight-does-not-confuse-ids-sharing-a-prefix ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (claude-manager-remote-test-spawn-orphan
+     (concat claude-manager-remote-preflight-test--id "-otra"))
+    (should (null (plist-get (claude-manager-remote-preflight-test--preflight nil t)
+                             :orphan)))))
+
+(ert-deftest claude-manager-remote-preflight-keeps-the-socket-of-a-live-session ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let* ((id claude-manager-remote-preflight-test--id)
+           (dir (claude-manager-remote-preflight-test--socket-dir))
+           (sock (expand-file-name (concat id "-aaaaaaaa.sock") dir)))
+      (make-directory dir t)
+      (write-region "" nil sock nil 'silent)
+      (claude-manager-remote-test-spawn-orphan id)
+      (claude-manager-remote-preflight-test--preflight nil t)
+      (should (file-exists-p sock)))))
+
+(ert-deftest claude-manager-remote-preflight-says-claude-is-not-logged-in-when-auth-is-none ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    :env (list claude-manager-remote-preflight-test--no-auth)
+    (should (equal (claude-manager-remote-preflight-test--error)
+                   "Claude Code no tiene la sesión iniciada en testhost"))))
+
+(ert-deftest claude-manager-remote-preflight-decides-auth-by-logged-in-not-by-exit-code ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with :env '("SSH_STUB_AUTH_EXIT=1")
+    (should (eq (plist-get (claude-manager-remote-preflight-test--preflight)
+                           :auth)
+                'ok)))
+  (claude-manager-remote-test-with
+    :env (list claude-manager-remote-preflight-test--no-auth
+               "SSH_STUB_AUTH_EXIT=0")
+    (should (equal (claude-manager-remote-preflight-test--error)
+                   "Claude Code no tiene la sesión iniciada en testhost"))))
+
+(ert-deftest claude-manager-remote-preflight-unlocks-the-open-keychain-on-darwin-before-checking-auth ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    :programs claude-manager-remote-preflight-test--darwin-programs
+    :env (list "SSH_STUB_UNAME=Darwin" "SSH_STUB_KEYCHAIN=open"
+               "SSH_STUB_SECURITY_EXIT=1"
+               claude-manager-remote-preflight-test--no-auth)
+    (let ((r (claude-manager-remote-preflight-test--preflight)))
+      (should (eq (plist-get r :auth) 'ok))
+      (should (equal (plist-get r :os) "Darwin"))
+      (should (equal (file-name-nondirectory (plist-get r :security)) "security")))
+    (let ((log (claude-manager-remote-test-read ".stub-keychain/log")))
+      (should (string-match-p "stdin-bytes=0 open" log)))
+    (should (= 1 (length (claude-manager-remote-test-calls))))))
+
+(ert-deftest claude-manager-remote-preflight-returns-locked-when-the-darwin-keychain-stays-locked ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    :programs claude-manager-remote-preflight-test--darwin-programs
+    :env (list "SSH_STUB_UNAME=Darwin" "SSH_STUB_KEYCHAIN=locked"
+               "SSH_STUB_KEYCHAIN_PASSWORD=secreto"
+               claude-manager-remote-preflight-test--no-auth)
+    (should (eq (plist-get (claude-manager-remote-preflight-test--preflight)
+                           :auth)
+                'locked))))
+
+(ert-deftest claude-manager-remote-preflight-names-security-when-darwin-lacks-it ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    :env '("SSH_STUB_UNAME=Darwin")
+    (let ((msg (claude-manager-remote-preflight-test--error)))
+      (should (string-match-p "testhost" msg))
+      (should (string-match-p "security" msg)))))
+
+(ert-deftest claude-manager-remote-preflight-never-calls-security-on-linux ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    :programs claude-manager-remote-preflight-test--darwin-programs
+    :env '("SSH_STUB_KEYCHAIN=open")
+    (claude-manager-remote-preflight-test--preflight)
+    (should-not (file-exists-p (claude-manager-remote-test-file
+                                ".stub-keychain/log")))))
+
+;;; Password verification (3.5)
+
+(defun claude-manager-remote-preflight-test--locked-env (password)
+  "Stub environment of a locked macOS keychain whose password is PASSWORD."
+  (list "SSH_STUB_UNAME=Darwin" "SSH_STUB_KEYCHAIN=locked"
+        (concat "SSH_STUB_KEYCHAIN_PASSWORD="
+                (encode-coding-string password 'utf-8))
+        claude-manager-remote-preflight-test--no-auth))
+
+(ert-deftest claude-manager-remote-verify-password-accepts-the-right-password-sent-on-stdin ()
+  :tags '(:integration)
+  (dolist (pw '("secreto" "p'a$s \"w\" \\ ord ñ日"))
+    (claude-manager-remote-test-with
+      :programs claude-manager-remote-preflight-test--darwin-programs
+      :env (claude-manager-remote-preflight-test--locked-env pw)
+      (should (claude-manager-remote--verify-password
+               (claude-manager-remote-preflight-test--remote) pw))
+      ;; The fake security saw exactly the password's bytes and matched.
+      (should (string-match-p
+               (format "stdin-bytes=%d match" (string-bytes pw))
+               (claude-manager-remote-test-read ".stub-keychain/log")))
+      (dolist (call (claude-manager-remote-test-calls))
+        (should-not (cl-some (lambda (a) (string-match-p (regexp-quote pw) a))
+                             (plist-get call :argv)))))))
+
+(ert-deftest claude-manager-remote-verify-password-rejects-a-wrong-password ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    :programs claude-manager-remote-preflight-test--darwin-programs
+    :env (claude-manager-remote-preflight-test--locked-env "secreto")
+    (should-not (claude-manager-remote--verify-password
+                 (claude-manager-remote-preflight-test--remote) "equivocada"))
+    (should (string-match-p "no-match"
+                            (claude-manager-remote-test-read
+                             ".stub-keychain/log")))))
+
+(ert-deftest claude-manager-remote-verify-password-gives-up-on-a-silent-host-within-ten-seconds ()
+  :tags '(:integration :slow)
+  (claude-manager-remote-test-with
+    :programs claude-manager-remote-preflight-test--darwin-programs
+    :env '("SSH_STUB_SLEEP=30")
+    (let* ((start (float-time))
+           (ok (claude-manager-remote--verify-password
+                (claude-manager-remote-preflight-test--remote) "secreto")))
+      (should-not ok)
+      (should (< (- (float-time) start) 10.5)))))
+
+;;; Remote hook command (4.2)
+
+(defun claude-manager-remote-preflight-test--command (preflight)
+  "First hook command of the remote settings JSON built from PREFLIGHT."
+  (let* ((json (claude-manager-remote--settings
+                claude-manager-remote-preflight-test--id
+                "/r/.cache/s o'.sock" preflight))
+         (obj (json-parse-string json :object-type 'alist :array-type 'list))
+         (entry (cadr (car (alist-get 'hooks obj)))))
+    (alist-get 'command (car (alist-get 'hooks entry)))))
+
+(ert-deftest claude-manager-remote-hook-command-runs-the-embedded-script-with-given-programs ()
+  :tags '(:integration)
+  (let* ((rec-dir (claude-manager-test-make-socket-dir))
+         (rec (expand-file-name "argv" rec-dir))
+         (preflight (list :os "Linux" :claude "/r/c l/claude"
+                          :jq "/o p/it's/jq" :base64 "/o p/it's/base64"
+                          :timeout "/o p/it's/timeout" :nc "/o p/it's/nc"
+                          :home "/r" :dir "/r/p" :auth 'ok))
+         (command (claude-manager-remote-preflight-test--command preflight))
+         (script-file (expand-file-name
+                       "../bin/claude-manager-hook" claude-manager-test-dir)))
+    (with-temp-file (expand-file-name "sh" rec-dir)
+      (insert "#!/bin/sh\n: > \"$REC\"\nfor a in \"$@\"; do printf '%s\\000' \"$a\" >> \"$REC\"; done\n"))
+    (set-file-modes (expand-file-name "sh" rec-dir) #o755)
+    (let ((process-environment (append (list (concat "PATH=" rec-dir)
+                                             (concat "REC=" rec))
+                                       process-environment)))
+      (should (eql 0 (call-process "/bin/sh" nil nil nil "-c" command))))
+    (let* ((raw (with-temp-buffer
+                  (set-buffer-multibyte nil)
+                  (insert-file-contents-literally rec)
+                  (decode-coding-string (buffer-string) 'utf-8)))
+           (argv (butlast (split-string raw "\0")))
+           (script (with-temp-buffer
+                     (insert-file-contents script-file)
+                     (buffer-string))))
+      (should (equal (car argv) "-c"))
+      (should (equal (nth 1 argv) script))
+      (should (equal (nthcdr 2 argv)
+                     (list "claude-manager-hook"
+                           claude-manager-remote-preflight-test--id
+                           "/r/.cache/s o'.sock" "--nc"
+                           "/o p/it's/jq" "/o p/it's/base64"
+                           "/o p/it's/timeout" "/o p/it's/nc"))))))
+
+;;; Asynchronous title read (6.1)
+
+(defun claude-manager-remote-preflight-test--read-title (path &optional timeout)
+  "Run `--read-title' on remote PATH; wait up to TIMEOUT s for the callback.
+Return the list of callback invocations, each a one-element list (TITLE)."
+  (let (results)
+    (claude-manager-remote--read-title
+     (claude-manager-remote-preflight-test--remote "/")
+     path
+     (lambda (title) (push (list title) results)))
+    (claude-manager-test-wait-until (lambda () results) (or timeout 10))
+    (claude-manager-test-settle 0.3)
+    results))
+
+(defun claude-manager-remote-preflight-test--install-transcript (fixture &optional name)
+  "Copy transcript FIXTURE into the remote HOME as NAME; return its path."
+  (let ((dest (claude-manager-remote-test-file (or name "t.jsonl"))))
+    (make-directory (file-name-directory dest) t)
+    (copy-file (expand-file-name (concat "fixtures/transcripts/" fixture)
+                                 claude-manager-test-dir)
+               dest t)
+    dest))
+
+(ert-deftest claude-manager-remote-read-title-returns-the-title-of-a-transcript ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((r (claude-manager-remote-preflight-test--read-title
+              (claude-manager-remote-preflight-test--install-transcript
+               "single-title.jsonl"))))
+      (should (= 1 (length r)))
+      (should (stringp (caar r))))))
+
+(ert-deftest claude-manager-remote-read-title-returns-the-last-title ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (should (equal (claude-manager-remote-preflight-test--read-title
+                    (claude-manager-remote-preflight-test--install-transcript
+                     "several-titles.jsonl"))
+                   '(("Titulo final"))))))
+
+(ert-deftest claude-manager-remote-read-title-decodes-non-ascii-titles ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (should (equal (claude-manager-remote-preflight-test--read-title
+                    (claude-manager-remote-preflight-test--install-transcript
+                     "non-ascii-title.jsonl"))
+                   '(("Diseño de estados 日本"))))))
+
+(ert-deftest claude-manager-remote-read-title-calls-back-with-nil-when-there-is-no-title ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (should (equal (claude-manager-remote-preflight-test--read-title
+                    (claude-manager-remote-preflight-test--install-transcript
+                     "no-title.jsonl"))
+                   '((nil))))))
+
+(ert-deftest claude-manager-remote-read-title-calls-back-with-nil-when-the-file-is-missing ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (should (equal (claude-manager-remote-preflight-test--read-title
+                    (claude-manager-remote-test-file "no-existe.jsonl"))
+                   '((nil))))))
+
+(ert-deftest claude-manager-remote-read-title-calls-back-with-nil-when-ssh-fails ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with :env '("SSH_STUB_EXIT=255")
+    (should (equal (claude-manager-remote-preflight-test--read-title
+                    (claude-manager-remote-preflight-test--install-transcript
+                     "single-title.jsonl"))
+                   '((nil))))))
+
+(ert-deftest claude-manager-remote-read-title-returns-without-waiting-for-a-slow-host ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with :env '("SSH_STUB_SLEEP=5")
+    (let* (results
+           (path (claude-manager-remote-preflight-test--install-transcript
+                  "single-title.jsonl"))
+           (start (float-time)))
+      (claude-manager-remote--read-title
+       (claude-manager-remote-preflight-test--remote "/") path
+       (lambda (title) (push (list title) results)))
+      (should (< (- (float-time) start) 0.05))
+      (should (null results))
+      ;; Let it finish so no stub outlives the test.
+      (claude-manager-test-wait-until (lambda () results) 9)
+      (should (equal results '((nil)))))))
+
+(ert-deftest claude-manager-remote-read-title-kills-an-unresponsive-ssh-and-calls-back-once-with-nil ()
+  :tags '(:integration :slow)
+  (claude-manager-remote-test-with :env '("SSH_STUB_SLEEP=25")
+    (let* (results
+           (path (claude-manager-remote-preflight-test--install-transcript
+                  "single-title.jsonl"))
+           (start (float-time)))
+      (claude-manager-remote--read-title
+       (claude-manager-remote-preflight-test--remote "/") path
+       (lambda (title) (push (list title) results)))
+      (should (claude-manager-test-wait-until (lambda () results) 20))
+      (should (< (- (float-time) start) 16))
+      (claude-manager-test-settle 1.0)
+      (should (equal results '((nil))))
+      (should-not (claude-manager-remote-preflight-test--stub-pids)))))
+
+(ert-deftest claude-manager-remote-read-title-handles-odd-paths-in-batch-mode-without-tramp ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((path (claude-manager-remote-preflight-test--install-transcript
+                 "several-titles.jsonl" "dir con 'comilla/t r.jsonl")))
+      (should (equal (claude-manager-remote-preflight-test--read-title path)
+                     '(("Titulo final"))))
+      (let ((argv (plist-get (car (last (claude-manager-remote-test-calls)))
+                             :argv)))
+        (should (member "BatchMode=yes" argv))
+        (should (member "testhost" argv)))
+      (should (null (tramp-list-connections))))))
+
+(defun claude-manager-remote-preflight-test--filler-line ()
+  (concat "{\"type\":\"user\",\"message\":{\"content\":\""
+          (make-string 900 ?x) "\"}}\n"))
+
+(defun claude-manager-remote-preflight-test--write-big-transcript (path first last)
+  "Write a >130 KB transcript to PATH with title FIRST at the top, LAST at the end.
+Either may be nil."
+  (with-temp-file path
+    (when first
+      (insert (format "{\"type\":\"ai-title\",\"aiTitle\":\"%s\"}\n" first)))
+    (dotimes (_ 150)
+      (insert (claude-manager-remote-preflight-test--filler-line)))
+    (when last
+      (insert (format "{\"type\":\"ai-title\",\"aiTitle\":\"%s\"}\n" last)))))
+
+(ert-deftest claude-manager-remote-read-title-finds-a-title-in-the-tail-of-a-big-transcript ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((path (claude-manager-remote-test-file "big.jsonl")))
+      (claude-manager-remote-preflight-test--write-big-transcript
+       path "Viejo" "Nuevo")
+      (should (equal (claude-manager-remote-preflight-test--read-title path)
+                     '(("Nuevo")))))))
+
+(ert-deftest claude-manager-remote-read-title-reads-only-the-tail-of-a-big-transcript ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((path (claude-manager-remote-test-file "big.jsonl")))
+      (claude-manager-remote-preflight-test--write-big-transcript
+       path "Solo al principio" nil)
+      (should (equal (claude-manager-remote-preflight-test--read-title path)
+                     '((nil)))))))
+
+;;; claude-manager-remote-preflight-test.el ends here
