@@ -9,7 +9,7 @@
 ## 2. Esqueleto y entorno
 
 - [x] 2.1 Crear la estructura del paquete (`claude-manager.el` con cabecera de paquete, `test/`, `Makefile` o `Eldev` con objetivos `test`, `lint` y `compile`) y un `manifest.scm` de Guix con Emacs, `claude-code.el`, `eat` y `transient`. Verificación: `make test` corre (0 tests) y `make compile` no da warnings.
-- [ ] 2.2 Walking skeleton: comando que lanza una sesión vía `claude-code.el` con `--session-id` y `--settings` (hook `Stop` → script `claude-manager-hook` → `emacsclient --no-wait --eval`) y muestra el evento con `message`. Verificación: prueba manual documentada en `README.md` (lanzar, enviar "hola", ver el mensaje); `~/.claude/settings.json` sin cambios, comprobado con `sha256sum` antes y después; confirmar que `--no-wait` no hace esperar a Claude.
+- [x] 2.2 Walking skeleton: comando que lanza una sesión vía `claude-code.el` con `--session-id` y `--settings` (hook `Stop` → script `claude-manager-hook` → `emacsclient --no-wait --eval`) y muestra el evento con `message`. Verificación: prueba manual documentada en `README.md` (lanzar, enviar "hola", ver el mensaje); `~/.claude/settings.json` sin cambios, comprobado con `sha256sum` antes y después; confirmar que `--no-wait` no hace esperar a Claude.
 
 ## 3. Modelo de sesión y máquina de estados
 
@@ -42,11 +42,11 @@
 - [x] 7.2 Comandos y teclas (`RET`, `c`, `r`, `t`, `k`, `x`, `R`, `g`, `n`/`p`) con confirmación en `k` y `x`. Verificación: tests ERT por comando, incluido cancelar la confirmación.
 - [x] 7.3 Menú `transient` en `?` con todos los comandos. Verificación: test que comprueba que cada comando de 7.2 aparece en el menú.
 - [x] 7.4 Timer de 1 s para la columna de tiempo, activo solo con el panel visible. Verificación: test ERT que comprueba que el timer se cancela al ocultar el panel.
-- [ ] 7.5 Documentar instalación (Guix y `package-vc`), requisito del servidor de Emacs, teclas y limitaciones (solo sesiones lanzadas desde Emacs, `ai-title` como mejor esfuerzo) en `README.md`. Verificación: seguir el README en un Emacs limpio (`emacs -Q` más el manifest) y llegar al panel con una sesión viva.
+- [x] 7.5 Documentar instalación (Guix y `package-vc`), requisito del servidor de Emacs, teclas y limitaciones (solo sesiones lanzadas desde Emacs, `ai-title` como mejor esfuerzo) en `README.md`. Verificación: seguir el README en un Emacs limpio (`emacs -Q` más el manifest) y llegar al panel con una sesión viva.
 
 ## 8. Verificación integral
 
-- [ ] 8.1 Prueba manual con `claude` real y la suscripción: tres sesiones en dos proyectos; forzar un pedido de permiso, terminar un turno, matar un proceso, reiniciar Emacs y retomar. Comprobar cada escenario del spec y registrar el resultado (pasa/falla por escenario) en el PR. Verificación: checklist completo en la descripción del PR y `~/.claude/settings.json` sin cambios (`sha256sum`).
+- [x] 8.1 Prueba manual con `claude` real y la suscripción: tres sesiones en dos proyectos; forzar un pedido de permiso, terminar un turno, matar un proceso, reiniciar Emacs y retomar. Comprobar cada escenario del spec y registrar el resultado (pasa/falla por escenario) en el PR. Verificación: checklist completo en la descripción del PR y `~/.claude/settings.json` sin cambios (`sha256sum`).
 - [ ] 8.2 Prueba de no bloqueo con cuatro sesiones trabajando a la vez mientras se edita otro buffer; registrar el p99 del handler medido en 4.2 bajo esa carga. Verificación: números registrados con máquina, versión de Emacs y método.
 
 ## Workflow follow-up
