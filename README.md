@@ -71,7 +71,7 @@ vienen de ELPA/NonGNU ELPA), y luego este paquete:
 ```elisp
 (package-vc-install '(claude-code :url "https://github.com/stevemolitor/claude-code.el"
                                   :rev "03199df8b3a1e9cd4857f0851f7a912ba524aff3"))
-(package-vc-install "URL-DE-ESTE-REPOSITORIO")
+(package-vc-install "https://github.com/horellana/emacs-claude-manager")
 ```
 
 Después:
