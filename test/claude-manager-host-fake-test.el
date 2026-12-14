@@ -1,0 +1,12 @@
+;;; claude-manager-host-fake-test.el --- Contract run for the fake backend  -*- lexical-binding: t; -*-
+
+;;; Code:
+
+(require 'ert)
+(require 'claude-manager-host-contract)
+(require 'claude-manager-host-fake)
+
+(claude-manager-host-contract-define claude-manager-host-fake
+  (claude-manager-host-fake-create))
+
+;;; claude-manager-host-fake-test.el ends here

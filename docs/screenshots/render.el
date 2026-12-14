@@ -1,0 +1,46 @@
+;;; Render the panel with demo sessions and export PNG screenshots.
+;; Needs a graphical Emacs built with Cairo and an X display, e.g. from the
+;; repository root:
+;;   guix shell -m manifest.scm xorg-server font-dejavu fontconfig -- sh -c \
+;;     'Xvfb :99 & sleep 4; env -u WAYLAND_DISPLAY GDK_BACKEND=x11 DISPLAY=:99 \
+;;      SHOT_OUT=docs/screenshots emacs -Q -L . -l docs/screenshots/render.el'
+;; The sessions below are fake: no claude process is started.
+(require 'claude-manager)
+(load-theme 'modus-operandi t)
+(set-face-attribute 'default nil :family "DejaVu Sans Mono" :height 130)
+(setq inhibit-startup-screen t)
+(menu-bar-mode -1) (tool-bar-mode -1) (scroll-bar-mode -1)
+(defvar shot-out (getenv "SHOT_OUT"))
+(defvar shot-now 1000000.0)
+(setq claude-manager-clock-function (lambda () shot-now))
+(let ((n 0))
+  (dolist (s '((needs-permission "Migrar la tabla de pedidos a UUID" "~/proj/tienda/api" ("tienda" "api") 42)
+               (needs-permission "Rotar credenciales del bucket" "~/proj/infra" ("infra") 310)
+               (done "Arreglar test intermitente de login" "~/proj/tienda/web" ("tienda" "web") 95)
+               (working "Agregar paginación al listado" "~/proj/tienda/api" ("tienda" "api") 18)
+               (working "Documentar el flujo de despliegue" "~/proj/infra" ("infra") 260)
+               (idle "Explorar el parser de facturas" "~/proj/facturas" ("facturas") 1500)
+               (dead "Revisar dependencias vulnerables" "~/proj/tienda/web" ("tienda" "web") 7200)))
+    (setq n (1+ n))
+    (claude-manager-session-register
+     (make-claude-manager-session
+      :id (format "demo-%d" n) :claude-session-id (format "c-%d" n)
+      :dir (expand-file-name (nth 2 s)) :title (nth 1 s) :tags (nth 3 s)
+      :state (nth 0 s) :changed-at (- shot-now (nth 4 s)) :created (- shot-now 9000 n)))))
+(defun shot-export (name)
+  (redisplay t)
+  (with-temp-file (expand-file-name name shot-out)
+    (set-buffer-multibyte nil)
+    (insert (x-export-frames nil 'png))))
+(run-at-time 1 nil
+  (lambda ()
+    (set-frame-size nil 100 13)
+    (switch-to-buffer (claude-manager-panel-open))
+    (delete-other-windows)
+    (goto-char (point-min))
+    (run-at-time 1 nil
+      (lambda ()
+        (message nil) (shot-export "panel.png") (set-frame-size nil 100 20)
+        (claude-manager-dispatch)
+        (run-at-time 1 nil
+          (lambda () (message nil) (shot-export "dispatch.png") (kill-emacs 0)))))))

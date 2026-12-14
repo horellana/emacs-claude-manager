@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stub of the real `claude` CLI for the test-suite. The real one would consume
+# the user's subscription, so tests must never reach it: this appends its argv
+# to $HOME/claude-stub.log (HOME is a temp dir inside tests) and fails loudly.
+log="${HOME:-/nonexistent}/claude-stub.log"
+{ printf 'CALL'; for a in "$@"; do printf ' %s' "$a"; done; printf '\n'; } >> "$log" 2>/dev/null
+echo "test/bin/claude: STUB. The real claude must never run in tests." >&2
+exit 1

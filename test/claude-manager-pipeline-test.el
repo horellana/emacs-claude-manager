@@ -1,0 +1,261 @@
+;;; claude-manager-pipeline-test.el --- End-to-end tests of the manager  -*- lexical-binding: t; -*-
+
+;; T112-T115.  T113 and T114 run the real claude-code.el backend (eat) on
+;; test/bin/claude-pipeline-stub, which replays hook events through the real
+;; bin/claude-manager-hook into a server started by the manager in this Emacs.
+;; Neither the real `claude' nor any network is ever involved.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'subr-x)
+(require 'claude-manager-test-helper)
+(require 'claude-manager-core-test)
+(require 'claude-manager-host-claude-code nil t)
+(require 'claude-manager-commands nil t)
+
+(defconst claude-manager-pipeline-test-root
+  (file-name-directory (directory-file-name claude-manager-test-dir)))
+
+(defconst claude-manager-pipeline-test-script
+  (expand-file-name "bin/claude-manager-hook" claude-manager-pipeline-test-root))
+
+(defconst claude-manager-pipeline-test-stub
+  (expand-file-name "claude-pipeline-stub" claude-manager-test-bin-dir))
+
+(defun claude-manager-pipeline-test--ctl (name)
+  "Path of control file NAME of the pipeline stub."
+  (expand-file-name (concat "pipe/" name) (getenv "HOME")))
+
+(defun claude-manager-pipeline-test--touch (name)
+  (make-directory (file-name-directory (claude-manager-pipeline-test--ctl name)) t)
+  (write-region "" nil (claude-manager-pipeline-test--ctl name) nil 'silent))
+
+(defun claude-manager-pipeline-test--exists (name)
+  (file-exists-p (claude-manager-pipeline-test--ctl name)))
+
+(defun claude-manager-pipeline-test--files-under (dir)
+  "Return the regular files under DIR (sockets and the like are skipped)."
+  (cl-remove-if-not (lambda (f) (file-regular-p f))
+                    (directory-files-recursively dir "" nil)))
+
+(defun claude-manager-pipeline-test--file-text (file)
+  (ignore-errors
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (insert-file-contents-literally file)
+      (buffer-string))))
+
+(defun claude-manager-pipeline-test--run-script (id socket fixture)
+  "Run the real hook script for ID and SOCKET with FIXTURE as stdin."
+  (let ((in (make-temp-file (expand-file-name "in-" claude-manager-test-root))))
+    (with-temp-file in
+      (insert (claude-manager-test-fixture fixture id)))
+    (call-process claude-manager-pipeline-test-script in nil nil id socket)))
+
+;;; T112 global settings stay intact
+
+(ert-deftest claude-manager-full-session-cycle-leaves-the-global-claude-config-untouched ()
+  "T112: create, events, rename, kill, resume and forget never touch ~/.claude."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let* ((cdir (expand-file-name ".claude" (getenv "HOME")))
+           (settings (expand-file-name "settings.json" cdir)))
+      (make-directory cdir t)
+      (with-temp-file settings (insert "{\"theme\":\"dark\",\"hooks\":{}}\n"))
+      (let ((hash (secure-hash 'sha256 (claude-manager-pipeline-test--file-text settings)))
+            (files (sort (directory-files-recursively cdir "" t) #'string<)))
+        (claude-manager-startup)
+        (let* ((s (claude-manager-core-test-create "proj"))
+               (id (claude-manager-session-id s)))
+          (claude-manager-core-test-hook s "user-prompt-submit")
+          (claude-manager-core-test-hook s "permission-request")
+          (claude-manager-core-test-hook s "stop")
+          (claude-manager-rename id "mio")
+          (claude-manager-kill id)
+          (should (claude-manager-core-test-wait-state s 'dead))
+          (claude-manager-resume id)
+          (claude-manager-core-test-hook s "user-prompt-submit")
+          (claude-manager-kill id)
+          (should (claude-manager-core-test-wait-state s 'dead))
+          (claude-manager-forget id)
+          (claude-manager-core-test-flush))
+        (should (equal hash (secure-hash
+                             'sha256
+                             (claude-manager-pipeline-test--file-text settings))))
+        (should (equal files (sort (directory-files-recursively cdir "" t)
+                                   #'string<)))))))
+
+;;; T113 the whole pipeline
+
+(defmacro claude-manager-pipeline-test-with (&rest body)
+  "Run BODY with the real claude-code.el backend pointed at the pipeline stub."
+  (declare (indent 0))
+  `(claude-manager-core-test-with
+     (let ((claude-manager-backend
+            (claude-manager-host-claude-code-create
+             :program claude-manager-pipeline-test-stub)))
+       (should (file-executable-p claude-manager-pipeline-test-stub))
+       (claude-manager-startup)
+       (claude-manager-panel-open)
+       ,@body)))
+
+(ert-deftest claude-manager-pipeline-follows-hook-events-from-a-real-claude-process ()
+  "T113: working, needs-permission, working, done, each within 1 s of the hook returning."
+  :tags '(:integration)
+  (claude-manager-pipeline-test-with
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (should (claude-manager-test-wait-until
+               (lambda () (claude-manager-pipeline-test--exists "ready")) 10))
+      (claude-manager-core-test-flush)
+      (should (equal "ESPERA" (nth 0 (claude-manager-core-test-row id))))
+      (cl-loop
+       for (step state label) in '((1 working "TRABAJANDO")
+                                   (2 needs-permission "PERMISO")
+                                   (3 working "TRABAJANDO")
+                                   (4 done "TERMINÓ"))
+       do
+       (when (= step 4)
+         ;; claude-code.el may have selected the terminal window: the Stop
+         ;; must not find the buffer in the selected window.
+         (set-window-buffer (selected-window) (get-buffer-create "*cm-other*")))
+       (claude-manager-pipeline-test--touch (format "go-%d" step))
+       (should (claude-manager-test-wait-until
+                (lambda () (claude-manager-pipeline-test--exists
+                            (format "done-%d" step)))
+                10))
+       (let ((returned (float-time)))
+         (should (claude-manager-test-wait-until
+                  (lambda ()
+                    (claude-manager-core-test-flush 1)
+                    (and (eq state (claude-manager-session-state s))
+                         (equal label
+                                (nth 0 (claude-manager-core-test-row id)))))
+                  1.0))
+         (should (< (- (float-time) returned) 1.1))))
+      (claude-manager-pipeline-test--touch "exit")
+      (should (claude-manager-core-test-wait-state s 'dead 10)))))
+
+;;; T114 hooks only in argv
+
+(ert-deftest claude-manager-hooks-live-only-in-the-argv-of-launched-processes ()
+  "T114: --settings carries the hooks; no settings file is written anywhere."
+  :tags '(:integration)
+  (claude-manager-pipeline-test-with
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (should (claude-manager-test-wait-until
+               (lambda () (claude-manager-pipeline-test--exists "ready")) 10))
+      (let ((args (mapcar (lambda (l) (decode-coding-string
+                                       (base64-decode-string l) 'utf-8))
+                          (split-string
+                           (claude-manager-pipeline-test--file-text
+                            (claude-manager-pipeline-test--ctl "args"))
+                           "\n" t))))
+        (should (equal (list "--session-id" id
+                             "--settings"
+                             (claude-manager-hooks-settings-json
+                              id (claude-manager-hooks-socket)
+                              (claude-manager-hooks-programs)))
+                       args))
+        (should (string-match-p "claude-manager-hook" (nth 3 args))))
+      (claude-manager-core-test-flush)
+      (should-not (file-exists-p (expand-file-name ".claude" (getenv "HOME"))))
+      (dolist (f (claude-manager-pipeline-test--files-under claude-manager-test-root))
+        (should-not (string-match-p "settings" (file-name-nondirectory f)))
+        (should-not (string-match-p
+                     "claude-manager-hook"
+                     (or (claude-manager-pipeline-test--file-text f) "")))))))
+
+(ert-deftest claude-manager-event-for-an-unregistered-id-through-the-real-script-is-dropped ()
+  "T114: the receiver gets the event from the script and drops it; no row appears."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-ensure-server)
+    (let ((received nil)
+          (events 0)
+          (stranger "11111111-2222-4333-8444-555555555555"))
+      (add-hook 'claude-manager-session-event-functions
+                (lambda (&rest _) (cl-incf events)))
+      (advice-add 'claude-manager-hook-receive :around
+                  (lambda (orig id b64)
+                    (push id received)
+                    (funcall orig id b64))
+                  '((name . cm-test-spy)))
+      (unwind-protect
+          (progn
+            (should (= 0 (claude-manager-pipeline-test--run-script
+                          stranger (claude-manager-hooks-socket)
+                          "user-prompt-submit")))
+            (should (claude-manager-test-wait-until (lambda () received) 5))
+            (claude-manager-core-test-flush)
+            (should (equal (list stranger) received))
+            (should-not (claude-manager-sessions))
+            (should (= 0 events)))
+        (advice-remove 'claude-manager-hook-receive 'cm-test-spy)))))
+
+;;; T115 responsiveness
+
+(ert-deftest claude-manager-emacs-stays-responsive-while-four-sessions-send-events ()
+  "T115: with 4 sessions fed by the real script for 3 s, no timer gap reaches 100 ms."
+  :tags '(:integration :slow)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (set-window-buffer (selected-window) (claude-manager-panel-buffer))
+    (let* ((sessions (cl-loop for i below 4
+                              collect (claude-manager-core-test-create
+                                       (format "proj%d" i))))
+           (received 0)
+           (max-gap 0.0)
+           (last nil)
+           (fixtures (mapcar (lambda (n)
+                               (expand-file-name (concat n ".json")
+                                                 claude-manager-test-fixtures-dir))
+                             '("user-prompt-submit" "permission-request"
+                               "post-tool-use")))
+           (loop-script
+            (concat "hook=$1; sock=$2; f0=$3; f1=$4; f2=$5; shift 5; "
+                    "end=$(( $(date +%s) + 3 )); i=0; "
+                    "while [ \"$(date +%s)\" -lt \"$end\" ]; do "
+                    "  for id in \"$@\"; do "
+                    "    case $((i % 3)) in 0) f=$f0;; 1) f=$f1;; *) f=$f2;; esac; "
+                    "    \"$hook\" \"$id\" \"$sock\" < \"$f\"; "
+                    "  done; i=$((i+1)); sleep 0.05; "
+                    "done")))
+      (advice-add 'claude-manager-hook-receive :before
+                  (lambda (&rest _) (cl-incf received))
+                  '((name . cm-test-count)))
+      (unwind-protect
+          (let* ((proc (make-process
+                        :name "cm-event-feeder"
+                        :command (append (list "sh" "-c" loop-script "sh"
+                                               claude-manager-pipeline-test-script
+                                               (claude-manager-hooks-socket))
+                                         fixtures
+                                         (mapcar #'claude-manager-session-id sessions))
+                        :noquery t))
+                 (timer nil))
+            (setq last (float-time))
+            (setq timer (run-with-timer
+                         0.01 0.01
+                         (lambda ()
+                           (let ((now (float-time)))
+                             (setq max-gap (max max-gap (- now last))
+                                   last now)))))
+            (unwind-protect
+                (while (process-live-p proc) (accept-process-output nil 0.01))
+              (cancel-timer timer))
+            ;; Let the events still queued in emacsclient land; not measured.
+            (claude-manager-test-settle 1.0))
+        (advice-remove 'claude-manager-hook-receive 'cm-test-count))
+      (message "claude-manager T115: largest 10 ms-timer gap %.1f ms with %d events"
+               (* 1000 max-gap) received)
+      (should (> received 20))
+      (should (< max-gap 0.1)))))
+
+(provide 'claude-manager-pipeline-test)
+;;; claude-manager-pipeline-test.el ends here

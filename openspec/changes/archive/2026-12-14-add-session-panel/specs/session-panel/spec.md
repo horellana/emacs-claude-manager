@@ -24,6 +24,20 @@ El sistema SHALL lanzar cada sesión ejecutando el CLI oficial `claude` sin modi
 - **THEN** esa sesión no aparece en el panel
 - **AND** esa sesión no envía eventos a Emacs
 
+### Requirement: Dependencias verificadas antes de lanzar
+Antes de crear o retomar una sesión, el sistema SHALL comprobar que están disponibles todos los programas externos que necesita. Si falta alguno, MUST negarse con un error que nombre los que faltan, sin lanzar Claude Code ni registrar nada.
+
+#### Scenario: Falta un programa externo
+- **GIVEN** que `jq` no está instalado
+- **WHEN** el usuario crea una sesión
+- **THEN** el sistema muestra un error que nombra `jq`
+- **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
+
+#### Scenario: Retomar sin dependencias
+- **GIVEN** una sesión MUERTA y que `emacsclient` no está instalado
+- **WHEN** el usuario la retoma
+- **THEN** el sistema muestra un error que nombra `emacsclient` y la sesión sigue MUERTA
+
 ### Requirement: Listar solo sesiones lanzadas desde Emacs
 El panel SHALL listar exactamente las sesiones lanzadas desde Emacs con este sistema, vivas o muertas y aún registradas, en una lista plana sin agrupación jerárquica.
 
@@ -49,6 +63,21 @@ El sistema SHALL mantener para cada sesión uno de estos estados: NECESITA-PERMI
 - **WHEN** el usuario responde y Claude Code continúa trabajando
 - **THEN** la sesión vuelve a TRABAJANDO
 
+#### Scenario: El usuario rechaza el permiso
+- **GIVEN** una sesión en NECESITA-PERMISO
+- **WHEN** el usuario rechaza el pedido de permiso
+- **THEN** la sesión pasa a ESPERA
+
+#### Scenario: El usuario interrumpe a Claude
+- **GIVEN** una sesión en TRABAJANDO
+- **WHEN** el usuario interrumpe el turno (Esc)
+- **THEN** la sesión pasa a ESPERA
+
+#### Scenario: El turno termina por un error
+- **GIVEN** una sesión en TRABAJANDO
+- **WHEN** el turno de Claude Code termina por un error de la API
+- **THEN** la sesión pasa a TERMINÓ
+
 #### Scenario: Claude termina su turno
 - **GIVEN** una sesión en TRABAJANDO
 - **WHEN** Claude Code termina de responder
@@ -58,6 +87,21 @@ El sistema SHALL mantener para cada sesión uno de estos estados: NECESITA-PERMI
 - **GIVEN** una sesión en TERMINÓ
 - **WHEN** el usuario visita el buffer de esa sesión
 - **THEN** la sesión pasa a ESPERA
+
+#### Scenario: Claude termina con el buffer a la vista
+- **GIVEN** una sesión en TRABAJANDO cuyo buffer está en la ventana seleccionada
+- **WHEN** Claude Code termina de responder
+- **THEN** la sesión pasa directo a ESPERA
+
+#### Scenario: Claude Code anuncia el fin de la sesión pero el proceso sigue vivo
+- **GIVEN** una sesión viva
+- **WHEN** Claude Code emite un fin de sesión (por ejemplo al limpiar o retomar otra conversación dentro del mismo proceso) y el proceso sigue ejecutándose
+- **THEN** la sesión no pasa a MUERTA y sigue mostrando sus estados en la misma fila
+
+#### Scenario: El usuario limpia la conversación
+- **GIVEN** una sesión viva
+- **WHEN** el usuario ejecuta `/clear` en esa sesión
+- **THEN** la sesión no pasa a MUERTA y sigue mostrando sus estados en la misma fila
 
 #### Scenario: Sesión recién creada
 - **WHEN** se crea una sesión y aún no recibe ningún prompt
@@ -105,6 +149,11 @@ El nombre de una sesión SHALL ser, en orden de prioridad: el nombre que le dio 
 - **THEN** su nombre es "diseño-estados"
 - **AND** sigue siéndolo aunque Claude Code genere o cambie su título
 
+#### Scenario: El usuario borra el nombre manual
+- **GIVEN** una sesión renombrada a "diseño-estados" cuyo título generado es "Fix parser"
+- **WHEN** el usuario la renombra con un texto vacío
+- **THEN** su nombre vuelve a ser "Fix parser"
+
 #### Scenario: El título automático no está disponible
 - **GIVEN** una sesión sin nombre manual
 - **WHEN** el título de Claude Code no se puede obtener
@@ -130,17 +179,23 @@ Al crear una sesión, el sistema SHALL asignarle como tags el nombre de la raíz
 - **THEN** la fila muestra exactamente `guix` y `urgente`
 
 ### Requirement: Persistencia entre reinicios de Emacs
-El sistema SHALL conservar, entre reinicios de Emacs, el registro de cada sesión con su identificador de conversación, directorio, nombre manual y tags.
+El sistema SHALL conservar, entre reinicios de Emacs, el registro de cada sesión con su identificador, el de su conversación, directorio, nombre manual, último título generado y tags.
 
 #### Scenario: Reiniciar Emacs
 - **GIVEN** una sesión renombrada a "diseño-estados" con tag `urgente`
 - **WHEN** el usuario cierra y vuelve a abrir Emacs y abre el panel
 - **THEN** la sesión aparece en estado MUERTA con nombre "diseño-estados" y tag `urgente`
 
+#### Scenario: El nombre automático sobrevive al reinicio
+- **GIVEN** una sesión sin nombre manual cuyo título generado es "Fix parser"
+- **WHEN** el usuario reinicia Emacs y abre el panel
+- **THEN** la sesión aparece MUERTA con el nombre "Fix parser"
+
 #### Scenario: Registro ilegible
 - **GIVEN** que el archivo de registro está corrupto o tiene un formato desconocido
 - **WHEN** el usuario abre el panel
-- **THEN** el panel se abre vacío, informa del problema y no sobrescribe el archivo original
+- **THEN** el panel se abre vacío e informa del problema
+- **AND** el contenido original se conserva sin cambios en un archivo aparte, que el aviso nombra
 
 ### Requirement: Retomar sesiones muertas
 El usuario SHALL poder retomar desde el panel una sesión MUERTA. Retomarla relanza Claude Code sobre la misma conversación, en el mismo directorio, conservando su nombre y sus tags.
