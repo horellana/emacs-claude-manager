@@ -1,0 +1,17 @@
+#!/bin/sh
+# Fake `claude` process for the fake host backend.
+# usage: fake-claude RECORD-DIR [ARG...]
+# Records cwd and argv under RECORD-DIR (one base64 line per arg, so spaces,
+# quotes, JSON and non-ASCII survive), then waits until RECORD-DIR/exit holds
+# an exit code, and exits with it. FAKE_CLAUDE_IMMEDIATE=CODE exits at once.
+rec=$1; shift
+pwd -P > "$rec/cwd.tmp" && mv "$rec/cwd.tmp" "$rec/cwd"
+: > "$rec/args.tmp"
+for a in "$@"; do
+  printf '%s' "$a" | base64 -w0 >> "$rec/args.tmp"
+  echo >> "$rec/args.tmp"
+done
+mv "$rec/args.tmp" "$rec/args"
+if [ -n "$FAKE_CLAUDE_IMMEDIATE" ]; then exit "$FAKE_CLAUDE_IMMEDIATE"; fi
+while [ ! -e "$rec/exit" ]; do sleep 0.05; done
+exit "$(cat "$rec/exit")"

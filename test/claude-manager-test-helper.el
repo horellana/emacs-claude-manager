@@ -1,0 +1,158 @@
+;;; claude-manager-test-helper.el --- Shared test helpers  -*- lexical-binding: t; -*-
+
+;; Wire format of the hook channel (fixed by the design, D3/D5), used by slice
+;; S3's script and slice S1's receiver; here only to build test input:
+;;
+;;   emacsclient --no-wait --socket-name SOCKET \
+;;     --eval '(claude-manager-hook-receive "EMACS-ID" "BASE64")'
+;;
+;; BASE64 is base64 of the UTF-8 compact JSON produced by jq from the payload,
+;; keeping only hook_event_name, session_id, notification_type, reason and
+;; transcript_path.  `claude-manager-test-encode-payload' builds it the same way.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'json)
+(require 'subr-x)
+
+;; Soft requires: a missing production file must fail the tests that use it,
+;; not abort loading of the whole suite.
+(require 'claude-manager-model nil t)
+(require 'claude-manager-host nil t)
+
+(defvar claude-manager-clock-function)
+
+(defconst claude-manager-test-dir
+  (file-name-directory (or load-file-name buffer-file-name))
+  "Directory of the test files.")
+
+(defconst claude-manager-test-bin-dir
+  (expand-file-name "bin/" claude-manager-test-dir)
+  "Directory holding the `claude' stub and the fake process script.")
+
+(defconst claude-manager-test-fixtures-dir
+  (expand-file-name "fixtures/hooks/" claude-manager-test-dir))
+
+(defconst claude-manager-test-real-home (getenv "HOME")
+  "The HOME of the user running the suite, captured at load time.")
+
+(defconst claude-manager-test-fixture-session-id
+  "00000000-0000-4000-8000-000000000001"
+  "Session id used inside the fixture files.")
+
+(defvar claude-manager-test-root nil
+  "Temporary root directory of the current test, or nil outside one.")
+
+(defvar claude-manager-test--cleanup-dirs nil)
+
+(defun claude-manager-test-make-socket-dir ()
+  "Return a fresh, short directory under /tmp (Unix socket paths are ~108 bytes)."
+  (let ((dir (make-temp-file "/tmp/cm-" t)))
+    (push dir claude-manager-test--cleanup-dirs)
+    dir))
+
+(defmacro claude-manager-test-with-env (&rest body)
+  "Run BODY with temporary HOME, XDG and Emacs dirs and the `claude' stub first in PATH."
+  (declare (indent 0))
+  `(let* ((claude-manager-test--cleanup-dirs nil)
+          (claude-manager-test-root (make-temp-file "/tmp/cmt-" t))
+          (home (expand-file-name "home" claude-manager-test-root))
+          (_mk (dolist (d '("home" "home/.config" "home/.local/share"
+                            "home/.cache" "home/.local/state" "home/.emacs.d"))
+                 (make-directory (expand-file-name d claude-manager-test-root) t)))
+          (bin (directory-file-name claude-manager-test-bin-dir))
+          (process-environment
+           (append (list (concat "HOME=" home)
+                         (concat "XDG_CONFIG_HOME=" home "/.config")
+                         (concat "XDG_DATA_HOME=" home "/.local/share")
+                         (concat "XDG_CACHE_HOME=" home "/.cache")
+                         (concat "XDG_STATE_HOME=" home "/.local/state")
+                         (concat "PATH=" bin ":" (getenv "PATH")))
+                   process-environment))
+          (exec-path (cons bin exec-path))
+          (user-emacs-directory (file-name-as-directory
+                                 (expand-file-name ".emacs.d" home)))
+          (default-directory (file-name-as-directory home)))
+     (ignore _mk)
+     (unwind-protect (progn ,@body)
+       (dolist (d (cons claude-manager-test-root
+                        claude-manager-test--cleanup-dirs))
+         (ignore-errors (delete-directory d t))))))
+
+(defmacro claude-manager-test-with-clock (time &rest body)
+  "Run BODY with `claude-manager-clock-function' fixed at TIME (a float).
+Inside BODY, (claude-manager-test-set-clock X) moves the clock."
+  (declare (indent 1))
+  `(let* ((claude-manager-test--now ,time)
+          (claude-manager-clock-function (lambda () claude-manager-test--now)))
+     ,@body))
+
+(defvar claude-manager-test--now 0.0)
+
+(defun claude-manager-test-set-clock (time)
+  "Set the fixed test clock to TIME."
+  (setq claude-manager-test--now time))
+
+(defun claude-manager-test-run-timers ()
+  "Run every pending timer that is due (batch never fires them by itself)."
+  (dolist (tm (copy-sequence timer-list))
+    (when (and (memq tm timer-list)
+               (not (time-less-p nil (timer--time tm))))
+      (timer-event-handler tm))))
+
+(defun claude-manager-test-wait-until (pred &optional timeout)
+  "Poll PRED (accepting process output) until non-nil or TIMEOUT seconds (default 5).
+Return PRED's last value."
+  (let ((deadline (+ (float-time) (or timeout 5)))
+        (val (funcall pred)))
+    (while (and (not val) (< (float-time) deadline))
+      (accept-process-output nil 0.02)
+      (setq val (funcall pred)))
+    val))
+
+(defun claude-manager-test-wait-for-process (proc &optional timeout)
+  "Wait until PROC is no longer live; non-nil if it ended within TIMEOUT."
+  (claude-manager-test-wait-until (lambda () (not (process-live-p proc)))
+                                  timeout))
+
+(defun claude-manager-test-settle (&optional seconds)
+  "Let process output and sentinels run for SECONDS (default 0.3)."
+  (let ((deadline (+ (float-time) (or seconds 0.3))))
+    (while (< (float-time) deadline)
+      (accept-process-output nil 0.02))))
+
+(defun claude-manager-test-fixture (name &optional session-id)
+  "Return the text of fixture NAME (no extension), with SESSION-ID substituted."
+  (let ((text (with-temp-buffer
+                (insert-file-contents
+                 (expand-file-name (concat name ".json")
+                                   claude-manager-test-fixtures-dir))
+                (buffer-string))))
+    (if session-id
+        (string-replace claude-manager-test-fixture-session-id session-id text)
+      text)))
+
+(defconst claude-manager-test--kept-fields
+  '(hook_event_name session_id notification_type reason transcript_path))
+
+(defun claude-manager-test-encode-payload (payload)
+  "Return the BASE64 argument the hook script would send for PAYLOAD.
+PAYLOAD is a JSON string or an alist with symbol keys."
+  (let* ((alist (if (stringp payload)
+                    (json-parse-string payload :object-type 'alist)
+                  payload))
+         (kept (cl-remove-if-not
+                (lambda (kv) (memq (car kv) claude-manager-test--kept-fields))
+                alist))
+         (json (json-serialize kept)))
+    (base64-encode-string
+     (if (multibyte-string-p json) (encode-coding-string json 'utf-8) json)
+     t)))
+
+(defun claude-manager-test-fixture-encoded (name &optional session-id)
+  "Return the BASE64 payload for fixture NAME."
+  (claude-manager-test-encode-payload (claude-manager-test-fixture name session-id)))
+
+(provide 'claude-manager-test-helper)
+;;; claude-manager-test-helper.el ends here
