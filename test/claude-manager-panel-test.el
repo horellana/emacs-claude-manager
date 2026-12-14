@@ -438,3 +438,41 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
 
 (provide 'claude-manager-panel-test)
 ;;; claude-manager-panel-test.el ends here
+
+;;; Lost connection (remote sessions, task 5.2)
+
+(defun claude-manager-panel-test--lost (id ago)
+  "Register a dead session ID with the lost-connection mark, changed AGO s ago."
+  (let ((s (claude-manager-panel-test--mk id 'dead ago)))
+    (setf (claude-manager-session-lost-connection s) t)
+    s))
+
+(ert-deftest claude-manager-panel-dead-session-with-lost-connection-shows-the-connection-label ()
+  "T71: dead + lost-connection reads MUERTA (conexión); dead without it, MUERTA."
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--lost "cut" 10)
+    (claude-manager-panel-test--mk "plain" 'dead 20)
+    (claude-manager-panel-open)
+    (let ((rows (claude-manager-panel-test--rows)))
+      (should (equal "MUERTA (conexión)" (nth 0 (cdr (assoc "cut" rows)))))
+      (should (equal "MUERTA" (nth 0 (cdr (assoc "plain" rows))))))))
+
+(ert-deftest claude-manager-panel-lost-connection-does-not-change-the-row-order ()
+  "T72: a lost-connection session sorts among the dead by changed-at, as before."
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "old" 'dead 300)
+    (claude-manager-panel-test--lost "cut" 200)
+    (claude-manager-panel-test--mk "new" 'dead 100)
+    (claude-manager-panel-test--mk "idle" 'idle 400)
+    (claude-manager-panel-open)
+    (should (equal '("idle" "old" "cut" "new")
+                   (claude-manager-panel-test--row-ids)))))
+
+(ert-deftest claude-manager-panel-default-name-of-a-remote-directory-is-its-leaf ()
+  "T77: the name of a TRAMP dir is its last component."
+  (claude-manager-panel-test--with
+    (let ((s (claude-manager-panel-test--mk
+              "r1" 'dead 10 :dir "/ssh:mac:/Users/hector/proyecto")))
+      (should (equal "proyecto" (claude-manager-panel-default-name s)))
+      (setf (claude-manager-session-dir s) "/ssh:u@mac#2222:/Users/h/api/")
+      (should (equal "api" (claude-manager-panel-default-name s))))))

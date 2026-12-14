@@ -481,3 +481,45 @@ that succeeds is done afterwards, so no \"unreadable\" state leaks out."
 
 (provide 'claude-manager-registry-test)
 ;;; claude-manager-registry-test.el ends here
+
+;;; Remote sessions (task 6.2)
+
+(ert-deftest claude-manager-registry-roundtrip-keeps-a-tramp-directory ()
+  "T74: a /ssh:HOST:PATH :dir, name and tags survive save and load; :version stays 1."
+  (claude-manager-registry-test--with-file
+    (let ((s (claude-manager-registry-test--session
+              "r1" :claude-session-id "c1"
+              :dir "/ssh:mac:/Users/hector/proyecto" :name "api"
+              :tags '("proyecto" "lisp") :created 1700000000.0 :state 'idle)))
+      (claude-manager-registry-save (list s))
+      (let ((data (with-temp-buffer
+                    (let ((coding-system-for-read 'utf-8))
+                      (insert-file-contents (claude-manager-registry-test--path)))
+                    (read (current-buffer)))))
+        (should (equal 1 (plist-get data :version))))
+      (let ((loaded (claude-manager-registry-load)))
+        (should (= 1 (length loaded)))
+        (should (equal (claude-manager-registry-test--fields s)
+                       (claude-manager-registry-test--fields (car loaded))))
+        (should (eq 'dead (claude-manager-session-state (car loaded))))))))
+
+(ert-deftest claude-manager-registry-does-not-persist-the-lost-connection-mark ()
+  "T73: the lost-connection mark is not saved, and a loaded session is unmarked."
+  (claude-manager-registry-test--with-file
+    (let ((s (claude-manager-registry-test--session
+              "r1" :claude-session-id "c1" :dir "/ssh:mac:/x" :tags nil
+              :created 1.0 :state 'dead)))
+      (setf (claude-manager-session-lost-connection s) t)
+      (claude-manager-registry-save (list s))
+      (let ((data (with-temp-buffer
+                    (let ((coding-system-for-read 'utf-8))
+                      (insert-file-contents (claude-manager-registry-test--path)))
+                    (read (current-buffer)))))
+        (should (equal 1 (plist-get data :version)))
+        (should-not (string-match-p
+                     "lost-connection"
+                     (prin1-to-string data)))
+        (should-not (plist-member (car (plist-get data :sessions))
+                                  :lost-connection)))
+      (should-not (claude-manager-session-lost-connection
+                   (car (claude-manager-registry-load)))))))
