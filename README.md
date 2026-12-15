@@ -81,7 +81,7 @@ Si la ventana configurada no es la real, el porcentaje engaña.
 
 ## Requisitos
 
-- Emacs 30.1 o superior.
+- Emacs 31.1 o superior.
 - `eat` (terminal en la que corre `claude`) y `transient` (menú `?`). No hace
   falta ningún otro paquete de Emacs.
 - `jq`, `emacsclient`, `base64` y `timeout`, que usa el script de hooks.
@@ -400,11 +400,9 @@ CLAUDE_MANAGER_TEST_SSH_HOST=mac guix shell --pure -m manifest.scm -- make test
 ### Integración continua
 
 GitHub Actions (`.github/workflows/ci.yml`) corre en cada pull request a `dev`
-y `main`, y a mano con `workflow_dispatch`. Hay un job por versión de Emacs:
-
-- `test (30.1)`: el mínimo de `Package-Requires`; usa el `transient` 0.7.2.2
-  que trae Emacs.
-- `test (31.1)`: la última versión, con `eat` y `transient` recientes de ELPA.
+y `main`, y a mano con `workflow_dispatch`. Hay un job por versión de Emacs
+soportada; hoy solo `test (31.1)`, el mínimo de `Package-Requires`, con `eat`
+y `transient` recientes de ELPA.
 
 Emacs se instala con `purcell/setup-emacs`, las herramientas (`jq`,
 `netcat-openbsd`, `openssh-client`, `bsdutils`, `perl`) con `apt` y `eat`
@@ -429,8 +427,8 @@ guix shell --pure -m manifest.scm -- bash -o pipefail -c \
   && .github/scripts/check-skips /tmp/make-test.txt .github/ci-allowed-skips
 ```
 
-Los nombres `test (30.1)` y `test (31.1)` los usa la protección de ramas:
-renombrar el job o la matriz la rompe.
+El nombre `test (31.1)` lo usa la protección de ramas: renombrar el job o
+cambiar la matriz la rompe.
 
 ## Prueba manual (walking skeleton)
 

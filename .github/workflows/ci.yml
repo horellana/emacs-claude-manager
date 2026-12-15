@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        emacs: ['30.1', '31.1']
+        emacs: ['31.1']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,7 +61,6 @@ jobs:
       - name: Install Lisp dependencies
         env:
           ELPA_DIR: ${{ runner.temp }}/elpa
-          NEED_TRANSIENT: ${{ matrix.emacs != '30.1' }}
         run: |
           emacs -Q --batch --eval '
             (progn
@@ -76,9 +75,8 @@ jobs:
               ;; transient is built into Emacs, so package-install on its
               ;; name is a no-op; installing the archive descriptor forces
               ;; the ELPA release (and its NonGNU deps) into ELPA_DIR.
-              (when (equal (getenv "NEED_TRANSIENT") "true")
-                (package-install
-                 (cadr (assq (quote transient) package-archive-contents)))))'
+              (package-install
+               (cadr (assq (quote transient) package-archive-contents))))'
           path=""
           for d in "$ELPA_DIR"/*/; do
             # Only package directories; skips "archives" and an unmatched glob.

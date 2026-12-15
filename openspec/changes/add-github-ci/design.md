@@ -28,21 +28,21 @@
 
 Se usa `purcell/setup-emacs` para instalar Emacs, apt para las herramientas y `package.el` contra GNU ELPA y NonGNU ELPA para las dependencias Lisp.
 
-- **Guix en el runner:** es lento en frío y difícil de cachear, porque el store vive en `/gnu/store` y depende de la base de datos del daemon. Tampoco da 30.1 sin fijar un commit viejo de Guix.
+- **Guix en el runner:** es lento en frío y difícil de cachear, porque el store vive en `/gnu/store` y depende de la base de datos del daemon. Tampoco da una versión exacta de Emacs sin fijar un commit de Guix.
 - **Contenedor:** corre como root por defecto, lo que saltaría tres tests más, y obliga a mantener una imagen.
 - **Coste aceptado:** las dependencias de CI derivan respecto al manifest local.
 
-### D2. Matriz: Emacs 30.1 y 31.1
+### D2. Matriz: solo Emacs 31.1
 
-- **30.1** prueba la versión mínima que promete `Package-Requires`.
-- **31.1** es la versión que se usa en local.
+- **31.1** es la versión mínima de `Package-Requires` y la que se usa en local.
+- 30.1 se descartó tras el primer run: su checkdoc exige docstrings en imperativo y `make lint` falla. El usuario decidió soportar solo 31.x en vez de adaptar el código.
+- Se mantiene la matriz con una entrada para que el check se llame `test (31.1)` y añadir versiones no cambie su nombre.
 - `fail-fast: false`, para que un fallo en una versión no oculte el resultado de la otra.
 
 ### D3. Dependencias Lisp
 
 - **eat:** se instala desde NonGNU ELPA en un directorio del workspace.
-- **transient en el job 30.1:** se usa el que trae Emacs, para acercarse al mínimo que se promete. La primera tarea verifica qué versión es. Si es menor que 0.7, el job instala desde GNU ELPA la versión más reciente y se documenta.
-- **transient en el job 31.1:** el más reciente de GNU ELPA.
+- **transient:** el más reciente de GNU ELPA (con sus dependencias de NonGNU ELPA). Como transient viene con Emacs, `package-install` por nombre no hace nada; se instala el descriptor del archivo, `(cadr (assq 'transient package-archive-contents))`.
 
 Los directorios de los paquetes instalados se exportan en `EMACSLOADPATH`, terminado en `:` para conservar el load-path estándar. Así el `Makefile` y `-Q` quedan como están.
 
@@ -95,7 +95,7 @@ Se usa una lista de nombres y no un conteo, porque un conteo deja pasar un test 
 
 ### D9. Protección de ramas
 
-El check obligatorio es `test (30.1)` y `test (31.1)` en `dev` y `main`, con `strict: true` (rama al día).
+El check obligatorio es `test (31.1)` en `dev` y `main`, con `strict: true` (rama al día).
 
 `tasks.md` deja el comando `gh api` exacto. Solo se ejecuta con aprobación explícita del usuario, después de que el workflow haya corrido verde al menos una vez, porque GitHub solo ofrece como obligatorios los checks que ya conoce.
 
@@ -103,7 +103,7 @@ El nombre del job y de la matriz son contrato: si se renombran, la protección q
 
 ## Risks / Trade-offs
 
-- [El código nunca se probó en 30.1 y el primer run puede fallar.] → Es el objetivo. Si el arreglo es pequeño, se hace en este cambio; si no, se abre un cambio aparte y se decide si se sube `Package-Requires`.
+- [Subir el mínimo a 31.1 deja fuera a quien use Emacs 30.] → Decisión explícita del usuario; queda marcada como BREAKING en la proposal.
 - [Las dependencias de CI derivan respecto al Guix local.] → El job 31.1 sigue de cerca el entorno local. Si una deriva molesta, se puede fijar la versión de eat.
 - [Tests sensibles a tiempo (procesos, sockets, nc) pueden fallar de forma intermitente en runners compartidos.] → Un fallo intermitente se trata como bug del test. No se añaden reintentos automáticos.
 - [Las actions fijadas por SHA no reciben parches solas.] → Actualización manual, o con Dependabot para `github-actions` si se quiere más adelante.
@@ -117,5 +117,5 @@ El nombre del job y de la matriz son contrato: si se renombran, la protección q
 
 ## Resolved Questions
 
-- Emacs 30.1 trae transient 0.7.2.2 (`lisp/transient.el` del tag `emacs-30.1`: `;; Version: 0.7.2.2`). Cumple el mínimo 0.7, así que el job 30.1 usa el transient incluido. El workflow imprime `emacs-version`, `transient-version` y la versión de eat en un paso de diagnóstico, para que cada run deje constancia.
+- Emacs 30.1 trae transient 0.7.2.2 (`lisp/transient.el` del tag `emacs-30.1`). Ya no aplica: el mínimo pasó a 31.1. El workflow imprime `emacs-version`, `transient-version` y la versión de eat en un paso de diagnóstico, para que cada run deje constancia.
 - `purcell/nix-emacs-ci` ofrece `emacs-30-1` y `emacs-31-1`, ambas utilizables desde `setup-emacs`.
