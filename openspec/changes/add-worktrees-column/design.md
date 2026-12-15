@@ -88,7 +88,7 @@ Con el argumento `resolve`, el script solo escribe `COMMON` (o `NOREPO`) y no ej
 - **Mientras no se conoce la clave de repo** de un directorio, primero se resuelve con una llamada barata (el script con `resolve`, sin `du`), y solo después se programa el cálculo bajo la clave de repo. Así nunca hay dos cálculos simultáneos del mismo repo, ni siquiera la primera vez. Costo: un proceso, o un ssh, extra la primera vez por directorio.
   - La resolución por `(host . dir)` tampoco se duplica: los eventos que llegan mientras se resuelve solo marcan el directorio como pendiente.
   - Si la resolución falla, la celda muestra `?`. Con `NOREPO`, el directorio queda resuelto como "sin repo", la celda queda vacía y no se vuelve a calcular hasta un `g`.
-- **La fila consulta** su clave de repo. La marca `*` sale de comparar el directorio de la sesión con `inside-paths`.
+- **La fila consulta** su clave de repo. La marca `*` sale de comparar el directorio de la sesión con las rutas `WT` contadas (ver D2), no de `inside-paths`.
 
 ### D5. Disparo, intervalo y concurrencia
 ```
