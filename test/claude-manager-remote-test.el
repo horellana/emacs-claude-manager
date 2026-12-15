@@ -60,10 +60,10 @@
 ;;     base64 (no newlines) of the UTF-8 PASSWORD of a registered NONCE, once;
 ;;     nil afterwards, for unknown nonces and for nonces without password.
 ;;
-;;   (claude-manager-remote--read-title REMOTE TRANSCRIPT-PATH CALLBACK)
+;;   (claude-manager-remote--read-transcript REMOTE TRANSCRIPT-PATH CALLBACK)
 ;;     Starts an asynchronous `ssh ... HOST -- tail -c 65536 PATH' and
 ;;     returns at once.  CALLBACK is called exactly once, on the main thread,
-;;     with the last ai-title string or nil (no title, missing file, ssh
+;;     with the plist (:title :usage) of the transcript or nil (no title, missing file, ssh
 ;;     failure, or the process killed after 15 s).
 
 ;;; Code:
@@ -181,7 +181,7 @@
 (defconst claude-manager-remote-test--events
   '("UserPromptSubmit" "PreToolUse" "PostToolUse" "PostToolUseFailure"
     "PermissionRequest" "Notification" "Stop" "StopFailure" "Interrupt"
-    "SessionEnd"))
+    "SessionEnd" "SubagentStart" "SubagentStop"))
 
 (defconst claude-manager-remote-test--tool-events
   '("PreToolUse" "PostToolUse" "PostToolUseFailure" "PermissionRequest"))
@@ -199,7 +199,7 @@
     (alist-get 'hooks (json-parse-string json :object-type 'alist
                                          :array-type 'list))))
 
-(ert-deftest claude-manager-remote-settings-register-the-ten-events-with-wildcard-on-tool-events ()
+(ert-deftest claude-manager-remote-settings-register-the-twelve-events-with-wildcard-on-tool-events ()
   (let ((hooks (claude-manager-remote-test--settings-hooks)))
     (should (equal (sort (mapcar (lambda (e) (symbol-name (car e))) hooks)
                          #'string<)
@@ -219,7 +219,7 @@
                              (alist-get 'command
                                         (car (alist-get 'hooks (cadr e)))))
                            hooks)))
-    (should (= 10 (length commands)))
+    (should (= 12 (length commands)))
     (should (cl-every #'stringp commands))
     (should (= 1 (length (delete-dups (copy-sequence commands)))))))
 
@@ -239,5 +239,59 @@
                   (buffer-substring (point) (point-max)))))
       (should (string-match-p "--nc" args))
       (should-not (string-match-p "emacsclient" args)))))
+
+(ert-deftest claude-manager-remote-settings-subagent-events-have-no-matcher ()
+  (let ((hooks (claude-manager-remote-test--settings-hooks)))
+    (dolist (name '("SubagentStart" "SubagentStop"))
+      (let ((e (assq (intern name) hooks)))
+        (should e)
+        (should (= 1 (length (cdr e))))
+        (should-not (assq 'matcher (car (cdr e))))))))
+
+(defun claude-manager-remote-test--fixture-text (name)
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name (concat "fixtures/transcripts/" name)
+                                            claude-manager-test-dir))
+    (buffer-string)))
+
+(ert-deftest claude-manager-remote-transcript-from-output-gives-title-and-usage ()
+  (let* ((r (claude-manager-remote--transcript-from-output
+             (claude-manager-remote-test--fixture-text "usage-main.jsonl")))
+         (u (plist-get r :usage)))
+    (should (equal "Titulo con uso" (plist-get r :title)))
+    (should (= 50000 (plist-get u :tokens)))
+    (should (equal "claude-opus-5-5" (plist-get u :requested-model)))
+    (should (equal "claude-opus-5-5" (plist-get u :model)))))
+
+(ert-deftest claude-manager-remote-transcript-from-output-ignores-sidechain-and-synthetic-entries ()
+  (should (= 50000 (plist-get
+                    (plist-get (claude-manager-remote--transcript-from-output
+                                (claude-manager-remote-test--fixture-text
+                                 "usage-sidechain-last.jsonl"))
+                               :usage)
+                    :tokens)))
+  (should (= 50000 (plist-get
+                    (plist-get (claude-manager-remote--transcript-from-output
+                                (claude-manager-remote-test--fixture-text
+                                 "usage-synthetic-last.jsonl"))
+                               :usage)
+                    :tokens))))
+
+(ert-deftest claude-manager-remote-transcript-from-output-drops-the-first-line-of-a-full-window ()
+  (let* ((good "{\"type\":\"assistant\",\"isSidechain\":false,\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":111}}}\n")
+         ;; A first line that is a valid usage entry but sits where a cut line would be.
+         (first "{\"type\":\"assistant\",\"isSidechain\":false,\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":999}}}\n")
+         (pad (make-string (max 0 (- claude-manager-naming--tail-bytes
+                                     (string-bytes first)
+                                     (string-bytes good)))
+                           ?x))
+         (output (concat first pad "\n" good))
+         (only-first (concat first (make-string claude-manager-naming--tail-bytes ?x))))
+    (should (>= (string-bytes output) claude-manager-naming--tail-bytes))
+    (should (= 111 (plist-get (plist-get (claude-manager-remote--transcript-from-output output)
+                                         :usage)
+                              :tokens)))
+    (should-not (plist-get (claude-manager-remote--transcript-from-output only-first)
+                           :usage))))
 
 ;;; claude-manager-remote-test.el ends here

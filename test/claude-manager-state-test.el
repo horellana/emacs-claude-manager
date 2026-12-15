@@ -208,5 +208,12 @@
       (claude-manager-state-next 'working ev nil)
       (should (equal copy ev)))))
 
+(ert-deftest claude-manager-state-subagent-events-never-change-the-state ()
+  (dolist (name '("SubagentStart" "SubagentStop"))
+    (dolist (state claude-manager-state-test--all)
+      (should (eq state (claude-manager-state-test--next
+                         state (claude-manager-state-test--hook
+                                name :agent-id "a1")))))))
+
 (provide 'claude-manager-state-test)
 ;;; claude-manager-state-test.el ends here

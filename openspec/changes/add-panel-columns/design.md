@@ -40,6 +40,7 @@ Se agregan `tool`, `subagents` (lista de `agent_id` activos) y `context` (porcen
 - Un conjunto, y no un contador, hace que un evento duplicado no cuente dos veces y que un `Stop` sin su `Start` no deje el valor negativo. Esto cumple la regla de entrega al menos una vez: el efecto es idempotente.
 - Un evento sin `agent_id` se ignora.
 - El conjunto se vacía cuando muere el proceso y cuando cambia el id de la conversación (`/clear`, retomar otra conversación).
+- Un evento que llega con la sesión MUERTA no cambia ni la herramienta ni los subagentes. Los hooks se entregan con un `emacsclient` desacoplado, así que pueden llegar después de la muerte del proceso. Decisión del usuario.
 - Los dos eventos se agregan a `claude-manager-hooks--events` sin matcher. No cambian el estado, porque `claude-manager-state-next` cae en su rama por defecto.
 
 ### D4. Redibujar también sin cambio de estado
@@ -51,6 +52,7 @@ Se agregan `tool`, `subagents` (lista de `agent_id` activos) y `context` (porcen
 - Porcentaje = `round(100 * contexto / ventana)`, acotado entre 0 y 100.
 - La lectura se programa en cada `Stop`/`StopFailure`, también con nombre manual. En ese caso se ignora el título y se usa el contexto.
 - En remoto se usa el mismo `tail -c` por SSH con el mismo timeout, y se parsean ambos datos de la misma salida. Sigue habiendo a lo sumo una lectura en vuelo por sesión.
+- Se saltan las entradas con `message.model` igual a `"<synthetic>"`. Claude Code las escribe tras un error de la API, con todos los tokens en 0; contarlas haría bajar Ctx a 0% después de un turno fallido. Decisión del usuario.
 - Si no hay `usage` en el final del archivo (por ejemplo, una línea más larga que 64 KiB) o la lectura falla, `context` conserva su valor.
 *Alternativa descartada:* leer el transcript en cada `PostToolUse` para un valor más fresco. Hace una lectura de archivo o un viaje por SSH por cada herramienta, a cambio de poco.
 

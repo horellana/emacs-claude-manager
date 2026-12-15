@@ -95,4 +95,21 @@
     (should (boundp hook))
     (should (null (default-value hook)))))
 
+(ert-deftest claude-manager-model-session-new-fields-default-to-nil-and-are-settable ()
+  (let ((s (make-claude-manager-session :id "e1")))
+    (should-not (claude-manager-session-tool s))
+    (should-not (claude-manager-session-subagents s))
+    (should-not (claude-manager-session-context s)))
+  (let ((s (make-claude-manager-session :id "e2" :tool "Bash"
+                                        :subagents '("a1") :context 40)))
+    (should (equal "Bash" (claude-manager-session-tool s)))
+    (should (equal '("a1") (claude-manager-session-subagents s)))
+    (should (= 40 (claude-manager-session-context s)))
+    (setf (claude-manager-session-tool s) "Grep"
+          (claude-manager-session-subagents s) nil
+          (claude-manager-session-context s) 0)
+    (should (equal "Grep" (claude-manager-session-tool s)))
+    (should-not (claude-manager-session-subagents s))
+    (should (= 0 (claude-manager-session-context s)))))
+
 ;;; claude-manager-model-test.el ends here

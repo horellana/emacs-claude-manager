@@ -7,8 +7,8 @@
 ;;     --eval '(claude-manager-hook-receive "EMACS-ID" "BASE64")'
 ;;
 ;; BASE64 is base64 of the UTF-8 compact JSON produced by jq from the payload,
-;; keeping only hook_event_name, session_id, notification_type, reason and
-;; transcript_path.  `claude-manager-test-encode-payload' builds it the same way.
+;; keeping only hook_event_name, session_id, notification_type, reason,
+;; transcript_path, tool_name and agent_id.  `claude-manager-test-encode-payload' builds it the same way.
 
 ;;; Code:
 
@@ -193,7 +193,8 @@ Return PRED's last value."
       text)))
 
 (defconst claude-manager-test--kept-fields
-  '(hook_event_name session_id notification_type reason transcript_path))
+  '(hook_event_name session_id notification_type reason transcript_path
+    tool_name agent_id))
 
 (defun claude-manager-test-encode-payload (payload)
   "Return the BASE64 argument the hook script would send for PAYLOAD.

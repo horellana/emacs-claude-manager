@@ -38,6 +38,19 @@
 (defun claude-manager-naming-test--title-line (title)
   (format "{\"type\":\"ai-title\",\"aiTitle\":%s}\n" (json-serialize title)))
 
+(defun claude-manager-naming-test--title (path)
+  "Title of the transcript at PATH, through the combined reader."
+  (plist-get (claude-manager-naming-read-transcript path) :title))
+
+(defun claude-manager-naming-test--usage (path)
+  "Usage plist of the transcript at PATH, through the combined reader."
+  (plist-get (claude-manager-naming-read-transcript path) :usage))
+
+(defun claude-manager-naming-test--usage-line (input &optional cache-creation cache-read sidechain)
+  "One main (or SIDECHAIN) assistant transcript line with the given usage."
+  (format "{\"type\":\"assistant\",\"isSidechain\":%s,\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":%d,\"cache_creation_input_tokens\":%d,\"cache_read_input_tokens\":%d,\"output_tokens\":5}}}\n"
+          (if sidechain "true" "false") input (or cache-creation 0) (or cache-read 0)))
+
 ;;; Tags
 
 (ert-deftest claude-manager-naming-tags-root-launch-gives-only-project-name ()
@@ -116,21 +129,21 @@
 
 (ert-deftest claude-manager-naming-title-single-ai-title-is-returned ()
   (should (equal "Unico titulo"
-                 (claude-manager-naming-read-title
+                 (claude-manager-naming-test--title
                   (claude-manager-naming-test--fixture "single-title.jsonl")))))
 
 (ert-deftest claude-manager-naming-title-last-of-several-is-returned ()
   (should (equal "Titulo final"
-                 (claude-manager-naming-read-title
+                 (claude-manager-naming-test--title
                   (claude-manager-naming-test--fixture "several-titles.jsonl")))))
 
 (ert-deftest claude-manager-naming-title-absent-is-nil ()
-  (should-not (claude-manager-naming-read-title
+  (should-not (claude-manager-naming-test--title
                (claude-manager-naming-test--fixture "no-title.jsonl"))))
 
 (ert-deftest claude-manager-naming-title-missing-file-is-nil-without-error ()
   (claude-manager-test-with-env
-    (should-not (claude-manager-naming-read-title
+    (should-not (claude-manager-naming-test--title
                  (expand-file-name "nope.jsonl" claude-manager-test-root)))))
 
 (ert-deftest claude-manager-naming-title-unreadable-file-is-nil-without-error ()
@@ -140,17 +153,17 @@
               (claude-manager-naming-test--title-line "Oculto"))))
       (set-file-modes f #o000)
       (unwind-protect
-          (should-not (claude-manager-naming-read-title f))
+          (should-not (claude-manager-naming-test--title f))
         (set-file-modes f #o600)))))
 
 (ert-deftest claude-manager-naming-title-empty-file-is-nil ()
   (claude-manager-test-with-env
-    (should-not (claude-manager-naming-read-title
+    (should-not (claude-manager-naming-test--title
                  (claude-manager-naming-test--tmpfile "")))))
 
 (ert-deftest claude-manager-naming-title-broken-json-lines-are-nil ()
   (claude-manager-test-with-env
-    (should-not (claude-manager-naming-read-title
+    (should-not (claude-manager-naming-test--title
                  (claude-manager-naming-test--tmpfile
                   "{not json\n{\"type\":\"ai-title\",\"aiTitle\":\nplain garbage\n[1,2\n")))))
 
@@ -161,12 +174,12 @@
                     "{\"type\":\"ai-title\",\"aiTitle\":[\"x\"]}\n"
                     "{\"type\":\"ai-title\",\"aiTitle\":\"\"}\n"
                     "{\"type\":\"ai-title\"}\n"))
-      (should-not (claude-manager-naming-read-title
+      (should-not (claude-manager-naming-test--title
                    (claude-manager-naming-test--tmpfile line))))))
 
 (ert-deftest claude-manager-naming-title-directory-path-is-nil ()
   (claude-manager-test-with-env
-    (should-not (claude-manager-naming-read-title
+    (should-not (claude-manager-naming-test--title
                  (claude-manager-naming-test--dir "adir")))))
 
 (ert-deftest claude-manager-naming-title-only-near-start-of-large-file-is-nil ()
@@ -176,7 +189,7 @@
                          (apply #'concat
                                 (make-list 600 filler)))))
       (should (> (string-bytes text) (* 100 1024)))
-      (should-not (claude-manager-naming-read-title
+      (should-not (claude-manager-naming-test--title
                    (claude-manager-naming-test--tmpfile text))))))
 
 (ert-deftest claude-manager-naming-title-in-tail-found-despite-mid-line-multibyte-window ()
@@ -191,12 +204,12 @@
                            (apply #'concat (make-list 5 filler)))))
         (should (> (string-bytes text) (* 100 1024)))
         (should (equal "Reciente"
-                       (claude-manager-naming-read-title
+                       (claude-manager-naming-test--title
                         (claude-manager-naming-test--tmpfile text))))))))
 
 (ert-deftest claude-manager-naming-title-with-non-ascii-is-decoded ()
   (should (equal "Diseño de estados 日本"
-                 (claude-manager-naming-read-title
+                 (claude-manager-naming-test--title
                   (claude-manager-naming-test--fixture "non-ascii-title.jsonl")))))
 
 (ert-deftest claude-manager-naming-title-partial-last-line-is-ignored ()
@@ -204,8 +217,144 @@
     (let ((text (concat (claude-manager-naming-test--title-line "Completo")
                         "{\"type\":\"ai-title\",\"aiTitle\":\"Nue")))
       (should (equal "Completo"
-                     (claude-manager-naming-read-title
+                     (claude-manager-naming-test--title
                       (claude-manager-naming-test--tmpfile text)))))))
+
+;;; Transcript reader: usage
+
+(ert-deftest claude-manager-naming-reader-returns-title-and-last-main-usage-in-one-read ()
+  (let* ((r (claude-manager-naming-read-transcript
+             (claude-manager-naming-test--fixture "usage-main.jsonl")))
+         (u (plist-get r :usage)))
+    (should (equal "Titulo con uso" (plist-get r :title)))
+    (should (= 50000 (plist-get u :tokens)))
+    (should (equal "claude-opus-5-5" (plist-get u :requested-model)))
+    (should (equal "claude-opus-5-5" (plist-get u :model)))))
+
+(ert-deftest claude-manager-naming-reader-ignores-sidechain-entries-after-the-main-one ()
+  (let ((r (claude-manager-naming-read-transcript
+            (claude-manager-naming-test--fixture "usage-sidechain-last.jsonl"))))
+    (should (= 50000 (plist-get (plist-get r :usage) :tokens)))
+    (should (equal "Titulo con uso" (plist-get r :title)))))
+
+(ert-deftest claude-manager-naming-reader-gives-no-usage-for-sidechain-only-transcript ()
+  (should-not (claude-manager-naming-test--usage
+               (claude-manager-naming-test--fixture "usage-sidechain-only.jsonl"))))
+
+(ert-deftest claude-manager-naming-reader-gives-no-usage-without-usage-entries-but-keeps-title ()
+  (let ((r (claude-manager-naming-read-transcript
+            (claude-manager-naming-test--fixture "single-title.jsonl"))))
+    (should (equal "Unico titulo" (plist-get r :title)))
+    (should-not (plist-get r :usage))))
+
+(ert-deftest claude-manager-naming-reader-skips-a-truncated-last-line ()
+  (should (= 50000
+             (plist-get (claude-manager-naming-test--usage
+                         (claude-manager-naming-test--fixture "usage-truncated.jsonl"))
+                        :tokens))))
+
+(ert-deftest claude-manager-naming-reader-missing-file-or-directory-gives-nothing-without-error ()
+  (claude-manager-test-with-env
+    (should-not (claude-manager-naming-read-transcript
+                 (expand-file-name "nope.jsonl" claude-manager-test-root)))
+    (should-not (claude-manager-naming-read-transcript
+                 (claude-manager-naming-test--dir "adir")))))
+
+(ert-deftest claude-manager-naming-reader-usage-before-the-tail-window-is-not-found ()
+  (claude-manager-test-with-env
+    (let* ((filler (concat (make-string 200 ?x) "\n"))
+           (text (concat (claude-manager-naming-test--usage-line 1000 0 0)
+                         (apply #'concat (make-list 600 filler)))))
+      (should (> (string-bytes text) (* 100 1024)))
+      (should-not (claude-manager-naming-test--usage
+                   (claude-manager-naming-test--tmpfile text))))))
+
+(ert-deftest claude-manager-naming-reader-treats-missing-is-sidechain-as-main ()
+  (claude-manager-test-with-env
+    (let ((text (concat "{\"type\":\"assistant\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":777}}}\n")))
+      (should (= 777 (plist-get (claude-manager-naming-test--usage
+                                 (claude-manager-naming-test--tmpfile text))
+                                :tokens))))))
+
+(ert-deftest claude-manager-naming-reader-counts-missing-cache-fields-as-zero ()
+  (claude-manager-test-with-env
+    (let ((text "{\"type\":\"assistant\",\"isSidechain\":false,\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":1234,\"output_tokens\":99}}}\n"))
+      (should (= 1234 (plist-get (claude-manager-naming-test--usage
+                                  (claude-manager-naming-test--tmpfile text))
+                                 :tokens))))))
+
+(ert-deftest claude-manager-naming-reader-takes-requested-model-and-model-separately ()
+  (let ((u (claude-manager-naming-test--usage
+            (claude-manager-naming-test--fixture "usage-1m.jsonl"))))
+    (should (= 500000 (plist-get u :tokens)))
+    (should (equal "claude-opus-5-5[1m]" (plist-get u :requested-model)))
+    (should (equal "claude-opus-5-5" (plist-get u :model))))
+  (claude-manager-test-with-env
+    (let ((text "{\"type\":\"assistant\",\"isSidechain\":false,\"requestedModel\":null,\"message\":{\"model\":\"claude-x\",\"usage\":{\"input_tokens\":5}}}\n"))
+      (let ((u (claude-manager-naming-test--usage
+                (claude-manager-naming-test--tmpfile text))))
+        (should-not (plist-get u :requested-model))
+        (should (equal "claude-x" (plist-get u :model)))))))
+
+(ert-deftest claude-manager-naming-reader-skips-synthetic-zero-usage-entries ()
+  (let ((u (claude-manager-naming-test--usage
+            (claude-manager-naming-test--fixture "usage-synthetic-last.jsonl"))))
+    (should (= 50000 (plist-get u :tokens)))
+    (should (equal "claude-opus-5-5" (plist-get u :model)))))
+
+;;; Context percentage
+
+(defun claude-manager-naming-test--pct (tokens &optional requested model)
+  (claude-manager-naming-context-percent
+   (list :tokens tokens :requested-model requested :model model)))
+
+(ert-deftest claude-manager-naming-context-percent-uses-the-200k-default-window ()
+  (should (= 25 (claude-manager-naming-test--pct 50000 nil "claude-opus-5-5"))))
+
+(ert-deftest claude-manager-naming-context-percent-rounds-to-nearest ()
+  (should (= 50 (claude-manager-naming-test--pct 100999 nil "m")))
+  (should (= 51 (claude-manager-naming-test--pct 101001 nil "m")))
+  (should (= 0 (claude-manager-naming-test--pct 1 nil "m"))))
+
+(ert-deftest claude-manager-naming-context-percent-is-clamped-to-0-100 ()
+  (should (= 100 (claude-manager-naming-test--pct 250000 nil "m")))
+  (should (= 0 (claude-manager-naming-test--pct 0 nil "m"))))
+
+(ert-deftest claude-manager-naming-context-window-1m-requested-model-gives-a-1m-window ()
+  (should (= 50 (claude-manager-naming-test--pct 500000 "claude-opus-5-5[1m]" "claude-opus-5-5")))
+  (should (= 1000000 (claude-manager-naming-context-window
+                      (list :tokens 1 :requested-model "claude-opus-5-5[1m]")))))
+
+(ert-deftest claude-manager-naming-context-window-falls-back-to-the-model-without-requested-model ()
+  (should (= 1000000 (claude-manager-naming-context-window
+                      (list :tokens 1 :requested-model nil :model "x[1m]")))))
+
+(ert-deftest claude-manager-naming-context-window-uses-default-when-nothing-matches-and-first-match-wins ()
+  (should (= 200000 (claude-manager-naming-context-window
+                     (list :tokens 1 :requested-model "plain" :model "plain"))))
+  (let ((claude-manager-context-window-default 100000))
+    (should (= 50 (claude-manager-naming-test--pct 50000 "plain" "plain"))))
+  (let ((claude-manager-context-windows '(("opus" . 500000) ("claude" . 300000))))
+    (should (= 500000 (claude-manager-naming-context-window
+                       (list :tokens 1 :requested-model "claude-opus-5-5"))))))
+
+(ert-deftest claude-manager-naming-context-percent-is-nil-without-usable-data ()
+  (should-not (claude-manager-naming-context-percent nil))
+  (should-not (claude-manager-naming-context-percent
+               (list :tokens "50000" :model "m")))
+  (should-not (claude-manager-naming-context-percent (list :model "m")))
+  (dolist (bad '(0 "x" nil -5))
+    (let ((claude-manager-context-window-default bad))
+      (should-not (condition-case err
+                      (claude-manager-naming-test--pct 100 nil "m")
+                    (error (list 'signaled err)))))))
+
+(ert-deftest claude-manager-naming-context-window-defaults-are-the-documented-ones ()
+  (should (equal '(("\\[1m\\]" . 1000000))
+                 (default-value 'claude-manager-context-windows)))
+  (should (= 200000 (default-value 'claude-manager-context-window-default)))
+  (should (custom-variable-p 'claude-manager-context-windows))
+  (should (custom-variable-p 'claude-manager-context-window-default)))
 
 (provide 'claude-manager-naming-test)
 ;;; claude-manager-naming-test.el ends here

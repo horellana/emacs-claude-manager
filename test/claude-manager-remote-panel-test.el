@@ -38,7 +38,9 @@
         (should (equal "MUERTA" (nth 0 r1)))
         (should (equal "api" (nth 1 r1)))
         (should (equal "MUERTA" (nth 0 r2)))
-        (should (equal "Titulo" (nth 1 r2)))))))
+        (should (equal "Titulo" (nth 1 r2)))
+        (should (equal "mac" (nth 7 r1)))
+        (should (equal "mac" (nth 7 r2)))))))
 
 (ert-deftest claude-manager-remote-panel-opening-with-remote-entries-never-touches-the-network ()
   "T76: with tramp-mode on and ssh pointed at a sleeping stub, the panel opens
@@ -57,6 +59,8 @@ fast, the stub is never called and no TRAMP connection exists."
         (should (< (- (float-time) start) 0.2))
         (should (equal "MUERTA" (nth 0 (claude-manager-core-test-row "r1"))))
         (should (equal "api" (nth 1 (claude-manager-core-test-row "r1"))))
+        (should (equal "mac" (nth 7 (claude-manager-core-test-row "r1"))))
+        (should (equal "mac" (nth 7 (claude-manager-core-test-row "r2"))))
         (should (null (claude-manager-remote-test-calls)))
         (should (null (tramp-list-connections)))))))
 

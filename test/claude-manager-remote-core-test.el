@@ -849,6 +849,12 @@ Return the message."
     (copy-file claude-manager-core-test-transcript dest t)
     dest))
 
+(defun claude-manager-remote-core-test--put-usage-transcript ()
+  "Copy the usage transcript into the remote HOME; return its remote path."
+  (let ((dest (claude-manager-remote-test-file "usage.jsonl")))
+    (copy-file claude-manager-core-test-usage-transcript dest t)
+    dest))
+
 (ert-deftest claude-manager-stop-on-a-remote-session-reads-the-title-over-ssh-and-saves-it ()
   "T105: after a Stop the title read in the background becomes the name and is saved."
   :tags '(:integration)
@@ -955,20 +961,71 @@ Return the message."
               (should (= 1 (length (claude-manager-remote-core-test--tail-calls)))))
           (claude-manager-remote-core-test-stop-title-reads))))))
 
-(ert-deftest claude-manager-a-manually-named-remote-session-reads-no-title ()
-  "T109: with a manual name, a Stop starts no tail over ssh."
+(ert-deftest claude-manager-a-manually-named-remote-session-reads-the-transcript-once-for-context-only ()
+  "T67: with a manual name, a Stop still reads the tail once (context), but the name stays."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (let* ((s (claude-manager-remote-core-test-create "proj"))
-           (path (claude-manager-remote-core-test--put-transcript)))
+           (path (claude-manager-remote-core-test--put-usage-transcript)))
       (claude-manager-rename (claude-manager-session-id s) "mio")
       (should (claude-manager-remote-core-test-wait-ready))
       (claude-manager-remote-core-test-event s "Stop" path)
-      (claude-manager-core-test-flush 3)
+      (should (claude-manager-test-wait-until
+               (lambda ()
+                 (claude-manager-core-test-flush 1)
+                 (claude-manager-session-context s))
+               10))
       (claude-manager-test-settle 0.5)
-      (should (null (claude-manager-remote-core-test--tail-calls)))
+      (should (= 1 (length (claude-manager-remote-core-test--tail-calls))))
+      (should (= 25 (claude-manager-session-context s)))
+      (should-not (claude-manager-session-title s))
       (should (equal "mio" (claude-manager-naming-effective-name s))))))
+
+(ert-deftest claude-manager-stop-on-a-remote-session-updates-context-and-title-with-one-tail ()
+  "T66: one ssh tail yields both the context and the title; the row shows the percentage."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (claude-manager-remote-core-test-boot)
+    (let* ((s (claude-manager-remote-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (path (claude-manager-remote-core-test--put-usage-transcript)))
+      (should (claude-manager-remote-core-test-wait-ready))
+      (claude-manager-remote-core-test-event s "Stop" path)
+      (should (claude-manager-test-wait-until
+               (lambda ()
+                 (claude-manager-core-test-flush 1)
+                 (claude-manager-session-context s))
+               10))
+      (claude-manager-core-test-flush 3)
+      (claude-manager-test-settle 0.3)
+      (should (= 25 (claude-manager-session-context s)))
+      (should (equal "Titulo con uso" (claude-manager-session-title s)))
+      (should (equal "25%" (nth 6 (claude-manager-core-test-row id))))
+      (should (= 1 (length (claude-manager-remote-core-test--tail-calls)))))))
+
+(ert-deftest claude-manager-an-ssh-failure-while-reading-usage-keeps-the-last-context ()
+  "T68: ssh answers 255: the context stays at 40 and the row renders."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (claude-manager-remote-core-test-boot)
+    (let* ((s (claude-manager-remote-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (path (claude-manager-remote-core-test--put-usage-transcript)))
+      (should (claude-manager-remote-core-test-wait-ready))
+      (setf (claude-manager-session-context s) 40)
+      (let ((process-environment (cons "SSH_STUB_EXIT=255" process-environment)))
+        (claude-manager-remote-core-test-event s "Stop" path)
+        (should (claude-manager-test-wait-until
+                 (lambda ()
+                   (claude-manager-core-test-flush 1)
+                   (let ((c (car (claude-manager-remote-core-test--tail-calls))))
+                     (and c (plist-get c :exit))))
+                 10))
+        (claude-manager-test-settle 0.3)
+        (claude-manager-core-test-flush 3))
+      (should (= 40 (claude-manager-session-context s)))
+      (should (equal "40%" (nth 6 (claude-manager-core-test-row id)))))))
 
 (ert-deftest claude-manager-events-other-than-stop-cause-no-ssh-call-on-a-remote-session ()
   "T110: prompts, permission and tool events leave the stub log unchanged."
