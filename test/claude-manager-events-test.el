@@ -53,6 +53,10 @@
       (push (cons 'notification_type (plist-get fields :notification-type)) alist))
     (when (plist-get fields :reason)
       (push (cons 'reason (plist-get fields :reason)) alist))
+    (when (plist-get fields :tool-name)
+      (push (cons 'tool_name (plist-get fields :tool-name)) alist))
+    (when (plist-get fields :agent-id)
+      (push (cons 'agent_id (plist-get fields :agent-id)) alist))
     (claude-manager-hook-receive
      (claude-manager-session-id session)
      (claude-manager-test-encode-payload alist))))
@@ -344,6 +348,257 @@
       (claude-manager-events-apply s (list :name 'resume))
       (should (eq 'idle (claude-manager-session-state s)))
       (should (= 500.0 (claude-manager-session-changed-at s))))))
+
+;;; Event parsing: tool name and agent id
+
+(ert-deftest claude-manager-events-parse-exposes-tool-name-and-agent-id ()
+  (let ((ev (claude-manager-events--parse
+             (claude-manager-events-test--b64
+              "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"x\",\"tool_name\":\"Bash\",\"agent_id\":\"a1\"}"))))
+    (should (equal "PreToolUse" (plist-get ev :name)))
+    (should (equal "x" (plist-get ev :session-id)))
+    (should (equal "Bash" (plist-get ev :tool-name)))
+    (should (equal "a1" (plist-get ev :agent-id)))))
+
+(ert-deftest claude-manager-events-parse-ignores-non-string-tool-name-and-agent-id ()
+  (dolist (value '("7" "{\"a\":1}" "[\"x\"]" "null" "true"))
+    (ert-info (value)
+      (let ((ev (claude-manager-events--parse
+                 (claude-manager-events-test--b64
+                  (format "{\"hook_event_name\":\"Stop\",\"session_id\":\"x\",\"tool_name\":%s,\"agent_id\":%s}"
+                          value value)))))
+        (should (equal "Stop" (plist-get ev :name)))
+        (should (equal "x" (plist-get ev :session-id)))
+        (should-not (plist-get ev :tool-name))
+        (should-not (plist-get ev :agent-id))))))
+
+(ert-deftest claude-manager-events-old-payload-without-new-fields-still-drives-state ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'idle)))
+      (should-not (condition-case err
+                      (claude-manager-events-test--send s "PreToolUse")
+                    (error (list 'signaled err))))
+      (should (eq 'working (claude-manager-session-state s)))
+      (should-not (claude-manager-session-tool s))
+      (claude-manager-events-test--send s "SubagentStart")
+      (should (eq 'working (claude-manager-session-state s)))
+      (should-not (claude-manager-session-subagents s)))))
+
+;;; Tool
+
+(defun claude-manager-events-test--tool-after (state &rest sends)
+  "Return the tool of a new session in STATE after applying each of SENDS."
+  (let ((s (claude-manager-events-test--session state)))
+    (dolist (args sends)
+      (apply #'claude-manager-events-test--send s args))
+    (claude-manager-session-tool s)))
+
+(ert-deftest claude-manager-events-pre-tool-use-sets-the-tool ()
+  (claude-manager-events-test--with-env
+    (should (equal "Bash" (claude-manager-events-test--tool-after
+                           'idle '("PreToolUse" :tool-name "Bash"))))))
+
+(ert-deftest claude-manager-events-later-pre-tool-use-replaces-the-tool ()
+  (claude-manager-events-test--with-env
+    (should (equal "Grep" (claude-manager-events-test--tool-after
+                           'idle '("PreToolUse" :tool-name "Read")
+                           '("PreToolUse" :tool-name "Grep"))))))
+
+(ert-deftest claude-manager-events-permission-request-keeps-the-tool ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'idle)))
+      (claude-manager-events-test--send s "PreToolUse" :tool-name "Edit")
+      (claude-manager-events-test--send s "PermissionRequest" :tool-name "Edit")
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should (equal "Edit" (claude-manager-session-tool s))))
+    (let ((s (claude-manager-events-test--session 'idle)))
+      (claude-manager-events-test--send s "PreToolUse" :tool-name "Edit")
+      (claude-manager-events-test--send s "PermissionRequest")
+      (should (equal "Edit" (claude-manager-session-tool s))))
+    (let ((s (claude-manager-events-test--session 'idle)))
+      (claude-manager-events-test--send s "PreToolUse" :tool-name "Edit")
+      (claude-manager-events-test--send s "Notification"
+                                        :notification-type "permission_prompt")
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should (equal "Edit" (claude-manager-session-tool s))))))
+
+(ert-deftest claude-manager-events-permission-request-sets-tool-when-none-was-seen ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'idle)))
+      (claude-manager-events-test--send s "PermissionRequest" :tool-name "Write")
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should (equal "Write" (claude-manager-session-tool s))))))
+
+(ert-deftest claude-manager-events-post-tool-use-does-not-clear-the-tool ()
+  (claude-manager-events-test--with-env
+    (dolist (name '("PostToolUse" "PostToolUseFailure"))
+      (ert-info (name)
+        (should (equal "Bash" (claude-manager-events-test--tool-after
+                               'idle '("PreToolUse" :tool-name "Bash")
+                               (list name))))))))
+
+(ert-deftest claude-manager-events-end-of-turn-events-clear-the-tool ()
+  (claude-manager-events-test--with-env
+    (dolist (name '("UserPromptSubmit" "Stop" "StopFailure" "Interrupt" "SessionEnd"))
+      (ert-info (name)
+        (should-not (claude-manager-events-test--tool-after
+                     'idle '("PreToolUse" :tool-name "Bash") (list name)))))))
+
+(ert-deftest claude-manager-events-process-exit-clears-the-tool ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send s "PreToolUse" :tool-name "Bash")
+      (should (equal "Bash" (claude-manager-session-tool s)))
+      (claude-manager-events-apply s '(:name process-exit))
+      (should-not (claude-manager-session-tool s))
+      (should (eq 'dead (claude-manager-session-state s))))))
+
+(ert-deftest claude-manager-events-subagent-tool-use-is-shown-as-the-tool ()
+  (claude-manager-events-test--with-env
+    (should (equal "Grep" (claude-manager-events-test--tool-after
+                           'idle '("PreToolUse" :tool-name "Grep" :agent-id "a1"))))))
+
+;;; Subagents
+
+(defun claude-manager-events-test--subagents-after (&rest sends)
+  (let ((s (claude-manager-events-test--session 'working)))
+    (dolist (args sends)
+      (apply #'claude-manager-events-test--send s args))
+    (claude-manager-session-subagents s)))
+
+(ert-deftest claude-manager-events-two-subagent-starts-count-two ()
+  (claude-manager-events-test--with-env
+    (let ((subs (claude-manager-events-test--subagents-after
+                 '("SubagentStart" :agent-id "a1") '("SubagentStart" :agent-id "a2"))))
+      (should (= 2 (length subs)))
+      (should (member "a1" subs))
+      (should (member "a2" subs)))))
+
+(ert-deftest claude-manager-events-subagent-stop-removes-its-id ()
+  (claude-manager-events-test--with-env
+    (should (equal '("a2")
+                   (claude-manager-events-test--subagents-after
+                    '("SubagentStart" :agent-id "a1") '("SubagentStart" :agent-id "a2")
+                    '("SubagentStop" :agent-id "a1"))))))
+
+(ert-deftest claude-manager-events-stop-keeps-running-subagents ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send s "PreToolUse" :tool-name "Bash")
+      (claude-manager-events-test--send s "SubagentStart" :agent-id "a1")
+      (claude-manager-events-test--send s "Stop")
+      (should (equal '("a1") (claude-manager-session-subagents s)))
+      (should-not (claude-manager-session-tool s)))))
+
+(ert-deftest claude-manager-events-subagent-stop-without-start-leaves-none ()
+  (claude-manager-events-test--with-env
+    (should-not (claude-manager-events-test--subagents-after
+                 '("SubagentStop" :agent-id "a1")))))
+
+(ert-deftest claude-manager-events-duplicate-subagent-start-counts-once ()
+  (claude-manager-events-test--with-env
+    (should (= 1 (length (claude-manager-events-test--subagents-after
+                          '("SubagentStart" :agent-id "a1")
+                          '("SubagentStart" :agent-id "a1")))))
+    (should-not (claude-manager-events-test--subagents-after
+                 '("SubagentStart" :agent-id "a1") '("SubagentStart" :agent-id "a1")
+                 '("SubagentStop" :agent-id "a1")))))
+
+(ert-deftest claude-manager-events-subagent-event-without-agent-id-is-ignored ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send s "SubagentStart" :agent-id "a1")
+      (dolist (name '("SubagentStart" "SubagentStop"))
+        (claude-manager-events-test--send s name)
+        (dolist (bad '("7" "null" "[\"a1\"]" "{\"x\":1}"))
+          (claude-manager-hook-receive
+           (claude-manager-session-id s)
+           (claude-manager-events-test--b64
+            (format "{\"hook_event_name\":\"%s\",\"session_id\":\"old-claude-id\",\"agent_id\":%s}"
+                    name bad)))))
+      (should (equal '("a1") (claude-manager-session-subagents s))))
+    (should-not (claude-manager-events-test--subagents-after
+                 '("SubagentStart")))))
+
+(ert-deftest claude-manager-events-process-exit-empties-subagents ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send s "SubagentStart" :agent-id "a1")
+      (claude-manager-events-apply s '(:name process-exit))
+      (should-not (claude-manager-session-subagents s))
+      (should (eq 'dead (claude-manager-session-state s))))))
+
+(ert-deftest claude-manager-events-new-claude-session-id-empties-subagents ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send s "SubagentStart" :agent-id "a1")
+      (claude-manager-events-test--send s "Notification" :session-id "new-id")
+      (should (equal "new-id" (claude-manager-session-claude-session-id s)))
+      (should-not (claude-manager-session-subagents s)))))
+
+(ert-deftest claude-manager-events-subagent-start-with-new-claude-id-keeps-only-the-new-agent ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send s "SubagentStart" :agent-id "a1")
+      (should (equal '("a1") (claude-manager-session-subagents s)))
+      (claude-manager-events-test--send s "SubagentStart" :agent-id "b1"
+                                        :session-id "new-id")
+      (should (equal '("b1") (claude-manager-session-subagents s))))))
+
+(ert-deftest claude-manager-events-on-a-dead-session-change-neither-tool-nor-subagents ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'dead)))
+      (claude-manager-events-test--send s "SubagentStart" :agent-id "a1")
+      (claude-manager-events-test--send s "PreToolUse" :tool-name "Bash")
+      (should-not (claude-manager-session-subagents s))
+      (should-not (claude-manager-session-tool s))
+      (should (eq 'dead (claude-manager-session-state s))))))
+
+;;; Redraw on tool and subagent changes
+
+(ert-deftest claude-manager-events-new-tool-in-same-state-redraws-without-notifying ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)) (redraws 0) (calls 0))
+      (add-hook 'claude-manager-redraw-functions (lambda (&rest _) (cl-incf redraws)))
+      (claude-manager-events-test--send s "PreToolUse" :tool-name "Read")
+      (claude-manager-test-run-timers)
+      (add-hook 'claude-manager-session-event-functions (lambda (&rest _) (cl-incf calls)))
+      (setq redraws 0)
+      (claude-manager-test-set-clock 300.0)
+      (claude-manager-events-test--send s "PreToolUse" :tool-name "Grep")
+      (should (equal "Grep" (claude-manager-session-tool s)))
+      (should (= 0 redraws))
+      (claude-manager-test-run-timers)
+      (should (= 1 redraws))
+      (should (= 0 calls))
+      (should (= 1.0 (claude-manager-session-changed-at s))))))
+
+(ert-deftest claude-manager-events-subagent-change-redraws-without-notifying ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)) (redraws 0) (calls 0))
+      (add-hook 'claude-manager-redraw-functions (lambda (&rest _) (cl-incf redraws)))
+      (add-hook 'claude-manager-session-event-functions (lambda (&rest _) (cl-incf calls)))
+      (claude-manager-events-test--send s "SubagentStart" :agent-id "a1")
+      (should (= 0 redraws))
+      (claude-manager-test-run-timers)
+      (should (= 1 redraws))
+      (claude-manager-events-test--send s "SubagentStop" :agent-id "a1")
+      (should (= 1 redraws))
+      (claude-manager-test-run-timers)
+      (should (= 2 redraws))
+      (should (= 0 calls)))))
+
+(ert-deftest claude-manager-events-unchanged-fields-and-state-schedule-no-redraw ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send s "PreToolUse" :tool-name "Bash")
+      (claude-manager-events-test--send s "SubagentStart" :agent-id "a1")
+      (claude-manager-test-run-timers)
+      (should-not (claude-manager-events-test--new-timers))
+      (claude-manager-events-test--send s "PreToolUse" :tool-name "Bash")
+      (should-not (claude-manager-events-test--new-timers))
+      (claude-manager-events-test--send s "SubagentStart" :agent-id "a1")
+      (should-not (claude-manager-events-test--new-timers)))))
 
 ;;; Interleaving (T33)
 

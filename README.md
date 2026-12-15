@@ -32,13 +32,52 @@ El panel ordena las filas de más a menos urgente:
 En una sesión remota, `MUERTA (conexión)` indica que murió por una conexión
 SSH perdida y no porque Claude saliera (ver [Sesiones remotas](#sesiones-remotas)).
 
-Cada fila muestra estado, nombre, tags y el tiempo desde el último cambio de
-estado (`10s`, `5m`, `2h`, `3d`). Pasar a ver el buffer de una sesión en
-`TERMINÓ` la deja en `ESPERA`.
+Cada fila muestra estado, nombre, tags, el tiempo desde el último cambio de
+estado (`10s`, `5m`, `2h`, `3d`) y las columnas de [Columnas](#columnas). Pasar
+a ver el buffer de una sesión en `TERMINÓ` la deja en `ESPERA`.
 
 Una sesión pasa a `MUERTA` solo cuando el proceso termina. El evento
 `SessionEnd` de Claude no cuenta: `/clear` (y posiblemente `/resume`) dentro
 de una sesión mantienen la fila viva.
+
+### Columnas
+
+Además de estado, nombre, tags y tiempo, el panel muestra:
+
+| Columna | Qué muestra                                                                 |
+|---------|-----------------------------------------------------------------------------|
+| `Herr.` | La última herramienta que Claude empezó a usar en el turno (o para la que pide permiso). Solo en `TRABAJANDO` y `PERMISO`; vacía en los demás estados y entre turnos. |
+| `Sub`   | Cantidad de subagentes activos. Vacía cuando son cero.                      |
+| `Ctx`   | Porcentaje de la ventana de contexto en uso (`NN%`), o `—` si no se conoce. |
+| `Host`  | El host de una sesión remota; `local` en las locales; `?` si no se entiende la ruta guardada. |
+
+Las herramientas de los subagentes también aparecen en `Herr.`, porque es lo
+que la sesión está haciendo en ese momento.
+
+`Ctx` es de mejor esfuerzo: se lee del transcript de Claude Code al terminar un
+turno (`Stop`), a partir del último uso de tokens del hilo principal (entrada,
+caché creada y caché leída; las entradas sintéticas que Claude escribe tras un
+error de la API se saltan). Si no se puede leer, conserva el último valor
+conocido. No se guarda en el registro, así que tras reiniciar Emacs muestra `—`
+hasta el siguiente fin de turno. `Herr.` y `Sub` tampoco se guardan.
+
+El tamaño de la ventana no aparece en el transcript y cambia con el modelo, así
+que se configura:
+
+- `claude-manager-context-windows`: lista de pares `(REGEXP . TOKENS)`. Cada
+  expresión se compara con el modelo pedido (`requestedModel`) y, si no hay, con
+  el modelo; gana la primera coincidencia. Por defecto
+  `(("\\[1m\\]" . 1000000))`.
+- `claude-manager-context-window-default`: ventana si ninguna expresión
+  coincide. Por defecto `200000`.
+
+```elisp
+(setopt claude-manager-context-windows
+        '(("\\[1m\\]" . 1000000)))
+(setopt claude-manager-context-window-default 200000)
+```
+
+Si la ventana configurada no es la real, el porcentaje engaña.
 
 ## Requisitos
 
@@ -319,6 +358,10 @@ siquiera llaman a Emacs, y tampoco aparecen en el panel.
 - El título automático lee un formato interno y no documentado del transcript
   de Claude Code (entrada `ai-title`). Es mejor esfuerzo: si falla, se usa el
   nombre de la carpeta.
+- Las sesiones lanzadas antes de actualizar no muestran subagentes hasta que se
+  retoman, porque su `--settings` no incluye los eventos `SubagentStart` y
+  `SubagentStop`. Las remotas tampoco muestran la herramienta hasta retomarlas,
+  porque llevan embebido el script de hooks anterior.
 - Un evento que espera más de 60 s a que un Emacs ocupado lo atienda se pierde.
   El siguiente evento corrige el estado.
 - Dos eventos muy seguidos pueden llegar desordenados, porque cada uno viaja en

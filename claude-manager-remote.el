@@ -38,7 +38,7 @@ The remote host does not have the terminfo entry of the local terminal."
   "Seconds a synchronous remote call may take in total.")
 
 (defconst claude-manager-remote--title-timeout 15
-  "Seconds after which an asynchronous title read is killed.")
+  "Seconds after which an asynchronous transcript read is killed.")
 
 (defconst claude-manager-remote--password-lifetime 120
   "Seconds a registered password waits to be collected before it is dropped.")
@@ -371,47 +371,50 @@ PASSWORD goes to `security unlock-keychain' on stdin (never in argv); then
                          (nth 1 result))
          t)))
 
-;;; Transcript title
+;;; Transcript title and usage
 
-(defun claude-manager-remote--title-from-output (output)
-  "Return the last `ai-title' in OUTPUT, the tail of a transcript, or nil."
-  (let ((lines (split-string output "\n" t)))
-    ;; A tail that filled the window starts mid-line: drop that line.
-    (when (>= (string-bytes output) claude-manager-naming--tail-bytes)
-      (pop lines))
-    (cl-some (lambda (line)
-               (claude-manager-naming--line-title
-                (decode-coding-string line 'utf-8)))
-             (nreverse lines))))
+(defun claude-manager-remote--transcript-from-output (output)
+  "Return (:title TITLE :usage USAGE) from OUTPUT, the tail of a transcript."
+  (claude-manager-naming-parse-tail output))
 
-(defun claude-manager-remote--read-title (remote transcript-path callback)
-  "Read the title of TRANSCRIPT-PATH on REMOTE without blocking.
+(defun claude-manager-remote--filter-command (transcript-path)
+  "Return the remote command that filters the transcript TRANSCRIPT-PATH.
+The last 200 `assistant' lines and the last `ai-title' line of the final
+window of the file; the filtering happens on the remote host.  The title
+goes last: when the output fills the window, the parser drops its first
+line, which must then be the oldest assistant line and not the title."
+  (let ((tail (format "tail -c %d %s" claude-manager-naming--tail-bytes
+                      (claude-manager-remote--quote transcript-path))))
+    (concat tail " | LC_ALL=C grep -a '\"type\":\"assistant\"' | tail -n 200; "
+            tail " | LC_ALL=C grep -a '\"type\":\"ai-title\"' | tail -n 1")))
+
+(defun claude-manager-remote--read-transcript (remote transcript-path callback)
+  "Read the tail of TRANSCRIPT-PATH on REMOTE without blocking.
 Start `tail' over ssh and return at once.  CALLBACK is called exactly once
-with the last `ai-title' or nil (no title, missing file, ssh failure, or the
-process killed after 15 seconds)."
+with (:title TITLE :usage USAGE) as `claude-manager-naming-read-transcript'
+gives it, or nil (ssh failure, missing file, or the process killed after 15
+seconds)."
   (let* ((done nil) (timer nil)
-         (buf (generate-new-buffer " *claude-manager-title*"))
+         (buf (generate-new-buffer " *claude-manager-transcript*"))
          (finish
           (lambda (proc exit)
             (unless done
               (setq done t)
               (when timer (cancel-timer timer))
-              (let ((title (and (eql exit 0)
-                                (ignore-errors
-                                  (claude-manager-remote--title-from-output
-                                   (with-current-buffer buf (buffer-string)))))))
+              (let ((result (and (eql exit 0)
+                                 (ignore-errors
+                                   (claude-manager-remote--transcript-from-output
+                                    (with-current-buffer buf (buffer-string)))))))
                 (when (process-live-p proc) (delete-process proc))
                 (kill-buffer buf)
-                (funcall callback title)))))
+                (funcall callback result)))))
          (proc (make-process
-                :name "claude-manager-title"
+                :name "claude-manager-transcript"
                 :buffer buf
                 :command (append
                           (claude-manager-remote--ssh-args remote)
-                          (list (format "tail -c %d %s"
-                                        claude-manager-naming--tail-bytes
-                                        (claude-manager-remote--quote
-                                         transcript-path))))
+                          (list (claude-manager-remote--filter-command
+                                 transcript-path)))
                 :connection-type 'pipe :noquery t :stderr nil
                 :coding 'no-conversion
                 :sentinel (lambda (p _event)

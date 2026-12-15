@@ -19,7 +19,7 @@
 (defconst claude-manager-hooks-test-events
   '("UserPromptSubmit" "PreToolUse" "PostToolUse" "PostToolUseFailure"
     "PermissionRequest" "Notification" "Stop" "StopFailure" "Interrupt"
-    "SessionEnd"))
+    "SessionEnd" "SubagentStart" "SubagentStop"))
 
 (defconst claude-manager-hooks-test-tool-events
   '("PreToolUse" "PostToolUse" "PostToolUseFailure" "PermissionRequest"))
@@ -52,7 +52,7 @@
              " "))
 
 (ert-deftest claude-manager-hooks-settings-json-has-one-command-hook-per-event ()
-  "T127: valid JSON with exactly the 10 events, each the exact 7-argument quoted command."
+  "T127: valid JSON with exactly the 12 events, each the exact 7-argument quoted command."
   (let* ((claude-manager-hooks-script "/opt/cm/bin/claude manager-hook")
          (id claude-manager-hook-test-id)
          (socket "/tmp/cm-abc/server")
@@ -93,6 +93,20 @@
       (ert-info (event)
         (let ((entry (car (alist-get (intern event) (alist-get 'hooks parsed)))))
           (should (member (alist-get 'matcher entry) '(nil "" "*"))))))))
+
+(ert-deftest claude-manager-hooks-settings-json-registers-subagent-events-without-matcher ()
+  (let* ((claude-manager-hooks-script "/opt/cm/bin/claude-manager-hook")
+         (parsed (claude-manager-hooks-test--parse
+                  (claude-manager-hooks-settings-json
+                   claude-manager-hook-test-id "/tmp/cm-abc/server"
+                   claude-manager-hooks-test-fake-programs))))
+    (should (= 12 (length (alist-get 'hooks parsed))))
+    (dolist (event '("SubagentStart" "SubagentStop"))
+      (ert-info (event)
+        (let ((entries (alist-get (intern event) (alist-get 'hooks parsed))))
+          (should (= 1 (length entries)))
+          (should-not (assq 'matcher (car entries)))
+          (should (stringp (claude-manager-hooks-test--command parsed event))))))))
 
 ;;; Dependency check (T129-T131)
 

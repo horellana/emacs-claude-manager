@@ -452,25 +452,6 @@ Every global the production code may touch is rebound, so tests do not leak."
       (claude-manager-core-test-flush 4)
       (should (equal "Unico titulo" (claude-manager-session-title s))))))
 
-(ert-deftest claude-manager-stop-never-reads-the-transcript-of-a-manually-named-session ()
-  "T91: with a manual name the transcript is not read at all."
-  :tags '(:integration)
-  (claude-manager-core-test-with
-    (claude-manager-startup)
-    (let* ((s (claude-manager-core-test-create "proj"))
-           (id (claude-manager-session-id s))
-           (reads 0))
-      (claude-manager-rename id "mio")
-      (cl-letf (((symbol-function 'claude-manager-naming-read-title)
-                 (lambda (&rest _) (cl-incf reads) "Otro")))
-        (claude-manager-events-apply
-         s (list :name "Stop" :session-id id
-                 :transcript-path claude-manager-core-test-transcript))
-        (claude-manager-core-test-flush 4))
-      (should (= 0 reads))
-      (should (equal "mio" (claude-manager-naming-effective-name s)))
-      (should-not (claude-manager-session-title s)))))
-
 (ert-deftest claude-manager-unreadable-transcript-keeps-the-directory-name ()
   "T91: a missing transcript or a reader error leaves the name, without errors."
   :tags '(:integration)
@@ -484,7 +465,7 @@ Every global the production code may touch is rebound, so tests do not leak."
       (claude-manager-core-test-flush 4)
       (should (equal "proj" (claude-manager-naming-effective-name s)))
       (claude-manager-events-apply s (list :name "UserPromptSubmit"))
-      (cl-letf (((symbol-function 'claude-manager-naming-read-title)
+      (cl-letf (((symbol-function 'claude-manager-naming-read-transcript)
                  (lambda (&rest _) (error "Transcript exploded"))))
         (claude-manager-events-apply
          s (list :name "Stop" :session-id id
@@ -492,6 +473,146 @@ Every global the production code may touch is rebound, so tests do not leak."
         (claude-manager-core-test-flush 4))
       (should (equal "proj" (claude-manager-naming-effective-name s)))
       (should-not (claude-manager-session-title s)))))
+
+;; Context usage
+
+(defconst claude-manager-core-test-usage-transcript
+  (expand-file-name "fixtures/transcripts/usage-main.jsonl" claude-manager-test-dir)
+  "A transcript whose last main usage is 50000 tokens (25% of 200k), title \"Titulo con uso\".")
+
+(defconst claude-manager-core-test-synthetic-transcript
+  (expand-file-name "fixtures/transcripts/usage-synthetic-last.jsonl"
+                    claude-manager-test-dir))
+
+(defun claude-manager-core-test--stop (session path &optional name)
+  "Apply a Stop (or NAME) event for SESSION with transcript PATH, then flush."
+  (claude-manager-events-apply
+   session (list :name (or name "Stop")
+                 :session-id (claude-manager-session-id session)
+                 :transcript-path path))
+  (claude-manager-core-test-flush 4))
+
+(ert-deftest claude-manager-core-stop-updates-context-and-the-row ()
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (should-not (claude-manager-session-context s))
+      (claude-manager-core-test--stop s claude-manager-core-test-usage-transcript)
+      (should (= 25 (claude-manager-session-context s)))
+      (should (equal "25%" (nth 6 (claude-manager-core-test-row id))))
+      (should (equal "Titulo con uso" (claude-manager-session-title s))))))
+
+(ert-deftest claude-manager-core-stop-finds-the-context-behind-a-large-attachment-after-the-reply ()
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (path (claude-manager-test-write-transcript
+                  (expand-file-name "att.jsonl" claude-manager-test-root)
+                  (concat (claude-manager-test-main-line 50000)
+                          (claude-manager-test-attachments 100000)))))
+      (claude-manager-core-test--stop s path)
+      (should (equal 25 (claude-manager-session-context s)))
+      (should (equal "25%" (nth 6 (claude-manager-core-test-row id)))))))
+
+(ert-deftest claude-manager-core-tool-from-the-hook-shows-in-the-row-after-one-flush ()
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-core-test-hook s "pre-tool-use")
+      (claude-manager-core-test-flush 1)
+      (should (equal "TRABAJANDO" (nth 0 (claude-manager-core-test-row id))))
+      (should (equal "Bash" (nth 4 (claude-manager-core-test-row id))))
+      (claude-manager-core-test-hook s "stop")
+      (claude-manager-core-test-flush 1)
+      (should (equal "" (nth 4 (claude-manager-core-test-row id)))))))
+
+(ert-deftest claude-manager-core-stop-of-a-manually-named-session-updates-context-but-not-title ()
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-rename id "mio")
+      (claude-manager-core-test--stop s claude-manager-core-test-usage-transcript)
+      (should (= 25 (claude-manager-session-context s)))
+      (should-not (claude-manager-session-title s))
+      (should (equal "mio" (claude-manager-naming-effective-name s))))))
+
+(ert-deftest claude-manager-core-unreadable-usage-keeps-the-last-context ()
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let ((s (claude-manager-core-test-create "proj")))
+      (setf (claude-manager-session-context s) 40)
+      ;; A transcript with no usage entries.
+      (claude-manager-core-test--stop s claude-manager-core-test-transcript)
+      (should (= 40 (claude-manager-session-context s)))
+      ;; A missing transcript.
+      (claude-manager-core-test--stop
+       s (expand-file-name "missing.jsonl" (getenv "HOME")) "StopFailure")
+      (should (= 40 (claude-manager-session-context s)))
+      ;; A reader that blows up.
+      (cl-letf (((symbol-function 'claude-manager-naming-read-transcript)
+                 (lambda (&rest _) (error "Transcript exploded"))))
+        (claude-manager-core-test--stop s claude-manager-core-test-usage-transcript))
+      (should (= 40 (claude-manager-session-context s))))))
+
+(ert-deftest claude-manager-core-new-session-has-no-context-and-shows-a-dash ()
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (should-not (claude-manager-session-context s))
+      (claude-manager-core-test-flush)
+      (should (equal "—" (nth 6 (claude-manager-core-test-row id)))))))
+
+(ert-deftest claude-manager-core-context-is-not-restored-from-the-registry ()
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let* ((dir (claude-manager-core-test-mkdir "proj"))
+           (id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"))
+      (claude-manager-registry-save
+       (list (make-claude-manager-session
+              :id id :claude-session-id id :dir dir :tags '("proj")
+              :created 5.0 :state 'idle :context 40)))
+      (claude-manager-startup)
+      (claude-manager-panel-open)
+      (should-not (claude-manager-session-context (claude-manager-session-get id)))
+      (should (equal "—" (nth 6 (claude-manager-core-test-row id)))))))
+
+(ert-deftest claude-manager-core-stop-failure-skips-synthetic-usage-entries ()
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let ((s (claude-manager-core-test-create "proj")))
+      (claude-manager-core-test--stop
+       s claude-manager-core-test-synthetic-transcript "StopFailure")
+      (should (= 25 (claude-manager-session-context s))))))
+
+(ert-deftest claude-manager-core-stop-reads-the-transcript-once-for-title-and-context ()
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let ((s (claude-manager-core-test-create "proj"))
+          (calls 0)
+          (orig (symbol-function 'claude-manager-naming-read-transcript)))
+      (cl-letf (((symbol-function 'claude-manager-naming-read-transcript)
+                 (lambda (&rest args) (cl-incf calls) (apply orig args))))
+        (claude-manager-core-test--stop s claude-manager-core-test-usage-transcript))
+      (should (= 1 calls))
+      (should (equal "Titulo con uso" (claude-manager-session-title s)))
+      (should (= 25 (claude-manager-session-context s))))))
 
 ;;; T92 rename
 

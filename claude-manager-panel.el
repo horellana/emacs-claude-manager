@@ -71,6 +71,15 @@
                   (t (string< (claude-manager-session-id a)
                               (claude-manager-session-id b))))))))
 
+(defun claude-manager-panel--host (dir)
+  "Return the host column for DIR: \"local\", the ssh host, or \"?\".
+Parsed by hand, so it works without `tramp-mode'."
+  (cond ((not (stringp dir)) "?")
+        ((string-match "\\`/ssh:\\(?:[^@:/]*@\\)?\\([^#:/]+\\)\\(?:#[0-9]*\\)?:" dir)
+         (match-string 1 dir))
+        ((string-match-p "\\`/[A-Za-z0-9_-]+:" dir) "?")
+        (t "local")))
+
 (defun claude-manager-panel--entries ()
   "Return the `tabulated-list-entries' for the current registry."
   (let ((now (claude-manager-now)))
@@ -85,7 +94,19 @@
                      (or (funcall claude-manager-panel-name-function s) "")
                      (string-join (claude-manager-session-tags s) " ")
                      (claude-manager-panel-format-elapsed
-                      (- now (or (claude-manager-session-changed-at s) now))))))
+                      (- now (or (claude-manager-session-changed-at s) now)))
+                     (or (and (memq (claude-manager-session-state s)
+                                    '(working needs-permission))
+                              (claude-manager-session-tool s))
+                         "")
+                     (if-let* ((n (claude-manager-session-subagents s)))
+                         (number-to-string (length n))
+                       "")
+                     (if-let* ((c (claude-manager-session-context s)))
+                         (format "%d%%" c)
+                       "—")
+                     (claude-manager-panel--host
+                      (claude-manager-session-dir s)))))
      (claude-manager-panel-sort (claude-manager-sessions)))))
 
 (defun claude-manager-panel--cancel-timer ()
@@ -122,7 +143,9 @@
 (define-derived-mode claude-manager-panel-mode tabulated-list-mode "Claude"
   "Major mode listing the Claude Code sessions managed from Emacs."
   (setq tabulated-list-format [("Estado" 12 nil) ("Nombre" 30 nil)
-                               ("Tags" 20 nil) ("Tiempo" 6 nil)]
+                               ("Tags" 20 nil) ("Tiempo" 6 nil)
+                               ("Herr." 10 nil) ("Sub" 3 nil) ("Ctx" 4 nil)
+                               ("Host" 10 nil)]
         tabulated-list-padding 1
         tabulated-list-sort-key nil
         tabulated-list-entries #'claude-manager-panel--entries)

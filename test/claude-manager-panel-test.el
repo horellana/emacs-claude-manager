@@ -7,6 +7,7 @@
 (require 'claude-manager-test-helper)
 (require 'claude-manager-model nil t)
 (require 'claude-manager-panel nil t)
+(require 'tramp)
 
 (defconst claude-manager-panel-test--t0 100000.0 "Fixed clock origin.")
 
@@ -152,8 +153,72 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
     (claude-manager-panel-test--mk "s1" 'working 10
                                    :name "Fix parser" :tags '("aoc-2026"))
     (claude-manager-panel-open)
-    (should (equal '("s1" "TRABAJANDO" "Fix parser" "aoc-2026" "10s")
+    (should (equal '("s1" "TRABAJANDO" "Fix parser" "aoc-2026" "10s" "" "" "—" "local")
                    (car (claude-manager-panel-test--rows))))))
+
+(defun claude-manager-panel-test--cells (&rest args)
+  "Open the panel with one session s1 built from ARGS; return its column list (no id)."
+  (apply #'claude-manager-panel-test--mk "s1" args)
+  (claude-manager-panel-open)
+  (cdr (car (claude-manager-panel-test--rows))))
+
+(ert-deftest claude-manager-panel-tool-shows-only-while-working-or-waiting-for-permission ()
+  (dolist (case '((working . "Bash") (needs-permission . "Bash")
+                  (idle . "") (done . "") (dead . "")))
+    (ert-info ((symbol-name (car case)))
+      (claude-manager-panel-test--with
+        (should (equal (cdr case)
+                       (nth 4 (claude-manager-panel-test--cells
+                               (car case) 5 :name "n" :tool "Bash"))))))))
+
+(ert-deftest claude-manager-panel-subagent-count-is-a-number-or-empty ()
+  (dolist (case '((nil . "") (("a1" "a2") . "2") (("a1") . "1")))
+    (claude-manager-panel-test--with
+      (should (equal (cdr case)
+                     (nth 5 (claude-manager-panel-test--cells
+                             'working 5 :name "n" :subagents (car case))))))))
+
+(ert-deftest claude-manager-panel-context-is-a-percentage-or-a-dash ()
+  (dolist (case '((nil . "—") (25 . "25%") (0 . "0%") (100 . "100%")))
+    (claude-manager-panel-test--with
+      (should (equal (cdr case)
+                     (nth 6 (claude-manager-panel-test--cells
+                             'working 5 :name "n" :context (car case))))))))
+
+(ert-deftest claude-manager-panel-host-column-names-the-machine ()
+  (let ((tramp-mode t))
+    (dolist (case '(("/tmp/proj" . "local")
+                    ("/ssh:dev@build-box:~/proj" . "build-box")
+                    ("/ssh:u@mac#2222:/x" . "mac")))
+      (ert-info ((car case))
+        (claude-manager-panel-test--with
+          (should (equal (cdr case)
+                         (nth 7 (claude-manager-panel-test--cells
+                                 'working 5 :name "n" :dir (car case))))))))
+    (claude-manager-panel-test--with
+      (should (equal "build-box"
+                     (nth 7 (claude-manager-panel-test--cells
+                             'dead 5 :name "n" :dir "/ssh:dev@build-box:~/proj")))))))
+
+(ert-deftest claude-manager-panel-unparseable-remote-dir-shows-a-question-mark-and-other-rows-render ()
+  (let ((tramp-mode t))
+    (claude-manager-panel-test--with
+      (claude-manager-panel-test--mk "bad" 'working 5 :name "x"
+                                     :dir "/sudo:root@box:/etc")
+      (claude-manager-panel-test--mk "ok" 'idle 6 :name "y")
+      (claude-manager-panel-open)
+      (let ((rows (claude-manager-panel-test--rows)))
+        (should (equal "?" (nth 8 (assoc "bad" rows))))
+        (should (equal "local" (nth 8 (assoc "ok" rows))))))))
+
+(ert-deftest claude-manager-panel-columns-are-state-name-tags-time-tool-subagents-context-host ()
+  (claude-manager-panel-test--with
+    (claude-manager-panel-open)
+    (with-current-buffer (claude-manager-panel-buffer)
+      (should (equal [("Estado" 12 nil) ("Nombre" 30 nil) ("Tags" 20 nil)
+                      ("Tiempo" 6 nil) ("Herr." 10 nil) ("Sub" 3 nil)
+                      ("Ctx" 4 nil) ("Host" 10 nil)]
+                     tabulated-list-format)))))
 
 (ert-deftest claude-manager-panel-tags-render-joined-by-a-single-space ()
   (claude-manager-panel-test--with

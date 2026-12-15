@@ -469,20 +469,31 @@ DIR may be a TRAMP name `/ssh:HOST:PATH': claude then runs on that host."
     (claude-manager-core--save)
     (claude-manager-events-schedule-redraw)))
 
-(defun claude-manager-core--apply-title (session title)
-  "Keep TITLE as the title of SESSION if it is new and SESSION still counts."
-  (when (and title
+(defun claude-manager-core--apply-transcript (session transcript)
+  "Keep what TRANSCRIPT, a plist (:title :usage), says about SESSION.
+The title is kept if it is new and SESSION has no manual name; the context
+percentage if it could be computed.  Do nothing if SESSION is no longer
+registered."
+  (when (and transcript
              (eq session (claude-manager-session-get
-                          (claude-manager-session-id session)))
-             (not (claude-manager-core--manual-name-p session))
-             (not (equal title (claude-manager-session-title session))))
-    (setf (claude-manager-session-title session) title)
-    (claude-manager-core--save)
-    (claude-manager-events-schedule-redraw)))
+                          (claude-manager-session-id session))))
+    (let ((title (plist-get transcript :title))
+          (context (claude-manager-naming-context-percent
+                    (plist-get transcript :usage))))
+      (when (and title
+                 (not (claude-manager-core--manual-name-p session))
+                 (not (equal title (claude-manager-session-title session))))
+        (setf (claude-manager-session-title session) title)
+        (claude-manager-core--save)
+        (claude-manager-events-schedule-redraw))
+      (when (and context
+                 (not (equal context (claude-manager-session-context session))))
+        (setf (claude-manager-session-context session) context)
+        (claude-manager-events-schedule-redraw)))))
 
-(defun claude-manager-core--read-remote-title (session path)
-  "Read the title of SESSION from transcript PATH on its host, without waiting.
-At most one read per session is in flight; failures leave the name as is."
+(defun claude-manager-core--read-remote-transcript (session path)
+  "Read the transcript PATH of SESSION on its host, without waiting.
+At most one read per session is in flight; failures leave the session as is."
   (let ((id (claude-manager-session-id session))
         (remote (ignore-errors
                   (claude-manager-remote--parse
@@ -490,33 +501,32 @@ At most one read per session is in flight; failures leave the name as is."
     (when (and remote (not (gethash id claude-manager-core--title-reads)))
       (puthash id t claude-manager-core--title-reads)
       (condition-case nil
-          (claude-manager-remote--read-title
+          (claude-manager-remote--read-transcript
            remote path
-           (lambda (title)
+           (lambda (transcript)
              (remhash id claude-manager-core--title-reads)
-             (claude-manager-core--apply-title session title)))
+             (claude-manager-core--apply-transcript session transcript)))
         (error (remhash id claude-manager-core--title-reads))))))
 
-(defun claude-manager-core--update-title (session path)
-  "Read the title of SESSION from transcript PATH and keep it if new."
-  (when (and (eq session (claude-manager-session-get
-                          (claude-manager-session-id session)))
-             (not (claude-manager-core--manual-name-p session)))
+(defun claude-manager-core--update-transcript (session path)
+  "Read transcript PATH of SESSION and keep its title and context."
+  (when (eq session (claude-manager-session-get
+                     (claude-manager-session-id session)))
     (if (claude-manager-core--remote-p session)
-        (claude-manager-core--read-remote-title session path)
-      (claude-manager-core--apply-title
-       session (ignore-errors (claude-manager-naming-read-title path))))))
+        (claude-manager-core--read-remote-transcript session path)
+      (claude-manager-core--apply-transcript
+       session (ignore-errors (claude-manager-naming-read-transcript path))))))
 
 (defun claude-manager-core--on-event (session event)
-  "Follow EVENT of SESSION: persist a new Claude id, schedule a title read."
+  "Follow EVENT of SESSION: persist a new Claude id, schedule a transcript read."
   (let ((path (plist-get event :transcript-path)))
     (when (plist-get event :claude-id-changed)
       (claude-manager-core--schedule-save))
     (when (and (member (plist-get event :name) '("Stop" "StopFailure"))
-               (stringp path)
-               (not (claude-manager-core--manual-name-p session)))
+               (stringp path))
       (run-with-idle-timer claude-manager-core--title-delay nil
-                           #'claude-manager-core--update-title session path))))
+                           #'claude-manager-core--update-transcript
+                           session path))))
 
 (defun claude-manager-startup ()
   "Load the registry and wire the modules together; do it only once."

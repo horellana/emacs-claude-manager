@@ -42,7 +42,8 @@ else
   command -v timeout >/dev/null 2>&1 && timeout=timeout
 fi
 
-slim=$("$jq" -c '{hook_event_name, session_id, notification_type, reason, transcript_path}
+slim=$("$jq" -c '{hook_event_name, session_id, notification_type, reason, transcript_path,
+               tool_name, agent_id}
               | with_entries(select(.value != null))' 2>/dev/null) || exit 0
 [ -n "$slim" ] || exit 0
 b64=$(printf '%s' "$slim" | "$base64" | tr -d '\n') || exit 0
