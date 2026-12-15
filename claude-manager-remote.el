@@ -377,6 +377,15 @@ PASSWORD goes to `security unlock-keychain' on stdin (never in argv); then
   "Return (:title TITLE :usage USAGE) from OUTPUT, the tail of a transcript."
   (claude-manager-naming-parse-tail output))
 
+(defun claude-manager-remote--filter-command (transcript-path)
+  "Return the remote command that filters the transcript TRANSCRIPT-PATH.
+The last `ai-title' line and the last 200 `assistant' lines of the final
+window of the file; the filtering happens on the remote host."
+  (let ((tail (format "tail -c %d %s" claude-manager-naming--tail-bytes
+                      (claude-manager-remote--quote transcript-path))))
+    (concat tail " | LC_ALL=C grep -a '\"type\":\"ai-title\"' | tail -n 1; "
+            tail " | LC_ALL=C grep -a '\"type\":\"assistant\"' | tail -n 200")))
+
 (defun claude-manager-remote--read-transcript (remote transcript-path callback)
   "Read the tail of TRANSCRIPT-PATH on REMOTE without blocking.
 Start `tail' over ssh and return at once.  CALLBACK is called exactly once
@@ -402,10 +411,8 @@ seconds)."
                 :buffer buf
                 :command (append
                           (claude-manager-remote--ssh-args remote)
-                          (list (format "tail -c %d %s"
-                                        claude-manager-naming--tail-bytes
-                                        (claude-manager-remote--quote
-                                         transcript-path))))
+                          (list (claude-manager-remote--filter-command
+                                 transcript-path)))
                 :connection-type 'pipe :noquery t :stderr nil
                 :coding 'no-conversion
                 :sentinel (lambda (p _event)

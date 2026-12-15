@@ -14,8 +14,8 @@
 (require 'project)
 (require 'claude-manager-model)
 
-(defconst claude-manager-naming--tail-bytes (* 64 1024)
-  "How many bytes at the end of a transcript are searched for a title.")
+(defconst claude-manager-naming--tail-bytes (* 2 1024 1024)
+  "How many bytes at the end of a transcript are searched for title and usage.")
 
 (defun claude-manager-naming--leaf (dir)
   "Return the last component of directory name DIR."
@@ -87,28 +87,39 @@ API errors with all-zero usage, offer nothing."
                           :requested-model (and (stringp requested) requested)
                           :model (and (stringp model) model)))))))))))
 
-(defun claude-manager-naming--from-lines (lines)
-  "Return (:title TITLE :usage USAGE) from the decoded LINES of a transcript.
-Each is the last one found, or nil."
-  (let (title usage)
-    (dolist (line (reverse lines))
-      (when (not (and title usage))
-        (let ((info (claude-manager-naming--line-info line)))
-          (when (and (plist-get info :title) (not title))
-            (setq title (plist-get info :title)))
-          (when (and (plist-get info :usage) (not usage))
-            (setq usage (plist-get info :usage))))))
-    (list :title title :usage usage)))
+(defun claude-manager-naming--candidate-p (line)
+  "Return non-nil when the unibyte LINE may be an `assistant' or `ai-title' entry."
+  (or (string-search "\"type\":\"assistant\"" line)
+      (string-search "\"type\":\"ai-title\"" line)))
 
 (defun claude-manager-naming-parse-tail (output)
   "Return (:title TITLE :usage USAGE) from OUTPUT, the tail of a transcript.
 OUTPUT is a unibyte string; when it filled the tail window it starts
-mid-line, so its first line is dropped."
-  (let ((lines (split-string output "\n" t)))
-    (when (>= (string-bytes output) claude-manager-naming--tail-bytes)
-      (pop lines))
-    (claude-manager-naming--from-lines
-     (mapcar (lambda (line) (decode-coding-string line 'utf-8)) lines))))
+mid-line, so everything up to and including its first newline is dropped.
+Lines are scanned from the end and only the ones that may hold a title or a
+usage are parsed; the scan stops once both are found."
+  (let (title usage)
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (insert output)
+      (goto-char (point-min))
+      (when (>= (string-bytes output) claude-manager-naming--tail-bytes)
+        (if (search-forward "\n" nil t)
+            (delete-region (point-min) (point))
+          (erase-buffer)))
+      (goto-char (point-max))
+      (while (and (not (and title usage)) (not (bobp)))
+        (forward-line -1)
+        (let ((line (buffer-substring-no-properties
+                     (point) (line-end-position))))
+          (when (claude-manager-naming--candidate-p line)
+            (let ((info (claude-manager-naming--line-info
+                         (decode-coding-string line 'utf-8))))
+              (when (and (plist-get info :title) (not title))
+                (setq title (plist-get info :title)))
+              (when (and (plist-get info :usage) (not usage))
+                (setq usage (plist-get info :usage))))))))
+    (list :title title :usage usage)))
 
 (defun claude-manager-naming-read-transcript (transcript-path)
   "Read the tail of TRANSCRIPT-PATH: (:title TITLE :usage USAGE), or nil.
