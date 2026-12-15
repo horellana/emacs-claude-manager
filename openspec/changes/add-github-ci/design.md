@@ -115,6 +115,7 @@ El nombre del job y de la matriz son contrato: si se renombran, la protección q
 2. Tras un run verde, y con aprobación del usuario, activar la protección en `dev` y `main`.
 3. Rollback: borrar o desactivar el workflow y quitar la protección con `gh api -X DELETE …/protection`.
 
-## Open Questions
+## Resolved Questions
 
-- La versión exacta de transient que trae Emacs 30.1. Se resuelve en la primera tarea y solo afecta a un paso del job.
+- Emacs 30.1 trae transient 0.7.2.2 (`lisp/transient.el` del tag `emacs-30.1`: `;; Version: 0.7.2.2`). Cumple el mínimo 0.7, así que el job 30.1 usa el transient incluido. El workflow imprime `emacs-version`, `transient-version` y la versión de eat en un paso de diagnóstico, para que cada run deje constancia.
+- `purcell/nix-emacs-ci` ofrece `emacs-30-1` y `emacs-31-1`, ambas utilizables desde `setup-emacs`.
