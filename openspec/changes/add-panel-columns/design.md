@@ -51,9 +51,15 @@ Se agregan `tool`, `subagents` (lista de `agent_id` activos) y `context` (porcen
 - Contexto = `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`. `output_tokens` no se suma: entra en la ventana del turno siguiente como parte del input.
 - Porcentaje = `round(100 * contexto / ventana)`, acotado entre 0 y 100.
 - La lectura se programa en cada `Stop`/`StopFailure`, también con nombre manual. En ese caso se ignora el título y se usa el contexto.
-- En remoto se usa el mismo `tail -c` por SSH con el mismo timeout, y se parsean ambos datos de la misma salida. Sigue habiendo a lo sumo una lectura en vuelo por sesión.
+- **Ventana y filtrado (revisado tras la prueba manual).** En una sesión real de `mac`, Claude Code escribió un `attachment` de unos 100 KB después de la última respuesta del asistente. Con una ventana de 64 KiB esa respuesta quedaba fuera y Ctx se quedaba en `—`. Por eso, decisión del usuario:
+  - La ventana pasa a los últimos **2 MiB** del transcript.
+  - Solo interesan las líneas que contienen `"type":"assistant"` o `"type":"ai-title"`; las demás (adjuntos, `system`, etc.) se descartan sin parsear. Basta con que el texto aparezca en la línea: el JSON se valida después, así que un falso positivo no hace daño.
+  - **Remoto:** una sola llamada SSH con el mismo timeout. El filtrado ocurre en el host, con `tail -c 2097152 PATH | grep -E '"type":"(assistant|ai-title)"' | tail -n 50`, así que por SSH viajan a lo sumo 50 líneas. Ambos datos se parsean de esa salida. Sigue habiendo a lo sumo una lectura en vuelo por sesión.
+  - **Local:** se leen los últimos 2 MiB y se recorren las líneas desde el final. Solo se parsean como JSON las que contienen esos textos, y se para al tener título y uso.
+  - La primera línea de la ventana se descarta si la ventana empieza a mitad de línea, igual que antes.
+  - Depende de que Claude Code escriba el JSON sin espacios (`"type":"assistant"`). Si eso cambia, no se encuentra nada y se conserva el último valor, igual que cualquier otro fallo de mejor esfuerzo.
 - Se saltan las entradas con `message.model` igual a `"<synthetic>"`. Claude Code las escribe tras un error de la API, con todos los tokens en 0; contarlas haría bajar Ctx a 0% después de un turno fallido. Decisión del usuario.
-- Si no hay `usage` en el final del archivo (por ejemplo, una línea más larga que 64 KiB) o la lectura falla, `context` conserva su valor.
+- Si no hay `usage` en los últimos 2 MiB o la lectura falla, `context` conserva su valor.
 *Alternativa descartada:* leer el transcript en cada `PostToolUse` para un valor más fresco. Hace una lectura de archivo o un viaje por SSH por cada herramienta, a cambio de poco.
 
 ### D6. Ventana de contexto configurable

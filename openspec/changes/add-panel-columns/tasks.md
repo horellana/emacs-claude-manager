@@ -20,6 +20,8 @@
 - [x] 3.3 Programar la lectura en cada Stop/StopFailure también con nombre manual. Con nombre manual se ignora el título; si no se obtiene uso, se conserva `context`. Se verifica con tests de `claude-manager-core-test.el`.
 - [x] 3.4 Hacer que la lectura remota parsee título y uso de la misma salida de `tail`, con a lo sumo una lectura en vuelo y el timeout actual. Se verifica con tests de `claude-manager-remote-core-test.el` usando el stub de ssh.
 
+- [ ] 3.5 Ampliar la ventana de lectura del transcript a 2 MiB, filtrando solo las líneas `"type":"assistant"` y `"type":"ai-title"`: en remoto con `grep` y `tail -n 50` en el host, en local recorriendo la ventana desde el final (D5 revisado). Se verifica con tests que encuentran el uso detrás de más de 64 KiB de adjuntos, en local y por el stub de SSH, y que no lo encuentran antes de los 2 MiB.
+
 ## 4. Columnas del panel
 
 - [x] 4.1 Agregar las columnas Herr., Sub, Ctx y Host (D9). La herramienta solo aparece en TRABAJANDO y NECESITA-PERMISO; Sub queda vacío con 0; Ctx muestra `NN%` o `—`; Host muestra `local`, el host o `?`. Se verifica con tests de `claude-manager-panel-test.el` y `claude-manager-remote-panel-test.el` que cubren los escenarios del spec.

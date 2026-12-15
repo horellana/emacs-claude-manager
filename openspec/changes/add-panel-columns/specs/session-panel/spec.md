@@ -80,6 +80,11 @@ Cuando Claude Code termina un turno, la fila SHALL mostrar qué porcentaje de la
 - **WHEN** Claude Code termina un turno
 - **THEN** la columna de contexto se actualiza igual que en una sesión sin nombre manual
 
+#### Scenario: Entradas grandes después de la respuesta
+- **GIVEN** una sesión, local o remota, cuyo transcript tiene más de 64 KiB de adjuntos escritos después de la última respuesta del asistente
+- **WHEN** Claude Code termina el turno
+- **THEN** la columna de contexto muestra el porcentaje de esa respuesta
+
 #### Scenario: Sesión sin turnos terminados
 - **WHEN** se crea una sesión y aún no termina ningún turno
 - **THEN** la columna de contexto muestra `—`
