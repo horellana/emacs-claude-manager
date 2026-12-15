@@ -41,6 +41,7 @@ Una constante con un script que recibe `dir` y escribe líneas con prefijo:
 ```
 cd "$dir" 2>/dev/null || exit 3
 command -v git >/dev/null 2>&1 || exit 4
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo NOREPO; exit 0; }
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 5
 # repo principal = directorio padre de $common cuando termina en /.git
 git worktree list --porcelain  -> se filtran en sh los bloques cuya ruta empieza por
@@ -50,11 +51,14 @@ salida:
 COMMON <ruta absoluta del git-common-dir>
 WT <kb> <ruta>              (una por worktree)
 INSIDE <ruta del worktree que contiene $dir, si lo hay>
+NOREPO                      (el dir no esta en un repo git: celda vacia, no es un fallo)
 ```
+
+Con el argumento `resolve`, el script solo escribe `COMMON` (o `NOREPO`) y no ejecuta `du`. Ver D4.
 
 - En local se ejecuta con `sh -c`. En remoto se envuelve con `claude-manager-remote--login-command` y se lanza por ssh.
 - `du -sk` y `git worktree list --porcelain` dan la misma salida en GNU y en BSD/macOS. No se usan `-b`, `--apparent-size`, `-h` ni `realpath`.
-- La salida `INSIDE` del script es lo que el panel muestra como la marca `*`.
+- La marca `*` no sale de `INSIDE`, porque el cálculo se lanza una sola vez por repo desde el directorio de una sola sesión. Se obtiene comparando el directorio de cada sesión con las rutas `WT` contadas: el directorio es igual a una de ellas o está dentro. En local se compara tras `file-truename`. `INSIDE` queda como dato de diagnóstico.
 
 **Alternativa descartada:** listar `.claude/worktrees/` con `ls`. Contaría directorios huérfanos que git ya no reconoce y no detectaría los prunable.
 
@@ -81,7 +85,9 @@ INSIDE <ruta del worktree que contiene $dir, si lo hay>
 - **Tablas en memoria:**
   - `dir-key`: `(host . dir de sesión)` → clave de repo;
   - `repo-state`: clave de repo → `(:count :kb :inside-paths :failed :running :dirty :last-run)`.
-- **Mientras no se conoce la clave de repo** de un directorio, el cálculo se lanza por `(host . dir)`. Al llegar `COMMON`, el resultado se guarda bajo la clave de repo. Así, dos sesiones del mismo repo convergen al mismo estado después del primer cálculo de cada una.
+- **Mientras no se conoce la clave de repo** de un directorio, primero se resuelve con una llamada barata (el script con `resolve`, sin `du`), y solo después se programa el cálculo bajo la clave de repo. Así nunca hay dos cálculos simultáneos del mismo repo, ni siquiera la primera vez. Costo: un proceso, o un ssh, extra la primera vez por directorio.
+  - La resolución por `(host . dir)` tampoco se duplica: los eventos que llegan mientras se resuelve solo marcan el directorio como pendiente.
+  - Si la resolución falla, la celda muestra `?`. Con `NOREPO`, el directorio queda resuelto como "sin repo", la celda queda vacía y no se vuelve a calcular hasta un `g`.
 - **La fila consulta** su clave de repo. La marca `*` sale de comparar el directorio de la sesión con `inside-paths`.
 
 ### D5. Disparo, intervalo y concurrencia
@@ -109,9 +115,11 @@ callback(R):
 ### D6. Formato
 - `<n> <tamaño>` en base 1024 (`K`, `M`, `G`, `T`):
   - un decimal por debajo de 10 (`1.2G`), entero desde 10 (`340M`);
+  - se redondea primero y después se eligen el formato y la unidad: 10239K da `10M` y 1048575K da `1.0G`;
   - más `*` si la sesión está dentro de un worktree, y más `?` si el último cálculo falló.
 - `…` si hay un cálculo en curso y no hay valor previo.
-- Celda vacía si `n = 0`, si la sesión está MUERTA o si nunca se ha calculado.
+- Celda vacía si `n = 0` (sin fallo), si el directorio no está en un repo git, si la sesión está MUERTA o si nunca se ha calculado.
+- Un fallo con 0 worktrees conocidos, o sin valor previo, muestra `?`: un fallo siempre se ve.
 - La columna se llama `WT`, mide 8 y va después de Ctx y antes de Host.
 
 El formateo es una función pura, probada con tabla de casos.
@@ -130,7 +138,9 @@ El formateo es una función pura, probada con tabla de casos.
 - **[Envoltorio síncrono sobre núcleo asíncrono]**
   - Que `--run` espere con `accept-process-output` puede ejecutar otros filtros o timers durante la espera. Es el mismo comportamiento que hoy, porque el bucle actual ya hace eso.
 - **[Proceso huérfano al cerrar Emacs]**
-  - Los procesos se crean con `:noquery t`, como hoy. El timeout mata el proceso local, y el `du` remoto muere al cortarse ssh.
+  - Los procesos se crean con `:noquery t`, como hoy. El timeout mata el proceso local.
+  - **Sin verificar:** que el `du` remoto muera al cortarse ssh. Sin tty, sshd no siempre envía señales al comando remoto, así que un `du` puede seguir corriendo en el host hasta terminar. El costo es acotado (lo limitan el intervalo y la regla de un cálculo por repo), y la prueba manual 5.2 lo observa.
+  - El soporte de macOS (BSD `du` y `git`) se verifica solo con la prueba manual 5.2, no con tests automáticos.
 - **[Rutas con espacios o saltos de línea]**
   - El script cita todo. Las líneas `WT` llevan la ruta al final y se parsean con `<kb>` como primer campo. Una ruta de worktree con salto de línea se descarta.
 
