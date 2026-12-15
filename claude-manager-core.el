@@ -52,6 +52,16 @@ it when it is loaded.")
   "Seconds after a kill during which a resume waits for the remote to end.
 On the host the watcher of the killed session ends it within 10 seconds.")
 
+;; Dynamic so the tests can shorten them.
+(defconst claude-manager-core--agents-timeout 5
+  "Seconds a local `claude agents' or `claude stop' may run.")
+
+(defconst claude-manager-core--background-stop-wait 10
+  "Seconds to wait for a stopped background session to leave the list.")
+
+(defconst claude-manager-core--background-poll 0.5
+  "Seconds between two local checks of the list of background sessions.")
+
 (defvar claude-manager-core--killed-at (make-hash-table :test #'equal)
   "Id of a remote session -> `float-time' at which the user killed it.")
 
@@ -359,6 +369,108 @@ Signal a `user-error' if it is still there; the call is capped at 15 seconds."
       (user-error "No se pudo terminar la conversación activa en %s"
                   (plist-get remote :host)))))
 
+(defun claude-manager-core--run-claude (claude args)
+  "Run CLAUDE with ARGS and return its stdout, or nil.
+Give nil when it cannot start, exits other than 0 or runs longer than
+`claude-manager-core--agents-timeout' seconds, in which case it is killed.
+Stderr is kept apart from stdout."
+  (let ((out (generate-new-buffer " *claude-manager-agents*"))
+        (err (generate-new-buffer " *claude-manager-agents-err*"))
+        proc)
+    (unwind-protect
+        (condition-case nil
+            (let ((deadline (+ (float-time) claude-manager-core--agents-timeout)))
+              (setq proc (make-process
+                          :name "claude-manager-agents"
+                          :buffer out :stderr err :sentinel #'ignore
+                          :command (cons claude args)
+                          :connection-type 'pipe :noquery t))
+              (while (and (process-live-p proc) (< (float-time) deadline))
+                (accept-process-output proc 0.1))
+              (if (process-live-p proc)
+                  (progn (kill-process proc) nil)
+                (while (accept-process-output proc 0.05))
+                (and (eql 0 (process-exit-status proc))
+                     (with-current-buffer out (buffer-string)))))
+          (error nil))
+      (when (and proc (process-live-p proc)) (delete-process proc))
+      (when-let* ((errproc (get-buffer-process err))) (delete-process errproc))
+      (kill-buffer out)
+      (kill-buffer err))))
+
+(defun claude-manager-core--local-agents (claude)
+  "Return the stdout of `CLAUDE agents --json', or nil if it fails or hangs."
+  (claude-manager-core--run-claude claude '("agents" "--json")))
+
+(defun claude-manager-core--local-background (claude claude-id)
+  "Return the short id of the background session of CLAUDE-ID, or nil.
+CLAUDE is the program to ask; nil also when the query fails."
+  (when-let* ((json (claude-manager-core--local-agents claude)))
+    (claude-manager-remote--background-id json claude-id)))
+
+(defun claude-manager-core--stop-local-background (claude short-id claude-id)
+  "Stop the background session SHORT-ID of CLAUDE-ID with CLAUDE and wait.
+Wait up to `claude-manager-core--background-stop-wait' seconds for the list to
+be readable and no longer hold it; a failed query counts as still running.
+Signal a `user-error' if it stays."
+  (claude-manager-core--run-claude claude (list "stop" short-id))
+  (let ((deadline (+ (float-time) claude-manager-core--background-stop-wait)))
+    (while (not (claude-manager-core--background-gone-p claude claude-id))
+      (when (>= (float-time) deadline)
+        (user-error "No se pudo detener la sesión en segundo plano %s"
+                    short-id))
+      (sleep-for claude-manager-core--background-poll))))
+
+(defun claude-manager-core--background-gone-p (claude claude-id)
+  "Return non-nil if CLAUDE lists agents and none is the background CLAUDE-ID."
+  (when-let* ((json (claude-manager-core--local-agents claude)))
+    (and (ignore-errors (vectorp (json-parse-string json)))
+         (not (claude-manager-remote--background-id json claude-id)))))
+
+(defun claude-manager-core--stop-background-script (claude jq short-id claude-id)
+  "Return the sh script that stops the background session SHORT-ID.
+It runs CLAUDE stop, then waits up to 10 seconds for JQ to confirm that the
+list of `agents' no longer holds a background session of CLAUDE-ID.  A failed
+or unreadable list counts as still running.  Exit 0 if gone, else 1."
+  (let ((q #'claude-manager-remote--quote))
+    (concat
+     (format "%s stop %s </dev/null >/dev/null 2>&1\n"
+             (funcall q claude) (funcall q short-id))
+     (format (concat "i=0\n"
+                     "while [ $i -lt 50 ]; do\n"
+                     "  l=$(%s agents --json </dev/null 2>/dev/null) &&\n"
+                     "    printf '%%s' \"$l\" | %s -e --arg s %s"
+                     " 'type == \"array\" and"
+                     " (any(.[]; .kind == \"background\" and .sessionId == $s) | not)'"
+                     " >/dev/null 2>&1 && exit 0\n"
+                     "  sleep 0.2; i=$((i + 1))\n"
+                     "done\n"
+                     "exit 1")
+             (funcall q claude) (funcall q jq) (funcall q claude-id)))))
+
+(defun claude-manager-core--stop-remote-background (remote pre short-id claude-id)
+  "Stop the background session SHORT-ID of CLAUDE-ID on REMOTE.
+PRE is its preflight.  One ssh call, capped at 15 seconds; signal a
+`user-error' if the session is still there."
+  (let* ((script (claude-manager-core--stop-background-script
+                  (plist-get pre :claude) (plist-get pre :jq)
+                  short-id claude-id))
+         (result (let ((claude-manager-remote--preflight-timeout 15))
+                   (claude-manager-remote--run
+                    remote (claude-manager-remote--login-command script)))))
+    (unless (eql (nth 0 result) 0)
+      (user-error "No se pudo detener la sesión en segundo plano %s en %s"
+                  short-id (plist-get remote :host)))))
+
+(defun claude-manager-core--confirm-background (short-id host)
+  "Ask whether to stop the background session SHORT-ID, on HOST if non-nil.
+Signal a `user-error' if the user declines."
+  (let ((where (if host (format " en %s" host) "")))
+    (unless (y-or-n-p (format "La conversación sigue en segundo plano (%s)%s. ¿Detenerla y retomarla aquí? "
+                              short-id where))
+      (user-error "La conversación sigue en segundo plano%s: ábrela con «claude attach %s»"
+                  where short-id))))
+
 (defun claude-manager-core--await-remote-end (session remote claude-id pre)
   "Return PRE, asked again until the killed SESSION has ended on REMOTE.
 Killing the local ssh does not end the process on the host at once: its
@@ -374,8 +486,8 @@ the grace period after the kill is over; PRE then still names the orphan."
 
 (defun claude-manager-core--resume-remote (session claude-id)
   "Relaunch the remote SESSION, continuing conversation CLAUDE-ID.
-A live process of the conversation on the host is ended first, if the user
-agrees."
+A background session or live process of the conversation on the host is ended
+first, if the user agrees."
   (let* ((remote (claude-manager-remote--parse
                   (claude-manager-session-dir session)))
          (host (plist-get remote :host))
@@ -383,7 +495,12 @@ agrees."
                session remote claude-id
                (claude-manager-remote--preflight remote claude-id t (claude-manager-session-id session))))
          (password (claude-manager-core--keychain-password remote pre))
-         (pgid (plist-get pre :orphan)))
+         (pgid (plist-get pre :orphan))
+         (background (plist-get pre :background)))
+    (when background
+      (claude-manager-core--confirm-background background host)
+      (claude-manager-core--stop-remote-background
+       remote pre background claude-id))
     (when pgid
       (unless (y-or-n-p (format "La conversación sigue activa en %s. ¿Terminarla y retomarla aquí? "
                                 host))
@@ -421,6 +538,15 @@ DIR may be a TRAMP name `/ssh:HOST:PATH': claude then runs on that host."
       (claude-manager-events-schedule-redraw)
       session)))
 
+(defun claude-manager-core--end-local-background (claude-id)
+  "Stop the local background session of CLAUDE-ID, if the user agrees.
+Do nothing when the conversation does not run in background."
+  (let* ((claude (plist-get (claude-manager-hooks-programs) :claude))
+         (short-id (claude-manager-core--local-background claude claude-id)))
+    (when short-id
+      (claude-manager-core--confirm-background short-id nil)
+      (claude-manager-core--stop-local-background claude short-id claude-id))))
+
 (defun claude-manager-resume (id)
   "Relaunch the dead session with ID, continuing its conversation."
   (let* ((session (claude-manager-core--session id))
@@ -433,6 +559,7 @@ DIR may be a TRAMP name `/ssh:HOST:PATH': claude then runs on that host."
         (claude-manager-core--resume-remote session claude-id)
       (unless (file-directory-p (or (claude-manager-session-dir session) ""))
         (error "Directory no longer exists: %s" (claude-manager-session-dir session)))
+      (claude-manager-core--end-local-background claude-id)
       (claude-manager-core--launch
        session (claude-manager-hooks-programs)
        (list "--resume" claude-id)
