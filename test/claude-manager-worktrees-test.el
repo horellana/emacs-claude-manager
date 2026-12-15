@@ -365,6 +365,50 @@ of the worktrees under .claude/worktrees/."
       (claude-manager-worktrees-test-fire)
       (should (= 2 (length (claude-manager-worktrees-test-calls 'resolve)))))))
 
+(ert-deftest claude-manager-worktrees-failed-resolve-is-not-retried-by-events-inside-the-interval ()
+  "T227: resolve started at 1000 failed; events at 1010-1030 arm one timer due at 1060 and run nothing."
+  (claude-manager-worktrees-test-with
+    (let* ((l (claude-manager-worktrees-test--layout "r" "a"))
+           (s (claude-manager-worktrees-test-session (plist-get l :repo))))
+      (claude-manager-worktrees-test-set-clock 1000.0)
+      (claude-manager-worktrees-note-event s)
+      (claude-manager-worktrees-test-fire)
+      (should (= 1 (length (claude-manager-worktrees-test-calls 'resolve))))
+      (claude-manager-worktrees-test-set-clock 1005.0)
+      (claude-manager-worktrees-test-fail
+       (car (claude-manager-worktrees-test-pending 'resolve)))
+      (claude-manager-worktrees-test-fire)
+      (should (equal "?" (claude-manager-worktrees-cell s)))
+      (dolist (at '(1010.0 1020.0 1030.0))
+        (claude-manager-worktrees-test-set-clock at)
+        (claude-manager-worktrees-note-event s)
+        (claude-manager-worktrees-test-fire)
+        (should (= 1 (length (claude-manager-worktrees-test-calls 'resolve))))
+        (should (equal "?" (claude-manager-worktrees-cell s)))
+        (should (<= (length (claude-manager-worktrees-test-schedule-timers)) 1)))
+      (should (claude-manager-worktrees-test--single-interval-timer-p 1060.0))
+      (claude-manager-worktrees-test-set-clock 1061.0)
+      (claude-manager-worktrees-test-fire-all)
+      (should (= 2 (length (claude-manager-worktrees-test-calls 'resolve))))
+      (should (= 1 (length (claude-manager-worktrees-test-pending 'resolve)))))))
+
+(ert-deftest claude-manager-worktrees-refresh-resolves-a-failed-directory-inside-the-interval ()
+  "T227: `g' 20 s after a failed resolve resolves again at once."
+  (claude-manager-worktrees-test-with
+    (let* ((l (claude-manager-worktrees-test--layout "r" "a"))
+           (s (claude-manager-worktrees-test-session (plist-get l :repo))))
+      (claude-manager-worktrees-test-set-clock 1000.0)
+      (claude-manager-worktrees-note-event s)
+      (claude-manager-worktrees-test-fire)
+      (claude-manager-worktrees-test-fail
+       (car (claude-manager-worktrees-test-pending 'resolve)))
+      (claude-manager-worktrees-test-fire)
+      (should (equal "?" (claude-manager-worktrees-cell s)))
+      (claude-manager-worktrees-test-set-clock 1020.0)
+      (claude-manager-worktrees-refresh)
+      (claude-manager-worktrees-test-fire)
+      (should (= 2 (length (claude-manager-worktrees-test-calls 'resolve)))))))
+
 (ert-deftest claude-manager-worktrees-norepo-is-empty-and-not-recomputed-until-refresh ()
   "T223: NOREPO shows nothing, later events call no runner, `g' resolves again."
   (claude-manager-worktrees-test-with

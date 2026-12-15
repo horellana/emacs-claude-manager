@@ -224,5 +224,75 @@ Return (:result LIST :calls N :proc PROC :elapsed SECONDS)."
         (should (string-prefix-p "out\n" (nth 1 result)))
         (should (string-prefix-p "err\n" (nth 2 result)))))))
 
+;;; Remote default-directory
+
+(defconst claude-manager-remote-async-test--fake-dir
+  "/ssh:nonexistent-host-for-test:/tmp/"
+  "A TRAMP-looking directory handled only by the fake handler of the tests.")
+
+(defvar claude-manager-remote-async-test--handler-ops nil
+  "Operations the fake file-name handler was asked for, newest first.")
+
+(defun claude-manager-remote-async-test--handler (operation &rest args)
+  "Fake file-name handler: record OPERATION; processes are refused, the rest runs."
+  (push operation claude-manager-remote-async-test--handler-ops)
+  (if (memq operation '(make-process start-file-process process-file
+                                     start-process shell-command))
+      (error "Fake handler: process operation %s on a remote name" operation)
+    (let ((inhibit-file-name-handlers
+           (cons 'claude-manager-remote-async-test--handler
+                 (and (eq inhibit-file-name-operation operation)
+                      inhibit-file-name-handlers)))
+          (inhibit-file-name-operation operation))
+      (apply operation args))))
+
+(defmacro claude-manager-remote-async-test-with-remote-default-dir (&rest body)
+  "Run BODY in a buffer whose `default-directory' is a fake TRAMP name.
+The fake handler records every operation in `--handler-ops'."
+  (declare (indent 0))
+  `(let ((claude-manager-remote-async-test--handler-ops nil)
+         (file-name-handler-alist
+          (cons (cons "\\`/ssh:nonexistent-host-for-test:"
+                      #'claude-manager-remote-async-test--handler)
+                file-name-handler-alist)))
+     (with-temp-buffer
+       (setq default-directory claude-manager-remote-async-test--fake-dir)
+       ,@body)))
+
+(defun claude-manager-remote-async-test--process-ops ()
+  "Process operations the fake handler saw."
+  (cl-intersection claude-manager-remote-async-test--handler-ops
+                   '(make-process start-file-process process-file
+                                  start-process shell-command)))
+
+(ert-deftest claude-manager-remote-async-local-command-ignores-a-remote-default-directory ()
+  "T226: REMOTE nil runs locally, with no file-name handler, whatever `default-directory' is."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-remote-async-test-with-remote-default-dir
+      (let ((r (claude-manager-remote-async-test--await nil "pwd" nil 5 5)))
+        (should (= 1 (plist-get r :calls)))
+        (should (eql 0 (car (plist-get r :result))))
+        (should (string-prefix-p "/" (nth 1 (plist-get r :result))))
+        (should-not (string-prefix-p "/ssh:" (nth 1 (plist-get r :result))))
+        (should-not (claude-manager-remote-async-test--process-ops))
+        (when (fboundp 'tramp-list-connections)
+          (should-not (tramp-list-connections)))))))
+
+(ert-deftest claude-manager-remote-async-ssh-runs-locally-whatever-the-default-directory-is ()
+  "T226: with a REMOTE the ssh client is started locally, not through a file-name handler."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-remote-test-with
+      (claude-manager-remote-async-test-with-remote-default-dir
+        (let ((r (claude-manager-remote-async-test--await
+                  claude-manager-remote-async-test--remote "echo out" nil 5 5)))
+          (should (= 1 (plist-get r :calls)))
+          (should (equal '(0 "out\n" "") (plist-get r :result)))
+          (should (= 1 (length (claude-manager-remote-test-calls))))
+          (should-not (claude-manager-remote-async-test--process-ops))
+          (when (fboundp 'tramp-list-connections)
+            (should-not (tramp-list-connections))))))))
+
 (provide 'claude-manager-remote-async-test)
 ;;; claude-manager-remote-async-test.el ends here
