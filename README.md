@@ -4,8 +4,8 @@ Panel al estilo magit que lista las sesiones de Claude Code lanzadas desde
 Emacs, ordenadas por cuánto necesitan tu atención. Con varias sesiones abiertas
 ves de un vistazo cuál espera un permiso, cuál terminó y cuál sigue trabajando.
 
-Claude Code corre sin modificar en una terminal dentro de Emacs (vía
-`claude-code.el`), con tu propia cuenta. También puede correr en otro host por
+Claude Code corre sin modificar en una terminal dentro de Emacs (con
+`eat`), con tu propia cuenta. También puede correr en otro host por
 SSH (ver [Sesiones remotas](#sesiones-remotas)).
 
 ![Panel con sesiones en distintos estados](docs/screenshots/panel.png)
@@ -43,11 +43,8 @@ de una sesión mantienen la fila viva.
 ## Requisitos
 
 - Emacs 30.1 o superior.
-- [claude-code.el](https://github.com/stevemolitor/claude-code.el) en el commit
-  `03199df` (rama principal de stevemolitor). El paquete `emacs-claude-code`
-  0.10.1 de Guix empaqueta otro código, sin la API que usa este proyecto
-  (`claude-code-program-switches`, `claude-code-event-hook`): no sirve.
-- `eat` (terminal) y `transient` (menú `?`).
+- `eat` (terminal en la que corre `claude`) y `transient` (menú `?`). No hace
+  falta ningún otro paquete de Emacs.
 - `jq`, `emacsclient`, `base64` y `timeout`, que usa el script de hooks.
 - La CLI `claude`, con sesión iniciada con tu propia cuenta. Funciona con la
   suscripción; no hace falta una clave de API.
@@ -67,9 +64,8 @@ rechaza la acción con un error que nombra los que faltan y no se lanza nada.
 ### Con Guix
 
 Para desarrollo o para probarlo sin instalar nada, el `manifest.scm` del
-repositorio reúne Emacs, el commit fijado de `claude-code.el`, `eat`,
-`transient`, `jq` y `coreutils` (`base64`, `timeout`); `emacsclient` viene con
-Emacs. También incluye `netcat-openbsd` y `openssh`, que solo usan los tests de
+repositorio reúne Emacs, `eat`, `transient`, `jq` y `coreutils` (`base64`,
+`timeout`); `emacsclient` viene con Emacs. También incluye `netcat-openbsd` y `openssh`, que solo usan los tests de
 sesiones remotas:
 
 ```sh
@@ -84,12 +80,10 @@ emacs -Q -L . --eval "(require 'claude-manager)"
 
 ### Con `package-vc-install`
 
-Instala primero `claude-code.el` en el commit indicado (`eat` y `transient`
-vienen de ELPA/NonGNU ELPA), y luego este paquete:
+`eat` y `transient` se instalan solos como dependencias (vienen de
+NonGNU ELPA y ELPA):
 
 ```elisp
-(package-vc-install '(claude-code :url "https://github.com/stevemolitor/claude-code.el"
-                                  :rev "03199df8b3a1e9cd4857f0851f7a912ba524aff3"))
 (package-vc-install "https://github.com/horellana/emacs-claude-manager")
 ```
 
@@ -98,6 +92,39 @@ Después:
 ```elisp
 (require 'claude-manager)
 ```
+
+### Cambio incompatible: backend propio en lugar de `claude-code.el`
+
+Antes las sesiones corrían a través de `claude-code.el`; ahora el paquete tiene
+su propia terminal sobre `eat` y `claude-code.el` ya no se usa ni se necesita.
+Si lo tenías instalado solo para esto, puedes quitarlo. En los buffers de las
+sesiones ya no aplican:
+
+- Los comandos de `claude-code.el` (enviar región o archivo, su menú
+  `transient`, sus atajos de teclado).
+- La cara `claude-code-repl-face`.
+
+Los buffers se llaman `*claude-manager:<dir>*` en local y
+`*claude-manager:<host>:<dir>*` en remoto (el host sin usuario ni puerto). Si
+ya existe uno con ese nombre, se añade un sufijo como `<2>`. Una sesión que
+terminó sola conserva su buffer, así que al retomarla el nuevo buffer puede
+llevar sufijo.
+
+Teclas propias del buffer de una sesión; las demás llegan a Claude Code como en
+una terminal:
+
+| Tecla   | Acción                                                         |
+|---------|----------------------------------------------------------------|
+| `S-RET` | Inserta un salto de línea en el input de Claude, sin enviarlo  |
+| `C-g`   | Envía Esc a Claude (interrumpe el turno)                       |
+
+Para quien empaqueta (por ejemplo, un paquete de Guix): quitar
+`emacs-claude-code-pinned` de las entradas; `Package-Requires` es ahora
+`emacs`, `transient` y `eat`.
+
+Si configuraste tu propia `claude-manager-default-backend-function`, ahora
+también recibe `:label` (el `<host>:<directorio>` de las sesiones remotas)
+además de `:program`.
 
 ## Uso
 
@@ -260,7 +287,6 @@ Un `claude` lanzado a mano en el host no aparece en el panel.
 - Sin multi-hop ni métodos distintos de `ssh` (ver arriba).
 - Sin persistencia tras un corte: la sesión remota vive y muere con su conexión
   SSH. No hay `tmux` ni `dtach`; `R` retoma la conversación, no el proceso.
-- El buffer de la terminal se nombra con el directorio local, no con el host.
 - El canal de eventos usa el protocolo interno de `server.el` de Emacs
   (`emacs --server`); un cambio en él dejaría de entregar eventos remotos.
 
@@ -293,9 +319,6 @@ siquiera llaman a Emacs, y tampoco aparecen en el panel.
 - El título automático lee un formato interno y no documentado del transcript
   de Claude Code (entrada `ai-title`). Es mejor esfuerzo: si falla, se usa el
   nombre de la carpeta.
-- El backend de `claude-code.el` usa funciones internas de ese paquete
-  (`claude-code--start` y otras), así que una actualización de `claude-code.el`
-  puede romperlo. Por eso se fija el commit `03199df`.
 - Un evento que espera más de 60 s a que un Emacs ocupado lo atienda se pierde.
   El siguiente evento corrige el estado.
 - Dos eventos muy seguidos pueden llegar desordenados, porque cada uno viaja en

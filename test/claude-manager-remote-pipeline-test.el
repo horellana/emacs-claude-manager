@@ -2,7 +2,7 @@
 
 ;; T87, T90, T91, T103, T112-T118 (end to end) and T113 (the generated hook
 ;; command delivering by --nc).  An end-to-end case drives the real
-;; claude-code.el backend (eat) -> test/bin/ssh-stub -> a fake remote shell ->
+;; eat backend -> test/bin/ssh-stub -> a fake remote shell ->
 ;; test/bin/claude-pipeline-stub -> the real bin/claude-manager-hook in --nc mode
 ;; -> the Emacs server of this test -> the panel, as T113 of
 ;; claude-manager-pipeline-test.el does for local sessions.  No real `claude',

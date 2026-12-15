@@ -1,0 +1,17 @@
+#!/bin/sh
+# Answers terminal-size questions.  Whenever $HOME/stub-rec/$$/ask-N appears
+# ($$ is the pid of the terminal process), writes `stty size' ("ROWS COLS" as
+# the kernel has it for its pty) to size-N in the same directory.  `ready' is
+# written once it listens.  Runs until it is killed.
+rec="${HOME:?}/stub-rec/$$"
+mkdir -p "$rec"
+: > "$rec/ready"
+while :; do
+  for a in "$rec"/ask-*; do
+    [ -e "$a" ] || continue
+    n=${a##*/ask-}
+    stty size > "$rec/size-$n.tmp" 2>/dev/null && mv "$rec/size-$n.tmp" "$rec/size-$n"
+    rm -f "$a"
+  done
+  sleep 0.05
+done
