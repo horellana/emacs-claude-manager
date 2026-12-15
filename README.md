@@ -49,6 +49,7 @@ Además de estado, nombre, tags y tiempo, el panel muestra:
 | `Herr.` | La última herramienta que Claude empezó a usar en el turno (o para la que pide permiso). Solo en `TRABAJANDO` y `PERMISO`; vacía en los demás estados y entre turnos. |
 | `Sub`   | Cantidad de subagentes activos. Vacía cuando son cero.                      |
 | `Ctx`   | Porcentaje de la ventana de contexto en uso (`NN%`), o `—` si no se conoce. |
+| `WT`    | Worktrees de git del repo bajo `<repo>/.claude/worktrees/`: `<n> <tamaño>`. Vacía si no hay. Ver abajo. |
 | `Host`  | El host de una sesión remota; `local` en las locales; `?` si no se entiende la ruta guardada. |
 
 Las herramientas de los subagentes también aparecen en `Herr.`, porque es lo
@@ -60,6 +61,31 @@ caché creada y caché leída; las entradas sintéticas que Claude escribe tras 
 error de la API se saltan). Si no se puede leer, conserva el último valor
 conocido. No se guarda en el registro, así que tras reiniciar Emacs muestra `—`
 hasta el siguiente fin de turno. `Herr.` y `Sub` tampoco se guardan.
+
+`WT` cuenta los worktrees de git registrados bajo `<repo>/.claude/worktrees/`
+(donde Claude Code crea los suyos) que no están marcados como `prunable`, y
+muestra `<n> <tamaño>`: la cantidad y el disco total que ocupan. El tamaño usa
+base 1024 (`K`, `M`, `G`, `T`), con un decimal por debajo de 10 (`1.2G`) y
+entero desde 10 (`340M`). El worktree principal y los que están en otras rutas
+no cuentan.
+
+- El valor es **del repo**, no de la sesión: todas las sesiones del mismo repo
+  en el mismo host muestran lo mismo, así que sumar la columna cuenta de más.
+- `*` al final (`3 1.2G*`) marca la sesión cuyo directorio está dentro de uno de
+  esos worktrees.
+- `?` al final (`2 1.2G?`) indica que el último cálculo falló o pasó de 30 s;
+  se conserva el último valor. Sin valor previo, la celda es solo `?`.
+- `…` aparece mientras se calcula por primera vez.
+- Queda vacía si no hay worktrees, si el directorio no es un repo git, si la
+  sesión está `MUERTA` o si aún no se ha calculado.
+
+Se recalcula al terminar un turno (`Stop`), al terminar un subagente y al
+terminar la sesión, como máximo una vez cada 60 s por repo; `g` fuerza el
+cálculo. Es asíncrono y nunca bloquea Emacs. En sesiones remotas se calcula en
+el host por SSH, sin TRAMP. Hace falta `git` 2.31 o superior y `du` en la
+máquina donde está el repo; son opcionales: sin ellos, `WT` muestra `?`. No se
+guarda en el registro, así que tras reiniciar Emacs queda vacía hasta el
+siguiente cálculo.
 
 El tamaño de la ventana no aparece en el transcript y cambia con el modelo, así
 que se configura:
@@ -103,7 +129,7 @@ rechaza la acción con un error que nombra los que faltan y no se lanza nada.
 ### Con Guix
 
 Para desarrollo o para probarlo sin instalar nada, el `manifest.scm` del
-repositorio reúne Emacs, `eat`, `transient`, `jq` y `coreutils` (`base64`,
+repositorio reúne Emacs, `eat`, `transient`, `jq`, `git` y `coreutils` (`base64`,
 `timeout`); `emacsclient` viene con Emacs. También incluye `netcat-openbsd` y `openssh`, que solo usan los tests de
 sesiones remotas:
 
@@ -229,6 +255,8 @@ mismos estados y el mismo orden.
 - `jq`, `base64`, `timeout` y `nc` con soporte de sockets Unix (`-U`). Un GNU
   netcat sin `-U` no sirve; el `nc` de macOS sí.
 - Una shell POSIX (`sh`).
+- Opcionales, para la columna `WT`: `git` 2.31 o superior y `du`. Sin ellos,
+  `WT` muestra `?`.
 - En macOS, también `security`.
 - Acceso por SSH sin preguntas (llaves o agente): las conexiones usan
   `BatchMode=yes`, así que no pueden pedir contraseña de SSH.

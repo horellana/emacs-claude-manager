@@ -125,42 +125,75 @@ one comes first, so `alist-get' finds it."
           (claude-manager-remote--quote
            (format "exec /bin/sh -c %s" (claude-manager-remote--quote script)))))
 
-(defun claude-manager-remote--run (remote command &optional input)
-  "Run COMMAND on REMOTE through ssh and wait at most 10 seconds.
-INPUT, when non-nil, is sent on stdin.  Return (EXIT STDOUT STDERR), where
-EXIT is nil when the call timed out and the process was killed."
-  (let* ((out (generate-new-buffer " *claude-manager-remote*"))
+(defun claude-manager-remote--kill-group (proc)
+  "Kill the process group of PROC, so the children of a shell go too."
+  (when-let* (((process-live-p proc))
+              (pid (process-id proc)))
+    (ignore-errors (signal-process (- pid) 'SIGKILL)))
+  (when (process-live-p proc) (delete-process proc)))
+
+(defun claude-manager-remote--run-async (remote command input timeout callback)
+  "Run COMMAND on REMOTE through ssh, or locally with `sh -c' if REMOTE is nil.
+INPUT, when non-nil, is sent on stdin.  Return the process at once.
+CALLBACK is called exactly once with (EXIT STDOUT STDERR), where EXIT is nil
+when the call took more than TIMEOUT seconds and the process (with its
+children) was killed.  An invalid REMOTE signals a `user-error' before
+anything is started."
+  (let* ((argv (if remote
+                   (append (claude-manager-remote--ssh-args remote)
+                           (list command))
+                 (list "sh" "-c" command)))
+         (out (generate-new-buffer " *claude-manager-remote*"))
          (err (generate-new-buffer " *claude-manager-remote-err*"))
          (coding 'utf-8)
-         proc exit)
-    (unwind-protect
-        (let ((deadline (+ (float-time)
-                           claude-manager-remote--preflight-timeout)))
+         (done nil) (timer nil) (proc nil) (errproc nil))
+    (cl-labels
+        ((finish (exit)
+           (unless done
+             (setq done t)
+             (when timer (cancel-timer timer))
+             (let ((stdout (with-current-buffer out (buffer-string)))
+                   (stderr (with-current-buffer err (buffer-string))))
+               (claude-manager-remote--kill-group proc)
+               (when (process-live-p errproc) (delete-process errproc))
+               (kill-buffer out)
+               (kill-buffer err)
+               (funcall callback exit stdout stderr))))
+         (check ()
+           (unless (or (process-live-p proc) (process-live-p errproc))
+             (finish (process-exit-status proc)))))
+      (condition-case failure
           (setq proc (make-process
                       :name "claude-manager-ssh"
                       :buffer out :stderr err
-                      :command (append (claude-manager-remote--ssh-args remote)
-                                       (list command))
+                      :command argv
                       :connection-type 'pipe :noquery t
-                      :coding (cons coding coding)))
-          (when-let* ((errproc (get-buffer-process err)))
-            (set-process-query-on-exit-flag errproc nil))
-          (ignore-errors
-            (when input (process-send-string proc input))
-            (process-send-eof proc))
-          (while (and (process-live-p proc) (< (float-time) deadline))
-            (accept-process-output proc 0.1))
-          (if (process-live-p proc)
-              (delete-process proc)
-            (accept-process-output proc 0.05)
-            (setq exit (process-exit-status proc)))
-          (list exit
-                (with-current-buffer out (buffer-string))
-                (with-current-buffer err (buffer-string))))
-      (when (and proc (process-live-p proc)) (delete-process proc))
-      (when-let* ((errproc (get-buffer-process err))) (delete-process errproc))
-      (kill-buffer out)
-      (kill-buffer err))))
+                      :coding (cons coding coding)
+                      :sentinel (lambda (_proc _event) (check))))
+        (error (kill-buffer out) (kill-buffer err)
+               (signal (car failure) (cdr failure))))
+      (setq errproc (get-buffer-process err))
+      (when errproc
+        (set-process-query-on-exit-flag errproc nil)
+        (set-process-sentinel errproc (lambda (_proc _event) (check))))
+      (setq timer (run-at-time timeout nil (lambda () (finish nil))))
+      (ignore-errors
+        (when input (process-send-string proc input))
+        (process-send-eof proc))
+      proc)))
+
+(defun claude-manager-remote--run (remote command &optional input)
+  "Run COMMAND on REMOTE through ssh and wait for it.
+It waits at most `claude-manager-remote--preflight-timeout' seconds.
+INPUT, when non-nil, is sent on stdin.  Return (EXIT STDOUT STDERR), where
+EXIT is nil when the call timed out and the process was killed."
+  (let ((result nil))
+    (claude-manager-remote--run-async
+     remote command input claude-manager-remote--preflight-timeout
+     (lambda (&rest values) (setq result values)))
+    (while (not result)
+      (accept-process-output nil 0.05))
+    result))
 
 ;;; Preflight
 
