@@ -351,9 +351,11 @@
    "background" id (or session-id claude-manager-test-bg-claude-id)))
 
 (defmacro claude-manager-remote-test--with-messages (var &rest body)
-  "Run BODY collecting the text of every `message' in VAR (after BODY)."
+  "Run BODY collecting the text of every `message' in VAR (after BODY).
+VAR must be bound by the caller; it is set to the messages, oldest first."
   (declare (indent 1))
-  `(let (,var)
+  `(progn
+     (setq ,var nil)
      (cl-letf (((symbol-function 'message)
                 (lambda (fmt &rest args)
                   (when fmt (push (apply #'format fmt args) ,var)))))
@@ -410,7 +412,7 @@
                        "51" "null" nil))
       (let* ((json (format "[{\"kind\":\"background\",%s\"sessionId\":\"%s\"}]"
                            (if raw (format "\"id\":%s," raw) "") session))
-             result)
+             result msgs)
         (claude-manager-remote-test--with-messages msgs
           (setq result (claude-manager-remote-test--bg-id json)))
         (should-not result)

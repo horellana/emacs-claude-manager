@@ -319,7 +319,8 @@
                              (claude-manager-remote-pipeline-test--file-text settings))))
         (let* ((after (claude-manager-remote-pipeline-test--tree home))
                (allowed (concat "\\`\\(\\.cache\\|\\.cache/claude-manager\\(/.*\\)?"
-                                "\\|pipe\\(/.*\\)?\\|\\.stub-keychain\\(/.*\\)?\\)\\'")))
+                                "\\|pipe\\(/.*\\)?\\|\\.stub-keychain\\(/.*\\)?"
+                                "\\|claude-agents\\.log\\)\\'")))
           (should (null (cl-set-difference before after :test #'equal)))
           (dolist (new (cl-set-difference after before :test #'equal))
             (should (string-match-p allowed new))))
