@@ -12,6 +12,7 @@
 (require 'transient)
 (require 'claude-manager-test-helper)
 (require 'claude-manager-core-test)
+(require 'claude-manager-worktrees-test-helper)
 (require 'claude-manager-commands nil t)
 
 (defvar claude-manager-panel-mode-map)
@@ -545,6 +546,69 @@ exit on a non-matching INPUT when REQUIRE-MATCH is non-nil."
                (claude-manager-commands-test--completing-ui dir)))
           (should (equal dir (claude-manager--read-directory))))
       (delete-directory dir t))))
+
+;;; T215, T216 `g' recomputes the worktrees of the live sessions
+
+(defun claude-manager-commands-test--repo-dirs (n)
+  "Return N fresh real directories."
+  (cl-loop repeat n collect (claude-manager-test-make-socket-dir)))
+
+(ert-deftest claude-manager-refresh-measures-each-live-repo-once-and-skips-dead-sessions ()
+  "T215 (a): two live sessions of one resolved repo and a dead session of another: one measure."
+  (claude-manager-core-test-with
+    (claude-manager-worktrees-test-with-runner
+      (let* ((dirs (claude-manager-commands-test--repo-dirs 3))
+             (live-1 (claude-manager-worktrees-test-session (nth 0 dirs)))
+             (live-2 (claude-manager-worktrees-test-session (nth 1 dirs)))
+             (doomed (claude-manager-worktrees-test-session (nth 2 dirs)))
+             (wts '((100 . "/r/.claude/worktrees/a"))))
+        (claude-manager-worktrees-test-prime live-1 "/r/.git" wts)
+        (claude-manager-worktrees-test-prime live-2 "/r/.git" wts)
+        (claude-manager-worktrees-test-prime doomed "/q/.git" wts)
+        (setf (claude-manager-session-state doomed) 'dead)
+        (let ((resolves (length (claude-manager-worktrees-test-calls 'resolve)))
+              (measures (length (claude-manager-worktrees-test-calls 'measure))))
+          (should (= 0 (length (claude-manager-worktrees-test-pending))))
+          (claude-manager-refresh)
+          (claude-manager-worktrees-test-fire)
+          (should (= resolves (length (claude-manager-worktrees-test-calls 'resolve))))
+          (should (= (1+ measures) (length (claude-manager-worktrees-test-calls 'measure))))
+          (should (= 1 (length (claude-manager-worktrees-test-pending 'measure))))
+          (should (member (directory-file-name
+                           (plist-get (car (claude-manager-worktrees-test-pending 'measure))
+                                      :dir))
+                          (list (nth 0 dirs) (nth 1 dirs)))))))))
+
+(ert-deftest claude-manager-refresh-resolves-each-new-directory-and-then-measures-the-repo-once ()
+  "T215 (b): two never-computed sessions of one repo: first `g' gives two resolves, one measure."
+  (claude-manager-core-test-with
+    (claude-manager-worktrees-test-with-runner
+      (let ((dirs (claude-manager-commands-test--repo-dirs 2)))
+        (claude-manager-worktrees-test-session (nth 0 dirs))
+        (claude-manager-worktrees-test-session (nth 1 dirs))
+        (claude-manager-refresh)
+        (claude-manager-worktrees-test-fire)
+        (should (= 2 (length (claude-manager-worktrees-test-calls 'resolve))))
+        (should (= 0 (length (claude-manager-worktrees-test-calls 'measure))))
+        (dolist (c (claude-manager-worktrees-test-pending 'resolve))
+          (claude-manager-worktrees-test-answer-resolve c "/r/.git"))
+        (claude-manager-worktrees-test-fire)
+        (should (= 1 (length (claude-manager-worktrees-test-calls 'measure))))
+        (should (= 2 (length (claude-manager-worktrees-test-calls 'resolve))))))))
+
+(ert-deftest claude-manager-refresh-returns-while-the-computation-is-still-running ()
+  "T216: `g' returns although the runner still holds its callback; the row says `…'."
+  (claude-manager-core-test-with
+    (claude-manager-worktrees-test-with-runner
+      (let* ((s (claude-manager-worktrees-test-session
+                 (car (claude-manager-commands-test--repo-dirs 1)))))
+        (claude-manager-worktrees-test-prime
+         s "/r/.git" '((100 . "/r/.claude/worktrees/a")))
+        (claude-manager-refresh)
+        (claude-manager-worktrees-test-fire)
+        (should (= 1 (length (claude-manager-worktrees-test-pending 'measure))))
+        (should (plist-get (claude-manager-worktrees-state s) :running))
+        (should (equal "1 100K" (claude-manager-worktrees-cell s)))))))
 
 (provide 'claude-manager-commands-test)
 ;;; claude-manager-commands-test.el ends here
