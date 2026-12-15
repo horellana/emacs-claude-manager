@@ -1181,6 +1181,315 @@ Every global the production code may touch is rebound, so tests do not leak."
       (should (= 2 (length (claude-manager-core-test--starts))))
       (should (= 2 (length (claude-manager-sessions)))))))
 
+;;; Background sessions, local (resume-background-session S1)
+
+(require 'claude-manager-remote-test-helper)
+
+(defvar claude-manager-core--background-stop-wait)
+(defvar claude-manager-core--background-poll)
+(declare-function claude-manager-core--local-agents "claude-manager-core")
+(declare-function claude-manager-core--local-background "claude-manager-core")
+(declare-function claude-manager-core--stop-local-background "claude-manager-core")
+
+(defconst claude-manager-core-test--bg-question
+  "La conversación sigue en segundo plano (51fa75a2). ¿Detenerla y retomarla aquí? ")
+(defconst claude-manager-core-test--bg-refusal
+  "La conversación sigue en segundo plano: ábrela con «claude attach 51fa75a2»")
+(defconst claude-manager-core-test--bg-failure
+  "No se pudo detener la sesión en segundo plano 51fa75a2")
+
+(defun claude-manager-core-test--local-claude ()
+  "The `claude' the code under test finds first (the agents stub inside the macro)."
+  (executable-find "claude"))
+
+(defvar claude-manager-core-test--prompts nil
+  "Prompts given to the stubbed `y-or-n-p', oldest first once the body ends.")
+
+(defmacro claude-manager-core-test--answering (answer &rest body)
+  "Run BODY with `y-or-n-p' returning ANSWER, recording prompts.
+They are in `claude-manager-core-test--prompts' (oldest first) afterwards."
+  (declare (indent 1))
+  `(progn
+     (setq claude-manager-core-test--prompts nil)
+     (unwind-protect
+         (cl-letf (((symbol-function 'y-or-n-p)
+                    (lambda (prompt &rest _)
+                      (push prompt claude-manager-core-test--prompts)
+                      ,answer)))
+           ,@body)
+       (setq claude-manager-core-test--prompts
+             (nreverse claude-manager-core-test--prompts)))))
+
+(defun claude-manager-core-test--bg-session ()
+  "A dead named, tagged session whose conversation runs in background.
+Needs the agents stub installed by the caller."
+  (let* ((s (claude-manager-core-test-create "proj"))
+         (id (claude-manager-session-id s)))
+    (setf (claude-manager-session-claude-session-id s)
+          claude-manager-test-bg-claude-id)
+    (claude-manager-rename id "nombre-bg")
+    (claude-manager-set-tags id '("t1" "t2"))
+    (claude-manager-core-test-die s)
+    (claude-manager-test-agents-install (getenv "HOME") "background-pretty")
+    s))
+
+(ert-deftest claude-manager-core-asks-claude-agents-for-the-active-sessions-without-all ()
+  "T27: the local query returns the stdout of `claude agents --json', nothing else."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let ((home (getenv "HOME")))
+        (claude-manager-test-agents-install home "background-pretty")
+        (let ((out (claude-manager-core--local-agents
+                    (claude-manager-core-test--local-claude))))
+          (should (equal (string-trim out)
+                         (string-trim (claude-manager-test-agents-fixture
+                                       "background-pretty"))))
+          (should (equal "51fa75a2"
+                         (claude-manager-core--local-background
+                          (claude-manager-core-test--local-claude)
+                          claude-manager-test-bg-claude-id))))
+        (should (equal '(("agents" "--json"))
+                       (claude-manager-test-agents-log home)))))))
+
+(ert-deftest claude-manager-core-local-agents-query-gives-nil-when-claude-fails ()
+  "T28: exit 1 (an old claude without `agents') means no background session."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let ((home (getenv "HOME")))
+        (claude-manager-test-agents-install home "background-pretty")
+        (claude-manager-test-agents-flag home "agents-unsupported")
+        (should-not (claude-manager-core--local-agents
+                     (claude-manager-core-test--local-claude)))
+        (should-not (claude-manager-core--local-background
+                     (claude-manager-core-test--local-claude)
+                     claude-manager-test-bg-claude-id))))))
+
+(ert-deftest claude-manager-core-local-agents-query-gives-up-on-a-hung-claude-after-five-seconds ()
+  "T29: a hanging `claude agents' gives nil in about 5 s and leaves no process."
+  :tags '(:integration :slow)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let ((home (getenv "HOME")))
+        (unwind-protect
+            (progn
+              (claude-manager-test-agents-flag home "agents-hang")
+              (let* ((start (float-time))
+                     (out (claude-manager-core--local-agents
+                           (claude-manager-core-test--local-claude)))
+                     (elapsed (- (float-time) start)))
+                (should-not out)
+                (should (>= elapsed 4.5))
+                (should (< elapsed 7))
+                (claude-manager-test-settle 0.5)
+                (should-not (cl-remove-if-not
+                             #'claude-manager-remote-test-process-alive-p
+                             (claude-manager-remote-test--home-pids home)))))
+          (claude-manager-remote-test--cleanup home))))))
+
+(ert-deftest claude-manager-core-local-agents-query-keeps-stderr-out-of-the-json ()
+  "T30: noise on stderr does not break the detection."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let ((home (getenv "HOME")))
+        (claude-manager-test-agents-install home "background-pretty")
+        (claude-manager-test-agents-flag home "agents-stderr")
+        (let ((out (claude-manager-core--local-agents
+                    (claude-manager-core-test--local-claude))))
+          (should-not (string-match-p "noisy" out))
+          (should (equal "51fa75a2"
+                         (claude-manager-core--local-background
+                          (claude-manager-core-test--local-claude)
+                          claude-manager-test-bg-claude-id))))))))
+
+(ert-deftest claude-manager-core-local-agents-query-gives-nil-when-claude-cannot-start ()
+  "T31: a program that does not exist is no error and no background session."
+  (claude-manager-core-test-with
+    (should-not (claude-manager-core--local-agents "/nonexistent/dir/claude"))))
+
+(ert-deftest claude-manager-core-stopping-a-local-background-session-returns-once-it-is-gone ()
+  "T32: `claude stop ID' makes it disappear: no error."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let ((home (getenv "HOME")))
+        (claude-manager-test-agents-install home "background-pretty")
+        (claude-manager-core--stop-local-background
+         (claude-manager-core-test--local-claude)
+         "51fa75a2" claude-manager-test-bg-claude-id)
+        (should (member '("stop" "51fa75a2")
+                        (claude-manager-test-agents-log home)))
+        (should-not (claude-manager-test-agents-listed-p home "51fa75a2"))))))
+
+(ert-deftest claude-manager-core-stopping-a-local-background-session-that-stays-gives-the-failure-error-after-ten-seconds ()
+  "T33: stop ignored: the exact failure user-error after about 10 s."
+  :tags '(:integration :slow)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let ((home (getenv "HOME")))
+        (claude-manager-test-agents-install home "background-pretty")
+        (claude-manager-test-agents-flag home "stop-ignored")
+        (let* ((start (float-time))
+               (err (should-error
+                     (claude-manager-core--stop-local-background
+                      (claude-manager-core-test--local-claude)
+                      "51fa75a2" claude-manager-test-bg-claude-id)
+                     :type 'user-error))
+               (elapsed (- (float-time) start)))
+          (should (equal claude-manager-core-test--bg-failure (cadr err)))
+          (should (>= elapsed 9))
+          (should (< elapsed 12)))))))
+
+(ert-deftest claude-manager-core-stopping-a-local-background-session-is-capped-when-stop-hangs ()
+  "T34: `claude stop' hangs and the session stays: a user-error in under 17 s."
+  :tags '(:integration :slow)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let ((home (getenv "HOME")))
+        (unwind-protect
+            (progn
+              (claude-manager-test-agents-install home "background-pretty")
+              (claude-manager-test-agents-flag home "stop-hang")
+              (let* ((start (float-time))
+                     (err (should-error
+                           (claude-manager-core--stop-local-background
+                            (claude-manager-core-test--local-claude)
+                            "51fa75a2" claude-manager-test-bg-claude-id)
+                           :type 'user-error)))
+                (should (equal claude-manager-core-test--bg-failure (cadr err)))
+                (should (< (- (float-time) start) 17))))
+          (claude-manager-remote-test--cleanup home))))))
+
+(ert-deftest claude-manager-core-a-failing-agents-query-while-waiting-for-the-stop-counts-as-still-running ()
+  "T25L: the entry is gone but `agents' fails: the failure user-error."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let ((home (getenv "HOME"))
+            (claude-manager-core--background-stop-wait 1)
+            (claude-manager-core--background-poll 0.1))
+        (claude-manager-test-agents-write home "[]")
+        (claude-manager-test-agents-flag home "agents-exit" "1")
+        (let ((err (should-error
+                    (claude-manager-core--stop-local-background
+                     (claude-manager-core-test--local-claude)
+                     "51fa75a2" claude-manager-test-bg-claude-id)
+                    :type 'user-error)))
+          (should (equal claude-manager-core-test--bg-failure (cadr err))))))))
+
+(ert-deftest claude-manager-resume-asks-once-when-the-conversation-runs-in-background ()
+  "T35: a single prompt with the short id."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let* ((s (claude-manager-core-test--bg-session)))
+        (claude-manager-core-test--answering t
+          (claude-manager-resume (claude-manager-session-id s)))
+        (should (equal (list claude-manager-core-test--bg-question)
+                       claude-manager-core-test--prompts))))))
+
+(ert-deftest claude-manager-resume-declined-leaves-the-background-session-running-and-the-session-dead ()
+  "T36: no: the refusal user-error, nothing launched or stopped."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let* ((s (claude-manager-core-test--bg-session))
+             (home (getenv "HOME")))
+        (claude-manager-core-test--answering nil
+          (let ((err (should-error (claude-manager-resume
+                                    (claude-manager-session-id s))
+                                  :type 'user-error)))
+            (should (equal claude-manager-core-test--bg-refusal (cadr err)))))
+        (should (= 1 (length (claude-manager-core-test--starts))))
+        (should-not (claude-manager-test-agents-calls-of home "stop"))
+        (should (claude-manager-test-agents-listed-p home "51fa75a2"))
+        (should (eq 'dead (claude-manager-session-state s)))))))
+
+(ert-deftest claude-manager-resume-accepted-stops-the-background-session-before-launching ()
+  "T37: yes: the entry is gone when the host starts; --resume, name, tags, idle."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let* ((s (claude-manager-core-test--bg-session))
+             (home (getenv "HOME"))
+             (listed-at-start nil)
+             (probe (lambda (&rest _)
+                      (push (claude-manager-test-agents-listed-p home "51fa75a2")
+                            listed-at-start))))
+        (advice-add 'claude-manager-host-start :before probe
+                    '((name . cm-test-bg-probe)))
+        (unwind-protect
+            (claude-manager-core-test--answering t
+              (claude-manager-resume (claude-manager-session-id s)))
+          (advice-remove 'claude-manager-host-start 'cm-test-bg-probe))
+        (should (equal '(nil) listed-at-start))
+        (should (= 2 (length (claude-manager-core-test--starts))))
+        (let ((args (plist-get (cadr (claude-manager-core-test--starts)) :args)))
+          (should (equal claude-manager-test-bg-claude-id
+                         (cadr (member "--resume" args))))
+          (should (equal "nombre-bg" (cadr (member "--name" args)))))
+        (should (equal '("t1" "t2") (claude-manager-session-tags s)))
+        (should (eq 'idle (claude-manager-session-state s)))))))
+
+(ert-deftest claude-manager-resume-accepted-but-not-stopped-fails-and-launches-nothing ()
+  "T38: yes, the stop does not take: the failure user-error, still dead."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let* ((s (claude-manager-core-test--bg-session))
+             (home (getenv "HOME"))
+             (claude-manager-core--background-stop-wait 1)
+             (claude-manager-core--background-poll 0.1))
+        (claude-manager-test-agents-flag home "stop-ignored")
+        (claude-manager-core-test--answering t
+          (let ((err (should-error (claude-manager-resume
+                                    (claude-manager-session-id s))
+                                  :type 'user-error)))
+            (should (equal claude-manager-core-test--bg-failure (cadr err)))))
+        (should (= 1 (length (claude-manager-core-test--starts))))
+        (should (eq 'dead (claude-manager-session-state s)))))))
+
+(ert-deftest claude-manager-resume-does-not-ask-when-only-other-conversations-run-in-background ()
+  "T39 (guard): no prompt, the session is resumed as usual."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let ((s (claude-manager-core-test--bg-session)))
+        (claude-manager-test-agents-install (getenv "HOME") "only-others")
+        (claude-manager-core-test--answering t
+          (claude-manager-resume (claude-manager-session-id s)))
+        (should-not claude-manager-core-test--prompts)
+        (should (= 2 (length (claude-manager-core-test--starts))))
+        (should (eq 'idle (claude-manager-session-state s)))))))
+
+(ert-deftest claude-manager-resume-does-not-ask-when-claude-cannot-list-sessions ()
+  "T40 (guard): the default test claude has no `agents': no prompt, resumed."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let* ((s (claude-manager-core-test-create "proj")))
+      (claude-manager-core-test-die s)
+      (claude-manager-core-test--answering t
+        (claude-manager-resume (claude-manager-session-id s)))
+      (should-not claude-manager-core-test--prompts)
+      (should (= 2 (length (claude-manager-core-test--starts))))
+      (should (eq 'idle (claude-manager-session-state s))))))
+
+(ert-deftest claude-manager-resume-of-a-live-session-never-queries-background-sessions ()
+  "T41: a live session is refused as before and `claude agents' is not run."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let* ((s (claude-manager-core-test-create "proj"))
+             (home (getenv "HOME")))
+        (claude-manager-test-agents-install home "background-pretty")
+        (let ((err (should-error (claude-manager-resume
+                                  (claude-manager-session-id s))
+                                :type 'user-error)))
+          (should (string-match-p "not dead" (cadr err))))
+        (should-not (claude-manager-test-agents-log home))))))
+
 ) ; unless claude-manager-core-test--tests-defined
 
 (provide 'claude-manager-core-test)

@@ -1,0 +1,179 @@
+;;; claude-manager-stop-background-script-test.el --- Tests for the stop-background script  -*- lexical-binding: t; -*-
+
+;; T21-T26 of resume-background-session: the script of
+;; `claude-manager-core--stop-background-script' run by the real `dash' and
+;; `bash' against the agents stub (test/bin/claude-agents-stub, reached through
+;; a symlink named `claude') and the real `jq'.  The script runs `claude stop
+;; ID' and then waits up to 10 s until `claude agents --json' no longer lists a
+;; background session of the conversation; a failed or unreadable list counts
+;; as "still there".  Exit 0: gone; exit 1: still there.  A missing shell fails
+;; the test (it never skips): add it to manifest.scm.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'subr-x)
+(require 'claude-manager-test-helper)
+(require 'claude-manager-core nil t)
+
+(declare-function claude-manager-core--stop-background-script "claude-manager-core")
+
+(defconst claude-manager-stop-background-test-cap 25
+  "Seconds after which a shell running the script is killed.")
+
+(defun claude-manager-stop-background-test--shell (name)
+  "Absolute path of shell NAME, or fail the test naming it."
+  (or (executable-find name)
+      (ert-fail (format "%s not found: add it to manifest.scm" name))))
+
+(defun claude-manager-stop-background-test--link-dir (dir-name)
+  "Make a directory named DIR-NAME with `claude' (the stub) and `jq' symlinks.
+Return (CLAUDE . JQ), their absolute paths."
+  (let* ((dir (expand-file-name dir-name (claude-manager-test-make-socket-dir)))
+         (claude (expand-file-name "claude" dir))
+         (jq (expand-file-name "jq" dir)))
+    (make-directory dir t)
+    (make-symbolic-link claude-manager-test-agents-stub claude)
+    (make-symbolic-link (or (executable-find "jq") (ert-fail "jq not found")) jq)
+    (cons claude jq)))
+
+(defun claude-manager-stop-background-test--run (shell script)
+  "Run SCRIPT with SHELL -c, capped; return (EXIT-CODE . SECONDS)."
+  (let* ((start (float-time))
+         (proc (make-process :name "cm-stop-bg" :command (list shell "-c" script)
+                             :connection-type 'pipe :noquery t
+                             :buffer nil :stderr nil))
+         (deadline (+ start claude-manager-stop-background-test-cap)))
+    (while (and (process-live-p proc) (< (float-time) deadline))
+      (accept-process-output proc 0.1))
+    (when (process-live-p proc)
+      (kill-process proc)
+      (while (process-live-p proc) (accept-process-output proc 0.1)))
+    (cons (process-exit-status proc) (- (float-time) start))))
+
+(defun claude-manager-stop-background-test--script (paths &optional short-id)
+  (claude-manager-core--stop-background-script
+   (car paths) (cdr paths)
+   (or short-id claude-manager-test-bg-short-id)
+   claude-manager-test-bg-claude-id))
+
+(defun claude-manager-stop-background-test--listing (&rest entries)
+  (apply #'claude-manager-test-agents-list entries))
+
+(defun claude-manager-stop-background-test--bg-entry (&optional id)
+  (claude-manager-test-agents-entry
+   "background" (or id claude-manager-test-bg-short-id)
+   claude-manager-test-bg-claude-id))
+
+(defmacro claude-manager-stop-background-test-for-each-shell (&rest body)
+  "Run BODY once per shell (dash, bash) with `shell' bound, in a temp HOME."
+  (declare (indent 0))
+  `(dolist (name '("dash" "bash"))
+     (claude-manager-test-with-env
+       (let ((shell (claude-manager-stop-background-test--shell name)))
+         ,@body))))
+
+(ert-deftest claude-manager-stop-background-script-succeeds-at-once-when-the-stop-removes-the-session ()
+  "T21: stops the session and exits 0 as soon as the list no longer has it."
+  :tags '(:integration)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-test-agents-install home "background-pretty")
+    (let* ((paths (claude-manager-stop-background-test--link-dir "bin"))
+           (result (claude-manager-stop-background-test--run
+                    shell (claude-manager-stop-background-test--script paths))))
+      (should (eql 0 (car result)))
+      (should (< (cdr result) 2))
+      (should (member '("stop" "51fa75a2")
+                      (claude-manager-test-agents-log home)))
+      (should-not (claude-manager-test-agents-listed-p home "51fa75a2")))))
+
+(ert-deftest claude-manager-stop-background-script-fails-after-ten-seconds-when-the-session-ignores-the-stop ()
+  "T22: stop ignored: exit 1 after the 10 s wait."
+  :tags '(:integration :slow)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-test-agents-install home "background-pretty")
+    (claude-manager-test-agents-flag home "stop-ignored")
+    (let* ((paths (claude-manager-stop-background-test--link-dir "bin"))
+           (result (claude-manager-stop-background-test--run
+                    shell (claude-manager-stop-background-test--script paths))))
+      (should (eql 1 (car result)))
+      (should (>= (cdr result) 8))
+      (should (< (cdr result) 15))
+      (should (claude-manager-test-agents-listed-p home "51fa75a2")))))
+
+(ert-deftest claude-manager-stop-background-script-ignores-other-background-sessions-still-listed ()
+  "T23: another conversation keeps running in background: still exit 0."
+  :tags '(:integration)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-test-agents-write
+     home (claude-manager-stop-background-test--listing
+           (claude-manager-test-agents-entry
+            "background" "aaaa1111" "99999999-aaaa-4bbb-8ccc-dddddddddddd")
+           (claude-manager-stop-background-test--bg-entry)))
+    (let* ((paths (claude-manager-stop-background-test--link-dir "bin"))
+           (result (claude-manager-stop-background-test--run
+                    shell (claude-manager-stop-background-test--script paths))))
+      (should (eql 0 (car result)))
+      (should (< (cdr result) 2))
+      (should (claude-manager-test-agents-listed-p home "aaaa1111")))))
+
+(ert-deftest claude-manager-stop-background-script-ignores-an-interactive-session-of-the-same-conversation ()
+  "T24: an interactive entry with the same sessionId does not count: exit 0."
+  :tags '(:integration)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-test-agents-write
+     home (claude-manager-stop-background-test--listing
+           (claude-manager-test-agents-entry
+            "interactive" "0c3d9e11" claude-manager-test-bg-claude-id "idle" 4242)
+           (claude-manager-stop-background-test--bg-entry)))
+    (let* ((paths (claude-manager-stop-background-test--link-dir "bin"))
+           (result (claude-manager-stop-background-test--run
+                    shell (claude-manager-stop-background-test--script paths))))
+      (should (eql 0 (car result)))
+      (should (< (cdr result) 2))
+      (should (claude-manager-test-agents-listed-p home "0c3d9e11"))
+      (should-not (claude-manager-test-agents-listed-p home "51fa75a2")))))
+
+(ert-deftest claude-manager-stop-background-script-counts-a-failing-agents-query-as-still-running ()
+  "T25: the session is gone from the list but `agents' fails: exit 1 after 10 s."
+  :tags '(:integration :slow)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-test-agents-write home "[]")
+    (claude-manager-test-agents-flag home "agents-exit" "1")
+    (let* ((paths (claude-manager-stop-background-test--link-dir "bin"))
+           (result (claude-manager-stop-background-test--run
+                    shell (claude-manager-stop-background-test--script paths))))
+      (should (eql 1 (car result)))
+      (should (>= (cdr result) 8))
+      (should (< (cdr result) 15)))))
+
+(ert-deftest claude-manager-stop-background-script-counts-an-unreadable-agents-list-as-still-running ()
+  "T25: `agents' exits 0 with text that is not JSON: exit 1 after 10 s."
+  :tags '(:integration :slow)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-test-agents-write home "this is not JSON")
+    (let* ((paths (claude-manager-stop-background-test--link-dir "bin"))
+           (result (claude-manager-stop-background-test--run
+                    shell (claude-manager-stop-background-test--script paths))))
+      (should (eql 1 (car result)))
+      (should (>= (cdr result) 8))
+      (should (< (cdr result) 15)))))
+
+(ert-deftest claude-manager-stop-background-script-quotes-program-paths-with-spaces-and-quotes ()
+  "T26: claude and jq under a directory with spaces and single quotes work."
+  :tags '(:integration)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-test-agents-install home "background-pretty")
+    (let* ((paths (claude-manager-stop-background-test--link-dir
+                   "dir with 'quotes' and $x"))
+           (result (claude-manager-stop-background-test--run
+                    shell (claude-manager-stop-background-test--script paths))))
+      (should (string-match-p "'" (car paths)))
+      (should (eql 0 (car result)))
+      (should (member '("stop" "51fa75a2")
+                      (claude-manager-test-agents-log home)))
+      (should-not (claude-manager-test-agents-listed-p home "51fa75a2")))))
+
+(provide 'claude-manager-stop-background-script-test)
+;;; claude-manager-stop-background-script-test.el ends here
