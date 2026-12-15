@@ -76,7 +76,7 @@
 
 ## 5. Verificación integral
 
-- [ ] 5.1 Correr `make compile && make lint && make test` bajo `guix shell --pure -m manifest.scm`. Verificar que no hay fallos y que no aparecen skips fuera de `.github/ci-allowed-skips` (con `check-skips`).
+- [x] 5.1 Correr `make compile && make lint && make test` bajo `guix shell --pure -m manifest.scm`. Verificar que no hay fallos y que no aparecen skips fuera de `.github/ci-allowed-skips` (con `check-skips`).
 - [ ] 5.2 Prueba manual en el Emacs del usuario:
   - una sesión local con `claude --worktree` muestra `1 <tamaño>*`;
   - otra sesión del mismo repo muestra el mismo valor sin `*`;
