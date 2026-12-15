@@ -758,4 +758,20 @@ Either may be nil.  The body is attachment lines, generated here."
                         quoted))
                command)))))
 
+(ert-deftest claude-manager-remote-read-transcript-keeps-the-title-when-the-filtered-output-reaches-2-mib ()
+  "200 large main lines (over 2 MiB together) must not push the title out."
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let* ((pad (concat "{\"pad\":\"" (make-string 12000 ?x) "\","))
+           (big (lambda (n)
+                  (concat pad (substring (claude-manager-test-main-line n) 1))))
+           (r (claude-manager-remote-preflight-test--read-all
+               (claude-manager-remote-preflight-test--put
+                "big-filtered.jsonl"
+                (concat (mapconcat big (number-sequence 1 250) "")
+                        (claude-manager-test-title-line "Con salida grande"))))))
+      (should (= 1 (car r)))
+      (should (equal "Con salida grande" (plist-get (cdr r) :title)))
+      (should (equal 250 (claude-manager-remote-preflight-test--tokens r))))))
+
 ;;; claude-manager-remote-preflight-test.el ends here
