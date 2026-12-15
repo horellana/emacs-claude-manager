@@ -1249,7 +1249,8 @@ Needs the agents stub installed by the caller."
                          (claude-manager-core--local-background
                           (claude-manager-core-test--local-claude)
                           claude-manager-test-bg-claude-id))))
-        (should (equal '(("agents" "--json"))
+        ;; One query for `--local-agents', one for `--local-background'.
+        (should (equal '(("agents" "--json") ("agents" "--json"))
                        (claude-manager-test-agents-log home)))))))
 
 (ert-deftest claude-manager-core-local-agents-query-gives-nil-when-claude-fails ()
