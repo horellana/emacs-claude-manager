@@ -214,5 +214,73 @@ PAYLOAD is a JSON string or an alist with symbol keys."
   "Return the BASE64 payload for fixture NAME."
   (claude-manager-test-encode-payload (claude-manager-test-fixture name session-id)))
 
+;;; Synthetic transcripts for the 2 MiB window (add-panel-columns, D5)
+;;
+;; Content is generated inside each test; nothing >= 2 MiB is committed.
+
+(defconst claude-manager-test-transcript-window 2097152
+  "Bytes read from the end of a transcript (2 MiB), pinned as a literal.")
+
+(defun claude-manager-test-utf8-bytes (text)
+  "Number of bytes of TEXT once written as UTF-8."
+  (length (encode-coding-string text 'utf-8)))
+
+(defun claude-manager-test-attachment-line (n)
+  "An `attachment' transcript line of exactly N ASCII bytes, newline included."
+  (let* ((head "{\"type\":\"attachment\",\"attachment\":{\"type\":\"file\",\"content\":\"")
+         (tail "\"}}\n")
+         (fill (- n (length head) (length tail))))
+    (cl-assert (>= fill 0))
+    (concat head (make-string fill ?x) tail)))
+
+(defun claude-manager-test-attachments (total)
+  "Attachment lines whose sizes add up to exactly TOTAL bytes (TOTAL >= 100)."
+  (let* ((chunk 100000)
+         (n (/ total chunk))
+         (rest (% total chunk))
+         (sizes (make-list n chunk)))
+    (cond ((zerop n) (setq sizes (list rest)))
+          ((< rest 100) (setcar sizes (+ chunk rest)))
+          (t (setq sizes (cons rest sizes))))
+    (mapconcat #'claude-manager-test-attachment-line sizes "")))
+
+(defun claude-manager-test-main-line (tokens)
+  "A main-chain assistant line whose context is TOKENS input tokens."
+  (format "{\"type\":\"assistant\",\"isSidechain\":false,\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":%d}}}\n"
+          tokens))
+
+(defun claude-manager-test-title-line (title)
+  "An `ai-title' transcript line."
+  (format "{\"type\":\"ai-title\",\"aiTitle\":%s}\n" (json-serialize title)))
+
+(defun claude-manager-test-progress-line (tokens)
+  "A subagent `progress' line: top-level type progress, nested assistant usage."
+  (format "{\"type\":\"progress\",\"data\":{\"message\":{\"type\":\"assistant\",\"isSidechain\":false,\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":%d}}}}}\n"
+          tokens))
+
+(defun claude-manager-test-straddling-transcript (tokens offset middle)
+  "Transcript text whose first line straddles the start of the 2 MiB window.
+The first line is a main assistant line (TOKENS) with a pad of 1000 three-byte
+characters before its \"type\".  MIDDLE (ASCII) follows, then attachments, so
+that the window starts inside the pad, OFFSET bytes past a character boundary
+\(0 to 2; 1 and 2 cut a character in half).  Total length is over 2 MiB."
+  (let* ((suffix (format ",\"type\":\"assistant\",\"isSidechain\":false,\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":%d}}}\n"
+                         tokens))
+         (line (concat "{\"pad\":\"" (make-string 1000 ?日) "\"" suffix))
+         ;; Bytes of the line from the cut to its end: 1500 + OFFSET of pad,
+         ;; then the closing quote and SUFFIX.
+         (cut-to-end (+ (+ 1500 offset) 1 (length suffix)))
+         (after (- claude-manager-test-transcript-window cut-to-end)))
+    (concat line middle
+            (claude-manager-test-attachments
+             (- after (claude-manager-test-utf8-bytes middle))))))
+
+(defun claude-manager-test-write-transcript (file text)
+  "Write TEXT to FILE as UTF-8, creating its directory; return FILE."
+  (make-directory (file-name-directory file) t)
+  (let ((coding-system-for-write 'utf-8-unix))
+    (write-region text nil file nil 'silent))
+  file)
+
 (provide 'claude-manager-test-helper)
 ;;; claude-manager-test-helper.el ends here

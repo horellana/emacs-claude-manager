@@ -1004,6 +1004,32 @@ Return the message."
       (should (equal "25%" (nth 6 (claude-manager-core-test-row id))))
       (should (= 1 (length (claude-manager-remote-core-test--tail-calls)))))))
 
+(ert-deftest claude-manager-stop-on-a-remote-session-finds-the-context-behind-large-attachments ()
+  "A Stop reads title and context with one ssh call although attachments follow the reply."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (claude-manager-remote-core-test-boot)
+    (let* ((s (claude-manager-remote-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (path (claude-manager-test-write-transcript
+                  (claude-manager-remote-test-file "att.jsonl")
+                  (concat (claude-manager-test-title-line "Remoto")
+                          (claude-manager-test-main-line 50000)
+                          (claude-manager-test-attachments 100000)
+                          (claude-manager-test-attachments 20000)))))
+      (should (claude-manager-remote-core-test-wait-ready))
+      (claude-manager-remote-core-test-event s "Stop" path)
+      (should (claude-manager-test-wait-until
+               (lambda ()
+                 (claude-manager-core-test-flush 1)
+                 (claude-manager-session-context s))
+               10))
+      (claude-manager-core-test-flush 3)
+      (claude-manager-test-settle 0.3)
+      (should (equal 25 (claude-manager-session-context s)))
+      (should (equal "25%" (nth 6 (claude-manager-core-test-row id))))
+      (should (= 1 (length (claude-manager-remote-core-test--tail-calls)))))))
+
 (ert-deftest claude-manager-an-ssh-failure-while-reading-usage-keeps-the-last-context ()
   "T68: ssh answers 255: the context stays at 40 and the row renders."
   :tags '(:integration)

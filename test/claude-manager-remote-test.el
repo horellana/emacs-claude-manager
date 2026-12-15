@@ -61,10 +61,13 @@
 ;;     nil afterwards, for unknown nonces and for nonces without password.
 ;;
 ;;   (claude-manager-remote--read-transcript REMOTE TRANSCRIPT-PATH CALLBACK)
-;;     Starts an asynchronous `ssh ... HOST -- tail -c 65536 PATH' and
-;;     returns at once.  CALLBACK is called exactly once, on the main thread,
-;;     with the plist (:title :usage) of the transcript or nil (no title, missing file, ssh
-;;     failure, or the process killed after 15 s).
+;;     Starts ONE asynchronous `ssh ... HOST -- CMD' and returns at once.
+;;     CMD filters the last 2 MiB of PATH on the host, one pipeline per type:
+;;       tail -c 2097152 PATH | LC_ALL=C grep -a '"type":"ai-title"' | tail -n 1
+;;       tail -c 2097152 PATH | LC_ALL=C grep -a '"type":"assistant"' | tail -n 200
+;;     CALLBACK is called exactly once, on the main thread, with the plist
+;;     (:title :usage) of the transcript or nil (ssh failure, or the process
+;;     killed after 15 s); a missing file may give (:title nil :usage nil).
 
 ;;; Code:
 
@@ -293,5 +296,35 @@
                               :tokens)))
     (should-not (plist-get (claude-manager-remote--transcript-from-output only-first)
                            :usage))))
+
+;; Output of the remote filter (grep): only the matching lines, in any order,
+;; possibly with noise from the remote shell, and with a first line that may
+;; be the cut tail of a line (invalid JSON).
+
+(defconst claude-manager-remote-test--cut-tail
+  ;; Raw bytes: the end of a 3-byte character, then what is left of an
+  ;; assistant line whose usage (999) must never count.
+  (concat "\245\246\",\"type\":\"assistant\",\"isSidechain\":false,"
+          "\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":999}}}\n"))
+
+(ert-deftest claude-manager-remote-transcript-from-output-ignores-a-cut-first-line-of-filtered-output ()
+  (let ((output (concat claude-manager-remote-test--cut-tail
+                        (claude-manager-test-main-line 111))))
+    (should (equal 111 (plist-get (plist-get (claude-manager-remote--transcript-from-output
+                                              output)
+                                             :usage)
+                                  :tokens))))
+  (should-not (plist-get (claude-manager-remote--transcript-from-output
+                          claude-manager-remote-test--cut-tail)
+                         :usage)))
+
+(ert-deftest claude-manager-remote-transcript-from-output-tolerates-noise-lines ()
+  (let* ((output (concat "grep: (standard input): binary file matches\n"
+                         "Welcome to testhost, last login: yesterday\n"
+                         (claude-manager-test-title-line "Con ruido")
+                         (claude-manager-test-main-line 50000)))
+         (r (claude-manager-remote--transcript-from-output output)))
+    (should (equal "Con ruido" (plist-get r :title)))
+    (should (equal 50000 (plist-get (plist-get r :usage) :tokens)))))
 
 ;;; claude-manager-remote-test.el ends here

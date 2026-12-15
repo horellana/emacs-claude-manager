@@ -182,30 +182,34 @@
     (should-not (claude-manager-naming-test--title
                  (claude-manager-naming-test--dir "adir")))))
 
-(ert-deftest claude-manager-naming-title-only-near-start-of-large-file-is-nil ()
+(ert-deftest claude-manager-naming-title-only-before-the-2-mib-window-is-nil ()
   (claude-manager-test-with-env
-    (let* ((filler (concat (make-string 200 ?x) "\n"))
-           (text (concat (claude-manager-naming-test--title-line "Viejo")
-                         (apply #'concat
-                                (make-list 600 filler)))))
-      (should (> (string-bytes text) (* 100 1024)))
+    (let ((text (concat (claude-manager-test-title-line "Viejo")
+                        (claude-manager-test-attachments 2200000))))
+      (should (> (string-bytes text) claude-manager-test-transcript-window))
       (should-not (claude-manager-naming-test--title
                    (claude-manager-naming-test--tmpfile text))))))
 
 (ert-deftest claude-manager-naming-title-in-tail-found-despite-mid-line-multibyte-window ()
   (claude-manager-test-with-env
-    ;; Lines of 3-byte chars: the 64 KiB window starts inside a line and,
+    ;; Lines of 3-byte chars: the 2 MiB window starts inside a line and,
     ;; depending on alignment, inside a character.
-    (dolist (pad '("" "a" "ab"))
-      (let* ((filler (concat pad (make-string 997 ?日) "\n"))
-             (text (concat (claude-manager-naming-test--title-line "Viejo")
-                           (apply #'concat (make-list 60 filler))
-                           (claude-manager-naming-test--title-line "Reciente")
-                           (apply #'concat (make-list 5 filler)))))
-        (should (> (string-bytes text) (* 100 1024)))
-        (should (equal "Reciente"
-                       (claude-manager-naming-test--title
-                        (claude-manager-naming-test--tmpfile text))))))))
+    (let (mid-char)
+      (dolist (pad '("" "a" "ab"))
+        (let* ((filler (concat pad (make-string 997 ?日) "\n"))
+               (text (concat (claude-manager-test-title-line "Viejo")
+                             (apply #'concat (make-list 750 filler))
+                             (claude-manager-test-title-line "Reciente")
+                             (apply #'concat (make-list 5 filler))))
+               (bytes (encode-coding-string text 'utf-8))
+               (start (- (length bytes) claude-manager-test-transcript-window)))
+          (should (> start 0))
+          (when (= #x80 (logand (aref bytes start) #xC0)) (setq mid-char t))
+          (should (equal "Reciente"
+                         (claude-manager-naming-test--title
+                          (claude-manager-naming-test--tmpfile text))))))
+      ;; At least one alignment really cut a character in half.
+      (should mid-char))))
 
 (ert-deftest claude-manager-naming-title-with-non-ascii-is-decoded ()
   (should (equal "Diseño de estados 日本"
@@ -262,12 +266,85 @@
 
 (ert-deftest claude-manager-naming-reader-usage-before-the-tail-window-is-not-found ()
   (claude-manager-test-with-env
-    (let* ((filler (concat (make-string 200 ?x) "\n"))
-           (text (concat (claude-manager-naming-test--usage-line 1000 0 0)
-                         (apply #'concat (make-list 600 filler)))))
-      (should (> (string-bytes text) (* 100 1024)))
+    (let ((text (concat (claude-manager-test-main-line 1000)
+                        (claude-manager-test-attachments 2200000))))
+      (should (> (string-bytes text) claude-manager-test-transcript-window))
       (should-not (claude-manager-naming-test--usage
                    (claude-manager-naming-test--tmpfile text))))))
+
+(defun claude-manager-naming-test--tokens (text)
+  "Main usage tokens the reader finds in a transcript with TEXT, or nil."
+  (plist-get (claude-manager-naming-test--usage
+              (claude-manager-naming-test--tmpfile text))
+             :tokens))
+
+(ert-deftest claude-manager-naming-reader-finds-usage-behind-a-large-attachment-after-the-reply ()
+  (claude-manager-test-with-env
+    (let* ((text (concat (claude-manager-test-title-line "Con adjuntos")
+                         (claude-manager-test-main-line 50000)
+                         (claude-manager-test-attachments 100000)
+                         (claude-manager-test-attachments 20000)))
+           (r (claude-manager-naming-read-transcript
+               (claude-manager-naming-test--tmpfile text))))
+      (should (equal 50000 (plist-get (plist-get r :usage) :tokens)))
+      (should (equal "Con adjuntos" (plist-get r :title))))))
+
+(ert-deftest claude-manager-naming-reader-never-uses-the-line-cut-by-the-window-start ()
+  (claude-manager-test-with-env
+    (dolist (offset '(0 1 2))
+      ;; Only the cut line has usage: nothing is found.
+      (should-not (claude-manager-naming-test--tokens
+                   (claude-manager-test-straddling-transcript 999 offset "")))
+      ;; A later main line wins.
+      (should (equal 111 (claude-manager-naming-test--tokens
+                      (claude-manager-test-straddling-transcript
+                       999 offset (claude-manager-test-main-line 111))))))))
+
+(ert-deftest claude-manager-naming-reader-finds-a-line-two-bytes-after-the-window-start ()
+  (claude-manager-test-with-env
+    (let* ((first-lines (concat "x\n" (claude-manager-test-main-line 111)))
+           (text (concat "zzzz" first-lines
+                         (claude-manager-test-attachments
+                          (- claude-manager-test-transcript-window
+                             (string-bytes first-lines))))))
+      (should (= (+ 4 claude-manager-test-transcript-window) (string-bytes text)))
+      (should (equal 111 (claude-manager-naming-test--tokens text))))))
+
+(ert-deftest claude-manager-naming-reader-finds-a-line-right-after-a-window-that-starts-on-a-newline ()
+  (claude-manager-test-with-env
+    (let* ((first-lines (concat "\n" (claude-manager-test-main-line 111)))
+           (text (concat "zzzz" first-lines
+                         (claude-manager-test-attachments
+                          (- claude-manager-test-transcript-window
+                             (string-bytes first-lines))))))
+      (should (= (+ 4 claude-manager-test-transcript-window) (string-bytes text)))
+      (should (equal 111 (claude-manager-naming-test--tokens text))))))
+
+(ert-deftest claude-manager-naming-reader-ignores-nested-assistant-text-in-other-entries ()
+  (claude-manager-test-with-env
+    (let ((text (concat (claude-manager-test-main-line 111)
+                        (claude-manager-test-progress-line 7777)
+                        "{\"type\":\"attachment\",\"content\":\"\\\"type\\\":\\\"assistant\\\"\"}\n"
+                        (claude-manager-test-attachments 100000))))
+      (should (equal 111 (claude-manager-naming-test--tokens text))))))
+
+(ert-deftest claude-manager-naming-reader-keeps-title-and-last-usage-among-many-entries ()
+  (claude-manager-test-with-env
+    (let* ((mains (mapconcat #'claude-manager-test-main-line
+                             (number-sequence 1 100) ""))
+           (attachment (claude-manager-test-attachments 100000))
+           (before (claude-manager-naming-read-transcript
+                    (claude-manager-naming-test--tmpfile
+                     (concat (claude-manager-test-title-line "Antes")
+                             mains attachment))))
+           (after (claude-manager-naming-read-transcript
+                   (claude-manager-naming-test--tmpfile
+                    (concat mains (claude-manager-test-title-line "Despues")
+                            attachment)))))
+      (should (equal "Antes" (plist-get before :title)))
+      (should (equal 100 (plist-get (plist-get before :usage) :tokens)))
+      (should (equal "Despues" (plist-get after :title)))
+      (should (equal 100 (plist-get (plist-get after :usage) :tokens))))))
 
 (ert-deftest claude-manager-naming-reader-treats-missing-is-sidechain-as-main ()
   (claude-manager-test-with-env

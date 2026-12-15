@@ -505,6 +505,21 @@ Every global the production code may touch is rebound, so tests do not leak."
       (should (equal "25%" (nth 6 (claude-manager-core-test-row id))))
       (should (equal "Titulo con uso" (claude-manager-session-title s))))))
 
+(ert-deftest claude-manager-core-stop-finds-the-context-behind-a-large-attachment-after-the-reply ()
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (path (claude-manager-test-write-transcript
+                  (expand-file-name "att.jsonl" claude-manager-test-root)
+                  (concat (claude-manager-test-main-line 50000)
+                          (claude-manager-test-attachments 100000)))))
+      (claude-manager-core-test--stop s path)
+      (should (equal 25 (claude-manager-session-context s)))
+      (should (equal "25%" (nth 6 (claude-manager-core-test-row id)))))))
+
 (ert-deftest claude-manager-core-tool-from-the-hook-shows-in-the-row-after-one-flush ()
   :tags '(:integration)
   (claude-manager-core-test-with
