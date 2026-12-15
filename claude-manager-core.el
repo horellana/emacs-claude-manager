@@ -335,17 +335,23 @@ after.  PASSWORD, when non-nil, is handed to the remote once, by nonce."
     (claude-manager-events-schedule-redraw)
     session))
 
+(defun claude-manager-core--end-orphan-script (pgid)
+  "Return the shell script that ends the process group PGID.
+It sends TERM, waits up to 10 seconds and exits 1 if the group is still
+there.  The negative pid is given without `--': dash rejects that form."
+  (format (concat "kill -TERM -%d 2>/dev/null\n"
+                  "i=0\n"
+                  "while kill -0 -%d 2>/dev/null && [ $i -lt 50 ]; do\n"
+                  "  sleep 0.2; i=$((i + 1))\n"
+                  "done\n"
+                  "if kill -0 -%d 2>/dev/null; then exit 1; fi\n"
+                  "exit 0")
+          pgid pgid pgid))
+
 (defun claude-manager-core--end-orphan (remote pgid)
   "End the process group PGID on REMOTE: TERM, then wait up to 10 seconds.
 Signal a `user-error' if it is still there; the call is capped at 15 seconds."
-  (let* ((script (format (concat "kill -TERM -- -%d 2>/dev/null\n"
-                                 "i=0\n"
-                                 "while kill -0 -- -%d 2>/dev/null && [ $i -lt 50 ]; do\n"
-                                 "  sleep 0.2; i=$((i + 1))\n"
-                                 "done\n"
-                                 "if kill -0 -- -%d 2>/dev/null; then exit 1; fi\n"
-                                 "exit 0")
-                         pgid pgid pgid))
+  (let* ((script (claude-manager-core--end-orphan-script pgid))
          (result (let ((claude-manager-remote--preflight-timeout 15))
                    (claude-manager-remote--run
                     remote (claude-manager-remote--login-command script)))))
