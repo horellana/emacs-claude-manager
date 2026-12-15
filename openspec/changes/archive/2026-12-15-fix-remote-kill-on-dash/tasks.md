@@ -13,7 +13,7 @@
 
 ## 2. Integración
 
-- [ ] 2.1 Abrir el PR hacia `dev`. Tras el merge, integrar `dev` en `ci/add-github-ci` y confirmar que `test (31.1)` del PR #19 queda en verde, con T100 y T101 pasando en el runner de Ubuntu.
+- [x] 2.1 Abrir el PR hacia `dev`. Tras el merge, integrar `dev` en `ci/add-github-ci` y confirmar que `test (31.1)` del PR #19 queda en verde, con T100 y T101 pasando en el runner de Ubuntu.
 
 ## Workflow follow-up
 
