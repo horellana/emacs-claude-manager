@@ -471,13 +471,13 @@
 ;;; Asynchronous title read (6.1)
 
 (defun claude-manager-remote-preflight-test--read-title (path &optional timeout)
-  "Run `--read-title' on remote PATH; wait up to TIMEOUT s for the callback.
+  "Run `--read-transcript' on remote PATH; wait up to TIMEOUT s for the callback.
 Return the list of callback invocations, each a one-element list (TITLE)."
   (let (results)
-    (claude-manager-remote--read-title
+    (claude-manager-remote--read-transcript
      (claude-manager-remote-preflight-test--remote "/")
      path
-     (lambda (title) (push (list title) results)))
+     (lambda (r) (push (list (plist-get r :title)) results)))
     (claude-manager-test-wait-until (lambda () results) (or timeout 10))
     (claude-manager-test-settle 0.3)
     results))
@@ -491,7 +491,7 @@ Return the list of callback invocations, each a one-element list (TITLE)."
                dest t)
     dest))
 
-(ert-deftest claude-manager-remote-read-title-returns-the-title-of-a-transcript ()
+(ert-deftest claude-manager-remote-read-transcript-title-returns-the-title-of-a-transcript ()
   :tags '(:integration)
   (claude-manager-remote-test-with
     (let ((r (claude-manager-remote-preflight-test--read-title
@@ -500,7 +500,7 @@ Return the list of callback invocations, each a one-element list (TITLE)."
       (should (= 1 (length r)))
       (should (stringp (caar r))))))
 
-(ert-deftest claude-manager-remote-read-title-returns-the-last-title ()
+(ert-deftest claude-manager-remote-read-transcript-title-returns-the-last-title ()
   :tags '(:integration)
   (claude-manager-remote-test-with
     (should (equal (claude-manager-remote-preflight-test--read-title
@@ -508,7 +508,7 @@ Return the list of callback invocations, each a one-element list (TITLE)."
                      "several-titles.jsonl"))
                    '(("Titulo final"))))))
 
-(ert-deftest claude-manager-remote-read-title-decodes-non-ascii-titles ()
+(ert-deftest claude-manager-remote-read-transcript-title-decodes-non-ascii-titles ()
   :tags '(:integration)
   (claude-manager-remote-test-with
     (should (equal (claude-manager-remote-preflight-test--read-title
@@ -516,7 +516,7 @@ Return the list of callback invocations, each a one-element list (TITLE)."
                      "non-ascii-title.jsonl"))
                    '(("Diseño de estados 日本"))))))
 
-(ert-deftest claude-manager-remote-read-title-calls-back-with-nil-when-there-is-no-title ()
+(ert-deftest claude-manager-remote-read-transcript-title-calls-back-with-nil-when-there-is-no-title ()
   :tags '(:integration)
   (claude-manager-remote-test-with
     (should (equal (claude-manager-remote-preflight-test--read-title
@@ -524,14 +524,14 @@ Return the list of callback invocations, each a one-element list (TITLE)."
                      "no-title.jsonl"))
                    '((nil))))))
 
-(ert-deftest claude-manager-remote-read-title-calls-back-with-nil-when-the-file-is-missing ()
+(ert-deftest claude-manager-remote-read-transcript-title-calls-back-with-nil-when-the-file-is-missing ()
   :tags '(:integration)
   (claude-manager-remote-test-with
     (should (equal (claude-manager-remote-preflight-test--read-title
                     (claude-manager-remote-test-file "no-existe.jsonl"))
                    '((nil))))))
 
-(ert-deftest claude-manager-remote-read-title-calls-back-with-nil-when-ssh-fails ()
+(ert-deftest claude-manager-remote-read-transcript-title-calls-back-with-nil-when-ssh-fails ()
   :tags '(:integration)
   (claude-manager-remote-test-with :env '("SSH_STUB_EXIT=255")
     (should (equal (claude-manager-remote-preflight-test--read-title
@@ -539,39 +539,39 @@ Return the list of callback invocations, each a one-element list (TITLE)."
                      "single-title.jsonl"))
                    '((nil))))))
 
-(ert-deftest claude-manager-remote-read-title-returns-without-waiting-for-a-slow-host ()
+(ert-deftest claude-manager-remote-read-transcript-title-returns-without-waiting-for-a-slow-host ()
   :tags '(:integration)
   (claude-manager-remote-test-with :env '("SSH_STUB_SLEEP=5")
     (let* (results
            (path (claude-manager-remote-preflight-test--install-transcript
                   "single-title.jsonl"))
            (start (float-time)))
-      (claude-manager-remote--read-title
+      (claude-manager-remote--read-transcript
        (claude-manager-remote-preflight-test--remote "/") path
-       (lambda (title) (push (list title) results)))
+       (lambda (r) (push (list (plist-get r :title)) results)))
       (should (< (- (float-time) start) 0.05))
       (should (null results))
       ;; Let it finish so no stub outlives the test.
       (claude-manager-test-wait-until (lambda () results) 9)
       (should (equal results '((nil)))))))
 
-(ert-deftest claude-manager-remote-read-title-kills-an-unresponsive-ssh-and-calls-back-once-with-nil ()
+(ert-deftest claude-manager-remote-read-transcript-title-kills-an-unresponsive-ssh-and-calls-back-once-with-nil ()
   :tags '(:integration :slow)
   (claude-manager-remote-test-with :env '("SSH_STUB_SLEEP=25")
     (let* (results
            (path (claude-manager-remote-preflight-test--install-transcript
                   "single-title.jsonl"))
            (start (float-time)))
-      (claude-manager-remote--read-title
+      (claude-manager-remote--read-transcript
        (claude-manager-remote-preflight-test--remote "/") path
-       (lambda (title) (push (list title) results)))
+       (lambda (r) (push (list (plist-get r :title)) results)))
       (should (claude-manager-test-wait-until (lambda () results) 20))
       (should (< (- (float-time) start) 16))
       (claude-manager-test-settle 1.0)
       (should (equal results '((nil))))
       (should-not (claude-manager-remote-preflight-test--stub-pids)))))
 
-(ert-deftest claude-manager-remote-read-title-handles-odd-paths-in-batch-mode-without-tramp ()
+(ert-deftest claude-manager-remote-read-transcript-title-handles-odd-paths-in-batch-mode-without-tramp ()
   :tags '(:integration)
   (claude-manager-remote-test-with
     (let ((path (claude-manager-remote-preflight-test--install-transcript
@@ -584,22 +584,18 @@ Return the list of callback invocations, each a one-element list (TITLE)."
         (should (member "testhost" argv)))
       (should (null (tramp-list-connections))))))
 
-(defun claude-manager-remote-preflight-test--filler-line ()
-  (concat "{\"type\":\"user\",\"message\":{\"content\":\""
-          (make-string 900 ?x) "\"}}\n"))
-
 (defun claude-manager-remote-preflight-test--write-big-transcript (path first last)
-  "Write a >130 KB transcript to PATH with title FIRST at the top, LAST at the end.
-Either may be nil."
+  "Write a transcript over 2 MiB to PATH with title FIRST at the top, LAST at the end.
+Either may be nil.  The body is attachment lines, generated here."
   (with-temp-file path
     (when first
       (insert (format "{\"type\":\"ai-title\",\"aiTitle\":\"%s\"}\n" first)))
-    (dotimes (_ 150)
-      (insert (claude-manager-remote-preflight-test--filler-line)))
+    (dotimes (_ 22)
+      (insert (claude-manager-test-attachment-line 100000)))
     (when last
       (insert (format "{\"type\":\"ai-title\",\"aiTitle\":\"%s\"}\n" last)))))
 
-(ert-deftest claude-manager-remote-read-title-finds-a-title-in-the-tail-of-a-big-transcript ()
+(ert-deftest claude-manager-remote-read-transcript-title-finds-a-title-in-the-tail-of-a-big-transcript ()
   :tags '(:integration)
   (claude-manager-remote-test-with
     (let ((path (claude-manager-remote-test-file "big.jsonl")))
@@ -608,13 +604,174 @@ Either may be nil."
       (should (equal (claude-manager-remote-preflight-test--read-title path)
                      '(("Nuevo")))))))
 
-(ert-deftest claude-manager-remote-read-title-reads-only-the-tail-of-a-big-transcript ()
+(ert-deftest claude-manager-remote-read-transcript-title-reads-only-the-last-2-mib-of-a-big-transcript ()
+  "A title only at the top of a transcript over 2 MiB, and a usage only there, are not found."
   :tags '(:integration)
   (claude-manager-remote-test-with
     (let ((path (claude-manager-remote-test-file "big.jsonl")))
       (claude-manager-remote-preflight-test--write-big-transcript
        path "Solo al principio" nil)
+      (should (> (file-attribute-size (file-attributes path))
+                 claude-manager-test-transcript-window))
       (should (equal (claude-manager-remote-preflight-test--read-title path)
-                     '((nil)))))))
+                     '((nil)))))
+    (let ((path (claude-manager-remote-test-file "big-usage.jsonl")))
+      (claude-manager-test-write-transcript
+       path (concat (claude-manager-test-main-line 1000)
+                    (claude-manager-test-attachments 2200000)))
+      (should (> (file-attribute-size (file-attributes path))
+                 claude-manager-test-transcript-window))
+      (let ((r (claude-manager-remote-preflight-test--read-usage path)))
+        (should (= 1 (car r)))
+        (should-not (cdr r))))))
+
+(defun claude-manager-remote-preflight-test--read-usage (path)
+  "Run `--read-transcript' on remote PATH; return (CALLS . USAGE-PLIST-or-nil)."
+  (let (results)
+    (claude-manager-remote--read-transcript
+     (claude-manager-remote-preflight-test--remote "/") path
+     (lambda (r) (push (list (plist-get r :usage)) results)))
+    (claude-manager-test-wait-until (lambda () results) 10)
+    (claude-manager-test-settle 0.3)
+    (cons (length results) (car (car results)))))
+
+(ert-deftest claude-manager-remote-read-transcript-returns-the-last-main-usage ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((r (claude-manager-remote-preflight-test--read-usage
+              (claude-manager-remote-preflight-test--install-transcript
+               "usage-sidechain-last.jsonl"))))
+      (should (= 1 (car r)))
+      (should (= 50000 (plist-get (cdr r) :tokens))))))
+
+(ert-deftest claude-manager-remote-read-transcript-gives-no-usage-for-a-missing-file-or-failing-ssh ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((r (claude-manager-remote-preflight-test--read-usage
+              (claude-manager-remote-test-file "no-existe.jsonl"))))
+      (should (= 1 (car r)))
+      (should-not (cdr r))))
+  (claude-manager-remote-test-with :env '("SSH_STUB_EXIT=255")
+    (let ((r (claude-manager-remote-preflight-test--read-usage
+              (claude-manager-remote-preflight-test--install-transcript
+               "usage-main.jsonl"))))
+      (should (= 1 (car r)))
+      (should-not (cdr r)))))
+
+;;; Transcript window of 2 MiB, filtered on the host (add-panel-columns, D5)
+
+(defun claude-manager-remote-preflight-test--read-all (path)
+  "Run `--read-transcript' on PATH; return (CALLS . PLIST-of-the-first-callback)."
+  (let (results)
+    (claude-manager-remote--read-transcript
+     (claude-manager-remote-preflight-test--remote "/") path
+     (lambda (r) (push (list r) results)))
+    (claude-manager-test-wait-until (lambda () results) 20)
+    (claude-manager-test-settle 0.3)
+    (cons (length results) (car (car results)))))
+
+(defun claude-manager-remote-preflight-test--tokens (r)
+  (plist-get (plist-get (cdr r) :usage) :tokens))
+
+(defun claude-manager-remote-preflight-test--put (name text)
+  "Write TEXT as transcript NAME in the remote HOME; return its path."
+  (claude-manager-test-write-transcript (claude-manager-remote-test-file name) text))
+
+(defconst claude-manager-remote-preflight-test--behind-attachments
+  (concat (claude-manager-test-title-line "Remoto")
+          (claude-manager-test-main-line 50000))
+  "Title and main usage that a later large attachment pushes past 64 KiB.")
+
+(ert-deftest claude-manager-remote-read-transcript-finds-title-and-usage-behind-large-attachments ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((r (claude-manager-remote-preflight-test--read-all
+              (claude-manager-remote-preflight-test--put
+               "att.jsonl"
+               (concat claude-manager-remote-preflight-test--behind-attachments
+                       (claude-manager-test-attachments 100000)
+                       (claude-manager-test-attachments 20000))))))
+      (should (= 1 (car r)))
+      (should (equal 50000 (claude-manager-remote-preflight-test--tokens r)))
+      (should (equal "Remoto" (plist-get (cdr r) :title))))))
+
+(ert-deftest claude-manager-remote-read-transcript-ignores-the-line-cut-by-the-window-start ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (dolist (offset '(0 1 2))
+      (let ((r (claude-manager-remote-preflight-test--read-all
+                (claude-manager-remote-preflight-test--put
+                 "straddle.jsonl"
+                 (claude-manager-test-straddling-transcript
+                  999 offset
+                  (concat (claude-manager-test-main-line 111)
+                          (claude-manager-test-title-line "Tras el corte")))))))
+        (should (= 1 (car r)))
+        (should (equal 111 (claude-manager-remote-preflight-test--tokens r)))
+        (should (equal "Tras el corte" (plist-get (cdr r) :title)))))))
+
+(ert-deftest claude-manager-remote-read-transcript-keeps-the-newest-usage-of-many-assistant-lines ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((r (claude-manager-remote-preflight-test--read-all
+              (claude-manager-remote-preflight-test--put
+               "many.jsonl"
+               (concat (mapconcat #'claude-manager-test-main-line
+                                  (number-sequence 1 250) "")
+                       (claude-manager-test-title-line "Muchas")
+                       (claude-manager-test-attachments 100000))))))
+      (should (equal 250 (claude-manager-remote-preflight-test--tokens r)))
+      (should (equal "Muchas" (plist-get (cdr r) :title))))))
+
+(ert-deftest claude-manager-remote-read-transcript-finds-the-title-before-more-assistant-lines-than-the-usage-bound ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((r (claude-manager-remote-preflight-test--read-all
+              (claude-manager-remote-preflight-test--put
+               "title-first.jsonl"
+               (concat (claude-manager-test-title-line "Primero")
+                       (mapconcat #'claude-manager-test-main-line
+                                  (number-sequence 1 250) "")
+                       (claude-manager-test-attachments 100000))))))
+      (should (equal "Primero" (plist-get (cdr r) :title)))
+      (should (equal 250 (claude-manager-remote-preflight-test--tokens r))))))
+
+(ert-deftest claude-manager-remote-read-transcript-makes-one-ssh-call-with-the-two-filter-pipelines ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let* ((path (claude-manager-remote-preflight-test--put
+                  "dir con 'comilla/t r.jsonl"
+                  claude-manager-remote-preflight-test--behind-attachments))
+           (_ (claude-manager-remote-preflight-test--read-all path))
+           (calls (claude-manager-remote-test-calls))
+           (command (car (last (plist-get (car calls) :argv))))
+           (quoted (claude-manager-remote--quote path)))
+      (should (= 1 (length calls)))
+      (should (string-match-p
+               (regexp-quote
+                (format "tail -c 2097152 %s | LC_ALL=C grep -a '\"type\":\"ai-title\"' | tail -n 1"
+                        quoted))
+               command))
+      (should (string-match-p
+               (regexp-quote
+                (format "tail -c 2097152 %s | LC_ALL=C grep -a '\"type\":\"assistant\"' | tail -n 200"
+                        quoted))
+               command)))))
+
+(ert-deftest claude-manager-remote-read-transcript-keeps-the-title-when-the-filtered-output-reaches-2-mib ()
+  "200 large main lines (over 2 MiB together) must not push the title out."
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let* ((pad (concat "{\"pad\":\"" (make-string 12000 ?x) "\","))
+           (big (lambda (n)
+                  (concat pad (substring (claude-manager-test-main-line n) 1))))
+           (r (claude-manager-remote-preflight-test--read-all
+               (claude-manager-remote-preflight-test--put
+                "big-filtered.jsonl"
+                (concat (mapconcat big (number-sequence 1 250) "")
+                        (claude-manager-test-title-line "Con salida grande"))))))
+      (should (= 1 (car r)))
+      (should (equal "Con salida grande" (plist-get (cdr r) :title)))
+      (should (equal 250 (claude-manager-remote-preflight-test--tokens r))))))
 
 ;;; claude-manager-remote-preflight-test.el ends here

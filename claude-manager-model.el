@@ -14,9 +14,11 @@
                (:constructor make-claude-manager-session))
   "A Claude Code session managed from Emacs.
 LOST-CONNECTION is an in-memory mark, never persisted: non-nil when the
-session died because its host connection dropped."
+session died because its host connection dropped.  TOOL (the tool in use),
+SUBAGENTS (the ids of the running ones) and CONTEXT (percent of the context
+window used) are in-memory too."
   id claude-session-id dir name title tags state changed-at handle created
-  lost-connection)
+  lost-connection tool subagents context)
 
 (defvar claude-manager--registry (make-hash-table :test 'equal)
   "Hash table from Emacs-side session id to `claude-manager-session'.")

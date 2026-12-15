@@ -88,7 +88,8 @@ Return (:code N :out S :err S :elapsed SECONDS)."
   (should (< (plist-get result :elapsed) 1.0)))
 
 (defconst claude-manager-hook-test--kept
-  '("hook_event_name" "session_id" "notification_type" "reason" "transcript_path"))
+  '("hook_event_name" "session_id" "notification_type" "reason" "transcript_path"
+    "tool_name" "agent_id"))
 
 (defun claude-manager-hook-test-slim (json)
   "Parse JSON text; return a sorted alist of the kept, non-null fields."
@@ -143,6 +144,47 @@ Return (:code N :out S :err S :elapsed SECONDS)."
                   (should (equal (claude-manager-hook-test-slim
                                   (decode-coding-string raw 'utf-8))
                                  (claude-manager-hook-test-slim (cdr got)))))))))))))
+
+;;; tool_name and agent_id
+
+(defun claude-manager-hook-test--deliver (payload socket)
+  "Run the script on PAYLOAD (a string) and return the decoded JSON alist received."
+  (claude-manager-hook-test-capturing
+    (let ((res (claude-manager-hook-test-run-script
+                claude-manager-hook-test-id socket payload)))
+      (claude-manager-hook-test-should-be-silent res)
+      (should (claude-manager-hook-test-wait-captured))
+      (json-parse-string (cdr (car claude-manager-hook-test-captured))
+                         :object-type 'alist))))
+
+(ert-deftest claude-manager-hook-script-forwards-tool-name-and-agent-id-when-present ()
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (let ((got (claude-manager-hook-test--deliver
+                  (claude-manager-test-fixture "pre-tool-use") socket)))
+        (should (equal "Bash" (alist-get 'tool_name got))))
+      (let ((got (claude-manager-hook-test--deliver
+                  (claude-manager-test-fixture "subagent-start") socket)))
+        (should (equal "SubagentStart" (alist-get 'hook_event_name got)))
+        (should (equal "a11a0398535380b2f" (alist-get 'agent_id got))))
+      (let ((got (claude-manager-hook-test--deliver
+                  (claude-manager-test-fixture "subagent-stop") socket)))
+        (should (equal "SubagentStop" (alist-get 'hook_event_name got)))
+        (should (equal "a11a0398535380b2f" (alist-get 'agent_id got)))))))
+
+(ert-deftest claude-manager-hook-script-omits-tool-name-and-agent-id-when-absent-or-null ()
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-server socket
+      (dolist (extra '("" ",\"tool_name\":null,\"agent_id\":null"))
+        (ert-info (extra)
+          (let ((got (claude-manager-hook-test--deliver
+                      (format "{\"hook_event_name\":\"Stop\",\"session_id\":\"s-1\"%s}" extra)
+                      socket)))
+            (should (equal "Stop" (alist-get 'hook_event_name got)))
+            (should-not (assq 'tool_name got))
+            (should-not (assq 'agent_id got))))))))
 
 ;;; T65
 

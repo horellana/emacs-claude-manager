@@ -41,15 +41,44 @@
     (setq claude-manager-events--redraw-timer
           (run-with-timer 0 nil #'claude-manager-events--redraw))))
 
+(defun claude-manager-events--track (session event)
+  "Update the tool and subagents of SESSION for EVENT.
+Return non-nil if either changed.  A dead session ignores everything but its
+process exit."
+  (let ((name (plist-get event :name))
+        (agent (plist-get event :agent-id))
+        (tool (claude-manager-session-tool session))
+        (agents (claude-manager-session-subagents session)))
+    (when (or (eq name 'process-exit)
+              (not (eq (claude-manager-session-state session) 'dead)))
+      (when (or (eq name 'process-exit) (plist-get event :claude-id-changed))
+        (setq agents nil))
+      (cond
+       ((member name '("UserPromptSubmit" "Stop" "StopFailure" "Interrupt"
+                       "SessionEnd" process-exit))
+        (setq tool nil))
+       ((member name '("PreToolUse" "PermissionRequest"))
+        (setq tool (or (plist-get event :tool-name) tool)))
+       ((and (equal name "SubagentStart") agent)
+        (setq agents (cl-adjoin agent agents :test #'equal)))
+       ((and (equal name "SubagentStop") agent)
+        (setq agents (remove agent agents))))
+      (unless (and (equal tool (claude-manager-session-tool session))
+                   (equal agents (claude-manager-session-subagents session)))
+        (setf (claude-manager-session-tool session) tool
+              (claude-manager-session-subagents session) agents)
+        t))))
+
 (defun claude-manager-events-apply (session event)
   "Apply EVENT (a plist, see `claude-manager-state') to SESSION.
 On a real state change, stamp it, notify subscribers and schedule a redraw.
 An EVENT with a non-nil `:claude-id-changed' notifies subscribers even
-without a state change."
+without a state change.  A change of tool or subagents only redraws."
   (let* ((old (claude-manager-session-state session))
          (visible (and (member (plist-get event :name) '("Stop" "StopFailure"))
                        (funcall claude-manager-events-visible-function session)))
-         (new (claude-manager-state-next old event visible)))
+         (new (claude-manager-state-next old event visible))
+         (tracked (claude-manager-events--track session event)))
     (unless (eq old new)
       (setf (claude-manager-session-state session) new
             (claude-manager-session-changed-at session) (claude-manager-now)))
@@ -58,7 +87,7 @@ without a state change."
                         (lambda (fn)
                           (ignore-errors (funcall fn session event))
                           nil)))
-    (unless (eq old new)
+    (when (or tracked (not (eq old new)))
       (claude-manager-events-schedule-redraw))))
 
 (defun claude-manager-events--parse (base64)
@@ -72,12 +101,16 @@ Return nil for anything but a JSON object whose `hook_event_name' and
          (sid (alist-get 'session_id obj))
          (type (alist-get 'notification_type obj))
          (reason (alist-get 'reason obj))
-         (path (alist-get 'transcript_path obj)))
+         (path (alist-get 'transcript_path obj))
+         (tool (alist-get 'tool_name obj))
+         (agent (alist-get 'agent_id obj)))
     (and (stringp name) (stringp sid)
          (list :name name :session-id sid
                :notification-type (and (stringp type) type)
                :reason (and (stringp reason) reason)
-               :transcript-path (and (stringp path) path)))))
+               :transcript-path (and (stringp path) path)
+               :tool-name (and (stringp tool) tool)
+               :agent-id (and (stringp agent) agent)))))
 
 (defun claude-manager-hook-receive (id base64)
   "Handle a hook event for the session with Emacs-side ID.

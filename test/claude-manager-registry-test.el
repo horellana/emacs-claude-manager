@@ -480,6 +480,28 @@ that succeeds is done afterwards, so no \"unreadable\" state leaks out."
         (should (equal expected (cdr result)))))))
 
 (provide 'claude-manager-registry-test)
+(ert-deftest claude-manager-registry-does-not-persist-tool-subagents-or-context ()
+  (claude-manager-registry-test--with-file
+    (let* ((plain (claude-manager-registry-test--session
+                   "r1" :claude-session-id "c1" :dir "/home/u/p" :tags '("p")
+                   :created 1.0 :state 'working))
+           (rich (claude-manager-registry-test--session
+                  "r1" :claude-session-id "c1" :dir "/home/u/p" :tags '("p")
+                  :created 1.0 :state 'working
+                  :tool "Bash" :subagents '("a1") :context 40))
+           (file (claude-manager-registry-test--path))
+           (other (expand-file-name "other.eld" (claude-manager-registry-test--dir))))
+      (claude-manager-registry-save (list plain))
+      (let ((claude-manager-registry-file other))
+        (claude-manager-registry-save (list rich)))
+      (should (equal (claude-manager-registry-test--bytes file)
+                     (claude-manager-registry-test--bytes other)))
+      (let ((loaded (car (let ((claude-manager-registry-file other))
+                           (claude-manager-registry-load)))))
+        (should-not (claude-manager-session-tool loaded))
+        (should-not (claude-manager-session-subagents loaded))
+        (should-not (claude-manager-session-context loaded))))))
+
 ;;; claude-manager-registry-test.el ends here
 
 ;;; Remote sessions (task 6.2)
