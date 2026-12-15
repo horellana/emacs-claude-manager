@@ -29,4 +29,4 @@
 
 ## 5. Integración
 
-- [ ] 5.1 Correr `make test` y dejarlo en verde. Probar a mano en Emacs con una sesión local real que use una herramienta y lance un subagente, y observar Herr., Sub y Ctx. Registrar el resultado en el PR.
+- [x] 5.1 Correr `make test` y dejarlo en verde. Probar a mano en Emacs con una sesión local real que use una herramienta y lance un subagente, y observar Herr., Sub y Ctx. Registrar el resultado en el PR.
