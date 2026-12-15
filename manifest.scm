@@ -9,7 +9,8 @@
              (gnu packages web)
              (gnu packages linux)
              (gnu packages ssh)
-             (gnu packages perl))
+             (gnu packages perl)
+             (gnu packages shells))
 
 (packages->manifest
  (list emacs
@@ -25,4 +26,5 @@
        openssh
        procps
        util-linux
-       perl))
+       perl
+       dash))
