@@ -54,7 +54,7 @@
   "HOME of the fake remote host inside `claude-manager-remote-test-with'.")
 
 (defvar claude-manager-remote-test-log nil
-  "Absolute path of the ssh-stub log inside `claude-manager-remote-test-with'.")
+  "Absolute path of the ssh-stub log directory inside `claude-manager-remote-test-with'.")
 
 (defvar claude-manager-remote-test-bin nil
   "Directory of fake programs on the remote PATH.")
@@ -128,7 +128,10 @@ The test/bin directory is left out entirely (it holds the guards)."
          (claude-manager-remote-test-login-bin
           (claude-manager-remote-test--link-fakes
            (expand-file-name "login-bin" aux) login-programs))
-         (claude-manager-remote-test-log (expand-file-name "ssh-stub.log" aux))
+         (claude-manager-remote-test-log
+          (let ((d (expand-file-name "ssh-stub-log" aux)))
+            (make-directory d t)
+            d))
          (path (concat claude-manager-remote-test-bin ":"
                        (claude-manager-remote-test--mirror-path hide)))
          (process-environment
@@ -244,15 +247,32 @@ enclosing `claude-manager-remote-test-with' ends."
 
 ;;; Stub log
 
-(defun claude-manager-remote-test-calls ()
-  "Return every stub call logged so far, oldest first.
-Each is a plist (:pid PID :argv (STRING...) :exit CODE-or-nil)."
-  (let (calls cur)
-    (dolist (line (split-string
-                   (or (claude-manager-remote-test--read-file
-                        claude-manager-remote-test-log)
-                       "")
-                   "\n"))
+(defun claude-manager-remote-test--record-files (suffix)
+  "Record files of the stub log ending in SUFFIX, sorted by name (ns, pid)."
+  (let ((files (and claude-manager-remote-test-log
+                    (file-directory-p claude-manager-remote-test-log)
+                    (directory-files claude-manager-remote-test-log t
+                                     (concat "\\`[^.].*-" suffix "\\'") t))))
+    ;; Equal-width ns values make string order the numeric order; the pid
+    ;; breaks ties.
+    (sort files
+          (lambda (a b)
+            (let ((na (file-name-nondirectory a))
+                  (nb (file-name-nondirectory b)))
+              (if (string-match "\\`\\([0-9]+\\)-\\([0-9]+\\)-" na)
+                  (let ((ta (string-to-number (match-string 1 na)))
+                        (pa (string-to-number (match-string 2 na))))
+                    (if (string-match "\\`\\([0-9]+\\)-\\([0-9]+\\)-" nb)
+                        (let ((tb (string-to-number (match-string 1 nb)))
+                              (pb (string-to-number (match-string 2 nb))))
+                          (or (< ta tb) (and (= ta tb) (< pa pb))))
+                      (string< na nb)))
+                (string< na nb)))))))
+
+(defun claude-manager-remote-test--parse-call (text)
+  "Parse call record TEXT into a plist (:pid :argv :exit), or nil."
+  (let (cur done)
+    (dolist (line (split-string text "\n"))
       (cond
        ((string-match "\\`CALL \\([0-9]+\\)\\'" line)
         (setq cur (list :pid (string-to-number (match-string 1 line))
@@ -260,18 +280,31 @@ Each is a plist (:pid PID :argv (STRING...) :exit CODE-or-nil)."
        ((and cur (plist-get cur :open) (equal line "END"))
         (setq cur (plist-put cur :open nil))
         (setq cur (plist-put cur :argv (nreverse (plist-get cur :argv))))
-        (push cur calls))
+        (setq done cur))
        ((and cur (plist-get cur :open))
         (setq cur (plist-put cur :argv
                              (cons (decode-coding-string
                                     (base64-decode-string line) 'utf-8)
-                                   (plist-get cur :argv)))))
-       ((string-match "\\`EXIT \\([0-9]+\\) \\([0-9]+\\)\\'" line)
-        (let* ((pid (string-to-number (match-string 1 line)))
-               (call (cl-find pid calls :key (lambda (c) (plist-get c :pid)))))
-          (when call
-            (plist-put call :exit (string-to-number (match-string 2 line))))))))
-    (nreverse calls)))
+                                   (plist-get cur :argv)))))))
+    done))
+
+(defun claude-manager-remote-test-calls ()
+  "Return every stub call logged so far, oldest first.
+Each is a plist (:pid PID :argv (STRING...) :exit CODE-or-nil)."
+  (let (calls)
+    (dolist (file (claude-manager-remote-test--record-files "call"))
+      (let ((call (claude-manager-remote-test--parse-call
+                   (or (claude-manager-remote-test--read-file file) ""))))
+        (when call (push call calls))))
+    (setq calls (nreverse calls))
+    (dolist (file (claude-manager-remote-test--record-files "exit"))
+      (let ((text (or (claude-manager-remote-test--read-file file) "")))
+        (when (string-match "\\`EXIT \\([0-9]+\\) \\([0-9]+\\)" text)
+          (let ((call (cl-find (string-to-number (match-string 1 text)) calls
+                               :key (lambda (c) (plist-get c :pid)))))
+            (when call
+              (plist-put call :exit (string-to-number (match-string 2 text))))))))
+    calls))
 
 (defun claude-manager-remote-test-launch-calls ()
   "Stub calls that allocate a terminal (argv has -tt)."
