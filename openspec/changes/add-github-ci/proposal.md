@@ -1,0 +1,32 @@
+# Proposal
+
+## Why
+
+Ningún check automático bloquea un PR hacia `dev` o `main`: la suite (`make compile && make lint && make test`) solo corre en la máquina del autor, con el Emacs 31.1 de Guix. Además, el paquete declara `Package-Requires: ((emacs "30.1") (transient "0.7") ...)` y esa versión mínima nunca se ha probado. Un workflow de GitHub Actions en cada PR cierra los dos huecos.
+
+## What Changes
+
+- Nuevo workflow `.github/workflows/ci.yml` que corre en `pull_request` hacia `dev` y `main` (más `workflow_dispatch`), con un job `test` en matriz sobre Emacs 30.1 y 31.1.
+- Cada job ejecuta, en orden: comprobar que no corre como root, `make compile`, `make lint`, `make test` y una verificación de que los tests saltados están todos en una lista permitida.
+- La lista permitida contiene solo dos tests: el de host ssh real (`claude-manager-real-host-preflight-and-remote-events-reach-the-local-server`) y T28 (`claude-manager-host-eat-nw-height-changes-are-followed-with-the-old-package-loaded-and-in-use`).
+- Endurecimiento del workflow: `permissions: contents: read`, actions fijadas por SHA, `timeout-minutes` por job, `persist-credentials: false` y `concurrency` que cancela la ejecución anterior del mismo PR.
+- La protección de ramas de `dev` y `main` (check obligatorio, rama al día) queda documentada como comando `gh api`; se aplica solo con aprobación explícita del usuario.
+- Si el primer run en Emacs 30.1 revela incompatibilidades, se corrigen en este cambio cuando son pequeñas; si no, se abre un cambio aparte.
+
+## Capabilities
+
+### New Capabilities
+
+Ninguna. CI es tooling del repositorio y no cambia el comportamiento del paquete; el cambio declara `skip_specs: true`.
+
+### Modified Capabilities
+
+Ninguna.
+
+## Impact
+
+- Archivos nuevos: `.github/workflows/ci.yml` y, si hace falta, un script pequeño para la verificación de skips.
+- Posibles retoques en `Makefile` o README (sección de desarrollo / CI).
+- Posibles arreglos de compatibilidad con Emacs 30.1 en el código del paquete.
+- Configuración de GitHub: protección de ramas en `dev` y `main` (manual, con aprobación).
+- Sin secretos ni claves de API: CI nunca ejecuta `claude` real (el harness usa un stub).
