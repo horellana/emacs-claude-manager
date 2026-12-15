@@ -2,7 +2,7 @@
 
 ## 1. Intérprete de `claude agents --json`
 
-- [ ] 1.1 Añadir la función pura que recibe el texto de `claude agents --json` y un UUID y devuelve el id corto de la entrada `kind: "background"` con ese `sessionId`, o nil (diseño, decisión 2 y 3). Verificar con tests unitarios que cubran: coincidencia; solo otras conversaciones; una entrada `interactive` con el mismo `sessionId`, que no cuenta; `state: "blocked"` con `pid: null`, que cuenta; un JSON inválido, que no es un array o está vacío; y un id que no cumple `[A-Za-z0-9_-]{1,64}`, que se descarta.
+- [ ] 1.1 Añadir la función pura que recibe el texto de `claude agents --json` y un UUID y devuelve el id corto de la primera entrada `kind: "background"` con ese `sessionId`, o nil (diseño, decisión 2 y 3). Verificar con tests unitarios que cubran: coincidencia; solo otras conversaciones; una entrada `interactive` con el mismo `sessionId`, que no cuenta; `state: "blocked"` con `pid: null`, que cuenta; un JSON inválido, que no es un array o está vacío; un id que no cumple `[A-Za-z0-9][A-Za-z0-9_-]{0,63}` (incluido `--all`), que se descarta; y dos entradas con el mismo `sessionId`, que devuelve la primera.
 
 ## 2. Retomar en local
 
