@@ -2,7 +2,7 @@
 
 ## 1. Verificación de skips
 
-- [ ] 1.1 Escribir `.github/scripts/check-skips` (D6). Recibe la salida de `make test` y la allowlist, extrae los nombres de las líneas `  SKIPPED  <nombre>` y falla si:
+- [x] 1.1 Escribir `.github/scripts/check-skips` (D6). Recibe la salida de `make test` y la allowlist, extrae los nombres de las líneas `  SKIPPED  <nombre>` y falla si:
   - aparece un skip fuera de la lista, o
   - falta la línea `Ran N tests`.
 
@@ -12,12 +12,12 @@
   - un skip no permitido;
   - salida sin resumen (falla);
   - un nombre permitido que es prefijo de otro no permitido (falla).
-- [ ] 1.2 Crear la allowlist `.github/ci-allowed-skips` con los dos nombres de D6. Se verifica corriendo el script contra la salida real de `make test` en local: sale con 0.
+- [x] 1.2 Crear la allowlist `.github/ci-allowed-skips` con los dos nombres de D6. Se verifica corriendo el script contra la salida real de `make test` en local: sale con 0.
 
 ## 2. Workflow
 
-- [ ] 2.1 Comprobar qué versión de transient trae Emacs 30.1 (D3) y registrarla en `design.md`. Si es menor que 0.7, el job 30.1 instala transient desde GNU ELPA. Se verifica con `(package-get-version)`, o con `transient-version` en un Emacs 30.1, dentro de un run de `workflow_dispatch` o de un job de diagnóstico temporal.
-- [ ] 2.2 Escribir `.github/workflows/ci.yml` según D1–D8:
+- [x] 2.1 Comprobar qué versión de transient trae Emacs 30.1 (D3) y registrarla en `design.md`. Si es menor que 0.7, el job 30.1 instala transient desde GNU ELPA. Se verifica con `(package-get-version)`, o con `transient-version` en un Emacs 30.1, dentro de un run de `workflow_dispatch` o de un job de diagnóstico temporal.
+- [x] 2.2 Escribir `.github/workflows/ci.yml` según D1–D8:
   - triggers `pull_request` hacia `dev` y `main`, y `workflow_dispatch`;
   - `concurrency`;
   - `permissions: contents: read`;
@@ -29,7 +29,7 @@
   - pasos: `id -u` distinto de 0, `make compile`, `make lint`, `make test | tee` y `check-skips`.
 
   Se verifica con `actionlint`, si está disponible, y con la revisión del diff.
-- [ ] 2.3 Documentar en `README.md` (sección de desarrollo) qué corre el CI, con qué versiones de Emacs, la allowlist de skips y cómo añadir un skip permitido. Se verifica con la revisión del diff del README.
+- [x] 2.3 Documentar en `README.md` (sección de desarrollo) qué corre el CI, con qué versiones de Emacs, la allowlist de skips y cómo añadir un skip permitido. Se verifica con la revisión del diff del README.
 
 ## 3. Integración
 

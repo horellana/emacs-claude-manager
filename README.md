@@ -397,6 +397,41 @@ remotos:
 CLAUDE_MANAGER_TEST_SSH_HOST=mac guix shell --pure -m manifest.scm -- make test
 ```
 
+### Integración continua
+
+GitHub Actions (`.github/workflows/ci.yml`) corre en cada pull request a `dev`
+y `main`, y a mano con `workflow_dispatch`. Hay un job por versión de Emacs:
+
+- `test (30.1)`: el mínimo de `Package-Requires`; usa el `transient` 0.7.2.2
+  que trae Emacs.
+- `test (31.1)`: la última versión, con `eat` y `transient` recientes de ELPA.
+
+Emacs se instala con `purcell/setup-emacs`, las herramientas (`jq`,
+`netcat-openbsd`, `openssh-client`, `bsdutils`, `perl`) con `apt` y `eat`
+desde NonGNU ELPA. CI no usa Guix, así que sus dependencias pueden diverger de
+`manifest.scm`.
+
+Cada job comprueba que no corre como root y ejecuta `make compile`,
+`make lint` y `make test`. Después, `.github/scripts/check-skips` falla si algún
+test omitido no figura en `.github/ci-allowed-skips`. Hoy ese archivo permite
+solo el test contra un host SSH real y T28 (coexistencia con `claude-code.el`),
+que no pueden correr en CI.
+
+Para permitir una omisión nueva, añade el nombre exacto del test a
+`.github/ci-allowed-skips` (uno por línea; se ignoran las líneas en blanco y las
+que empiezan con `#`) y justifícala en el PR.
+
+Para reproducirlo en local:
+
+```sh
+guix shell --pure -m manifest.scm -- bash -o pipefail -c \
+  'make test 2>&1 | tee /tmp/make-test.txt' \
+  && .github/scripts/check-skips /tmp/make-test.txt .github/ci-allowed-skips
+```
+
+Los nombres `test (30.1)` y `test (31.1)` los usa la protección de ramas:
+renombrar el job o la matriz la rompe.
+
 ## Prueba manual (walking skeleton)
 
 Comprueba con un `claude` real que los hooks llegan a Emacs y que tu
