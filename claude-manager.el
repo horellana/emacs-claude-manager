@@ -1,6 +1,6 @@
 ;;; claude-manager.el --- List and manage Claude Code sessions  -*- lexical-binding: t; -*-
 
-;; Package-Requires: ((emacs "30.1") (transient "0.7") (eat "0.9"))
+;; Package-Requires: ((emacs "31.1") (transient "0.7") (eat "0.9"))
 ;; Version: 0.1.0
 ;; Keywords: tools, processes
 

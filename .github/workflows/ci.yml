@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: test (${{ matrix.emacs }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        emacs: ['31.1']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: purcell/setup-emacs@bdc64dc730ae1fcba200bfd52cb1b4cf6159cbe5 # v8.0
+        with:
+          version: ${{ matrix.emacs }}
+
+      - name: Install system tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            jq netcat-openbsd openssh-client bsdutils perl
+
+      - name: Check required tools
+        run: |
+          missing=()
+          for tool in emacs emacsclient jq nc ssh script perl base64 timeout make grep sed ps; do
+            command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "Missing tools: ${missing[*]}" >&2
+            exit 1
+          fi
+
+      - name: Refuse to run as root
+        run: |
+          if [ "$(id -u)" -eq 0 ]; then
+            echo "Tests must not run as root (three of them skip as root)." >&2
+            exit 1
+          fi
+
+      - name: Install Lisp dependencies
+        env:
+          ELPA_DIR: ${{ runner.temp }}/elpa
+        run: |
+          emacs -Q --batch --eval '
+            (progn
+              (require (quote package))
+              (setq package-user-dir (getenv "ELPA_DIR")
+                    package-archives
+                    (quote (("gnu" . "https://elpa.gnu.org/packages/")
+                            ("nongnu" . "https://elpa.nongnu.org/nongnu/"))))
+              (package-initialize)
+              (package-refresh-contents)
+              (package-install (quote eat))
+              ;; transient is built into Emacs, so package-install on its
+              ;; name is a no-op; installing the archive descriptor forces
+              ;; the ELPA release (and its NonGNU deps) into ELPA_DIR.
+              (package-install
+               (cadr (assq (quote transient) package-archive-contents))))'
+          path=""
+          for d in "$ELPA_DIR"/*/; do
+            # Only package directories; skips "archives" and an unmatched glob.
+            [ -n "$(compgen -G "${d}*-pkg.el")" ] && path="$path${d%/}:"
+          done
+          if [ -z "$path" ]; then
+            echo "No packages were installed in $ELPA_DIR" >&2
+            exit 1
+          fi
+          echo "EMACSLOADPATH=$path" >> "$GITHUB_ENV"
+
+      - name: Show versions
+        run: |
+          emacs -Q --batch --eval '
+            (progn
+              (require (quote transient))
+              (require (quote eat))
+              (message "emacs-version: %s" emacs-version)
+              (message "transient: %s (%s)"
+                       (cond ((boundp (quote transient-version)) transient-version)
+                             ((fboundp (quote transient-version))
+                              (ignore-errors (transient-version)))
+                             (t "unknown"))
+                       (locate-library "transient"))
+              (message "eat: %s" (locate-library "eat")))'
+
+      - name: Byte-compile
+        run: make compile
+
+      - name: Lint
+        run: make lint
+
+      - name: Test
+        run: make test 2>&1 | tee "$RUNNER_TEMP/make-test.txt"
+
+      - name: Check skipped tests
+        run: .github/scripts/check-skips "$RUNNER_TEMP/make-test.txt" .github/ci-allowed-skips
