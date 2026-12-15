@@ -283,6 +283,32 @@ Each is a plist (:pid PID :argv (STRING...) :exit CODE-or-nil)."
   (cl-remove-if (lambda (c) (member "-tt" (plist-get c :argv)))
                 (claude-manager-remote-test-calls)))
 
+;;; Background sessions on the fake remote
+;;
+;; test/bin/remote/claude hands `agents' and `stop' to test/bin/claude-agents-stub,
+;; whose state is in the remote HOME.  The `claude-manager-test-agents-*'
+;; helpers of claude-manager-test-helper.el do the work; these just fill in HOME.
+
+(defun claude-manager-remote-test-agents-install (fixture)
+  "Make the fake remote list agents fixture FIXTURE."
+  (claude-manager-test-agents-install claude-manager-remote-test-home fixture))
+
+(defun claude-manager-remote-test-agents-write (text)
+  "Make the fake remote answer `claude agents --json' with TEXT."
+  (claude-manager-test-agents-write claude-manager-remote-test-home text))
+
+(defun claude-manager-remote-test-agents-flag (flag &optional content)
+  "Switch the stub FLAG on in the remote HOME."
+  (claude-manager-test-agents-flag claude-manager-remote-test-home flag content))
+
+(defun claude-manager-remote-test-agents-log ()
+  "Calls `claude agents'/`claude stop' received on the fake remote."
+  (claude-manager-test-agents-log claude-manager-remote-test-home))
+
+(defun claude-manager-remote-test-agents-listed-p (short-id)
+  "Non-nil if the fake remote still lists background id SHORT-ID."
+  (claude-manager-test-agents-listed-p claude-manager-remote-test-home short-id))
+
 ;;; Remote files
 
 (defun claude-manager-remote-test-file (name)

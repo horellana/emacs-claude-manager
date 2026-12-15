@@ -87,6 +87,101 @@ Outside one, delete it when Emacs exits."
                         claude-manager-test--cleanup-dirs))
          (ignore-errors (delete-directory d t))))))
 
+;;; Background sessions: `claude agents' / `claude stop' stub
+;;
+;; test/bin/claude-agents-stub keeps its state in $HOME (see its header).  The
+;; helpers take that HOME explicitly: the local temp HOME of
+;; `claude-manager-test-with-env', or the remote HOME of the fake remote.
+
+(defconst claude-manager-test-agents-stub
+  (expand-file-name "claude-agents-stub" claude-manager-test-bin-dir)
+  "Absolute path of the `claude agents' / `claude stop' stub.")
+
+(defconst claude-manager-test-agents-fixtures-dir
+  (expand-file-name "fixtures/agents/" claude-manager-test-dir))
+
+(defconst claude-manager-test-bg-claude-id "51fa75a2-6b1c-4c0e-9d3a-7f2e8a1b0c55"
+  "Conversation id (sessionId) that the agents fixtures run in background.")
+
+(defconst claude-manager-test-bg-short-id "51fa75a2"
+  "Short id of the background session of `claude-manager-test-bg-claude-id'.")
+
+(defun claude-manager-test-agents-fixture (name)
+  "Return the text of agents fixture NAME (file name without extension)."
+  (with-temp-buffer
+    (insert-file-contents
+     (expand-file-name (concat name ".json")
+                       claude-manager-test-agents-fixtures-dir))
+    (buffer-string)))
+
+(defun claude-manager-test-agents-entry (kind id session-id &optional state pid)
+  "One compact JSON agents entry of KIND, short ID and SESSION-ID.
+PID is a number or nil (JSON null); STATE defaults to \"working\"."
+  (format "{\"kind\":\"%s\",\"id\":\"%s\",\"sessionId\":\"%s\",\"state\":\"%s\",\"pid\":%s}"
+          kind id session-id (or state "working") (or pid "null")))
+
+(defun claude-manager-test-agents-list (&rest entries)
+  "JSON array text of the ENTRIES (strings of JSON)."
+  (concat "[" (mapconcat #'identity entries ",") "]"))
+
+(defun claude-manager-test-agents-write (home text)
+  "Make the stub of HOME answer `agents --json' with TEXT."
+  (let ((coding-system-for-write 'utf-8))
+    (write-region text nil (expand-file-name "agents.json" home) nil 'silent)))
+
+(defun claude-manager-test-agents-install (home fixture)
+  "Make the stub of HOME list agents fixture FIXTURE (a name)."
+  (claude-manager-test-agents-write
+   home (claude-manager-test-agents-fixture fixture)))
+
+(defun claude-manager-test-agents-flag (home flag &optional content)
+  "Switch FLAG (see the stub header) on in HOME, with CONTENT as its text."
+  (write-region (or content "") nil (expand-file-name flag home) nil 'silent))
+
+(defun claude-manager-test-agents-entries (home)
+  "The entries (alists) the stub of HOME currently lists."
+  (let ((file (expand-file-name "agents.json" home)))
+    (and (file-exists-p file)
+         (with-temp-buffer
+           (insert-file-contents file)
+           (append (json-parse-buffer :object-type 'alist :array-type 'list)
+                   nil)))))
+
+(defun claude-manager-test-agents-listed-p (home short-id)
+  "Non-nil if the stub of HOME still lists an entry with id SHORT-ID."
+  (cl-some (lambda (e) (equal (alist-get 'id e) short-id))
+           (claude-manager-test-agents-entries home)))
+
+(defun claude-manager-test-agents-log (home)
+  "Calls the stub of HOME received, oldest first, each as a list of arguments."
+  (let ((file (expand-file-name "claude-agents.log" home)) calls)
+    (when (file-exists-p file)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (dolist (line (split-string (buffer-string) "\n" t))
+          (when (string-match "\\`CALL\\(?: \\(.*\\)\\)?\\'" line)
+            (push (split-string (or (match-string 1 line) "") " " t) calls)))))
+    (nreverse calls)))
+
+(defun claude-manager-test-agents-calls-of (home command)
+  "Calls in the stub log of HOME whose first argument is COMMAND."
+  (cl-remove-if-not (lambda (c) (equal (car c) command))
+                    (claude-manager-test-agents-log home)))
+
+(defmacro claude-manager-test-with-agents-stub (&rest body)
+  "Run BODY with the agents stub as the local `claude' (first in PATH).
+Must run inside `claude-manager-test-with-env'; the stub state is in HOME."
+  (declare (indent 0))
+  `(let* ((stub-dir (claude-manager-test-make-socket-dir))
+          (_ln (make-symbolic-link claude-manager-test-agents-stub
+                                   (expand-file-name "claude" stub-dir)))
+          (exec-path (cons stub-dir exec-path))
+          (process-environment
+           (cons (concat "PATH=" stub-dir ":" (getenv "PATH"))
+                 process-environment)))
+     (ignore _ln)
+     ,@body))
+
 ;;; Hiding programs from `exec-path'
 ;;
 ;; `executable-find' is never stubbed: the test builds real directories of

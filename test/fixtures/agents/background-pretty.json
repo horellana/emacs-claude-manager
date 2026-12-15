@@ -1,0 +1,25 @@
+[
+  {
+    "kind": "interactive",
+    "id": "0c3d9e11",
+    "sessionId": "99999999-aaaa-4bbb-8ccc-dddddddddddd",
+    "state": "idle",
+    "pid": 4242,
+    "cwd": "/home/user/proyecto",
+    "startedAt": 1766000000000
+  },
+  {
+    "kind": "background",
+    "id": "51fa75a2",
+    "sessionId": "51fa75a2-6b1c-4c0e-9d3a-7f2e8a1b0c55",
+    "state": "working",
+    "pid": 31337,
+    "cwd": "/home/user/proyecto",
+    "name": "refactor",
+    "summary": {
+      "title": "Refactor del parser",
+      "tags": ["a", "b"]
+    },
+    "futureField": null
+  }
+]
