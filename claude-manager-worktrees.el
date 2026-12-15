@@ -385,7 +385,8 @@ errors are contained."
 
 (defun claude-manager-worktrees--start-resolve (dkey force)
   "Resolve the repo of the directory DKEY; FORCE also forces the measure."
-  (let ((entry (list :status 'resolving :common nil :force force :proc nil))
+  (let ((entry (list :status 'resolving :common nil :force force :proc nil
+                      :started (claude-manager-now)))
         (generation claude-manager-worktrees--generation)
         (remote (and (consp (car dkey))
                      (list :user (nth 0 (car dkey)) :host (nth 1 (car dkey))
@@ -400,7 +401,9 @@ errors are contained."
                      dkey (claude-manager-worktrees-parse-resolve
                            exit stdout)))))))
       (if (eq proc 'failed)
+          ;; A runner that could not even start is retried by the next event.
           (progn (plist-put entry :status 'failed)
+                 (plist-put entry :started nil)
                  (claude-manager-worktrees--redraw))
         (plist-put entry :proc proc)))
     (claude-manager-worktrees--redraw)))
@@ -502,6 +505,15 @@ be outside git."
               (plist-put (gethash key claude-manager-worktrees--repos)
                          :dirty t)
               (claude-manager-worktrees--arm key 0)))
+           ((eq status 'failed)
+            ;; A failed resolve waits out the interval from its start.
+            (let ((started (plist-get (gethash dkey claude-manager-worktrees--dirs)
+                                      :started)))
+              (claude-manager-worktrees--arm
+               dkey (if started
+                        (- (+ started claude-manager-worktrees-interval)
+                           (claude-manager-now))
+                      0))))
            (t (claude-manager-worktrees--arm dkey 0))))))))
 
 (defun claude-manager-worktrees-refresh ()
