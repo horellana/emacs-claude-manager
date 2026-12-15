@@ -25,7 +25,7 @@
 ;;; Individual transitions
 
 (ert-deftest claude-manager-state-prompt-submit-makes-idle-session-work ()
-  (should (eq 'working (claude-manager-state-test--next
+  (should (eq 'needs-permission (claude-manager-state-test--next
                         'idle (claude-manager-state-test--hook "UserPromptSubmit")))))
 
 (ert-deftest claude-manager-state-tool-events-make-session-work ()
