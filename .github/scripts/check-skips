@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Uso: check-skips OUTPUT_FILE ALLOWLIST_FILE
+# Falla si la salida de ERT no tiene resumen o si algún test saltado
+# (líneas "  SKIPPED  <nombre>") no está en la lista de permitidos.
+set -u
+
+if [ "$#" -ne 2 ]; then
+  echo "uso: check-skips OUTPUT_FILE ALLOWLIST_FILE" >&2
+  exit 2
+fi
+output=$1
+allow=$2
+for f in "$output" "$allow"; do
+  if [ ! -f "$f" ] || [ ! -r "$f" ]; then
+    echo "check-skips: no se puede leer $f" >&2
+    exit 2
+  fi
+done
+
+if ! grep -q '^Ran [0-9][0-9]* tests' "$output"; then
+  echo "check-skips: la salida no contiene el resumen 'Ran N tests'" >&2
+  exit 1
+fi
+
+# Lista de permitidos sin comentarios ni líneas en blanco.
+allowed=$(grep -v -e '^#' -e '^$' "$allow"; true)
+
+status=0
+while IFS= read -r name || [ -n "$name" ]; do
+  if ! printf '%s\n' "$allowed" | grep -qxF -- "$name"; then
+    echo "check-skips: test saltado que no está permitido: $name" >&2
+    status=1
+  fi
+done < <(sed -n 's/^  SKIPPED  \(.*\)$/\1/p' "$output")
+exit "$status"

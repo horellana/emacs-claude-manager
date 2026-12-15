@@ -1,0 +1,9 @@
+Running 5 tests (2026-12-15 11:10:57-0300, selector `(not (tag :bench))`)
+  skipped  1/5  claude-manager-ci-fixture-unlisted-skip (0.000068 sec)
+  skipped  2/5  claude-manager-ci-fixture-other-unlisted-skip (0.000068 sec)
+
+Ran 5 tests, 3 results as expected, 0 unexpected, 2 skipped (2026-12-15 11:10:57-0300, 1.5 sec)
+
+2 skipped results:
+  SKIPPED  claude-manager-ci-fixture-unlisted-skip
+  SKIPPED  claude-manager-ci-fixture-other-unlisted-skip

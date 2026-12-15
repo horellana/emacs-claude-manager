@@ -1,0 +1,5 @@
+Running 2 tests (2026-12-15 11:10:57-0300, selector `(not (tag :bench))`)
+  skipped  1/2  claude-manager-real-host-preflight-and-remote-events-reach-the-local-server (0.000068 sec)
+
+2 skipped results:
+  SKIPPED  claude-manager-real-host-preflight-and-remote-events-reach-the-local-server
