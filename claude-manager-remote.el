@@ -379,12 +379,14 @@ PASSWORD goes to `security unlock-keychain' on stdin (never in argv); then
 
 (defun claude-manager-remote--filter-command (transcript-path)
   "Return the remote command that filters the transcript TRANSCRIPT-PATH.
-The last `ai-title' line and the last 200 `assistant' lines of the final
-window of the file; the filtering happens on the remote host."
+The last 200 `assistant' lines and the last `ai-title' line of the final
+window of the file; the filtering happens on the remote host.  The title
+goes last: when the output fills the window, the parser drops its first
+line, which must then be the oldest assistant line and not the title."
   (let ((tail (format "tail -c %d %s" claude-manager-naming--tail-bytes
                       (claude-manager-remote--quote transcript-path))))
-    (concat tail " | LC_ALL=C grep -a '\"type\":\"ai-title\"' | tail -n 1; "
-            tail " | LC_ALL=C grep -a '\"type\":\"assistant\"' | tail -n 200")))
+    (concat tail " | LC_ALL=C grep -a '\"type\":\"assistant\"' | tail -n 200; "
+            tail " | LC_ALL=C grep -a '\"type\":\"ai-title\"' | tail -n 1")))
 
 (defun claude-manager-remote--read-transcript (remote transcript-path callback)
   "Read the tail of TRANSCRIPT-PATH on REMOTE without blocking.
