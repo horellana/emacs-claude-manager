@@ -34,13 +34,13 @@
 
 ## 3. Integración
 
-- [ ] 3.1 Abrir el PR hacia `dev` y confirmar que `test (31.1)` corre y termina en verde. Se verifica con el check verde del PR.
-- [ ] 3.2 Comprobar que el CI detecta fallos. En una rama desechable, sin mergear:
+- [x] 3.1 Abrir el PR hacia `dev` y confirmar que `test (31.1)` corre y termina en verde. Se verifica con el check verde del PR.
+- [x] 3.2 Comprobar que el CI detecta fallos. En una rama desechable, sin mergear:
   - un test roto hace fallar el job;
   - un skip nuevo no permitido hace fallar `check-skips`.
 
   Se verifica con los dos runs en rojo, enlazados en el PR.
-- [ ] 3.3 Con la aprobación explícita del usuario, activar la protección de `dev` y `main` (D9):
+- [x] 3.3 Con la aprobación explícita del usuario, activar la protección de `dev` y `main` (D9):
 
   ```
   gh api -X PUT repos/horellana/emacs-claude-manager/branches/<rama>/protection \
