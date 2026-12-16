@@ -24,6 +24,7 @@
 (require 'claude-manager-registry)
 (require 'claude-manager-hooks)
 (require 'claude-manager-remote)
+(require 'claude-manager-worktrees)
 (require 'claude-manager-host-eat)
 (require 'claude-manager-panel)
 (require 'claude-manager-core)

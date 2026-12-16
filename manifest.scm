@@ -10,6 +10,7 @@
              (gnu packages linux)
              (gnu packages ssh)
              (gnu packages perl)
+             (gnu packages version-control)
              (gnu packages shells))
 
 (packages->manifest
@@ -27,4 +28,5 @@
        procps
        util-linux
        perl
-       dash))
+       dash
+       git))

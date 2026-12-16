@@ -4,7 +4,8 @@
 
 ;; Entry point of the hook channel (design D5).  The receiver validates the
 ;; payload, updates the session in memory and schedules one coalesced redraw.
-;; It does no I/O and never redraws inside the hook.
+;; It does no I/O and never redraws inside the hook.  The end of a turn, of a
+;; subagent or of a session only marks the repo of the worktrees column.
 
 ;;; Code:
 
@@ -13,6 +14,7 @@
 (require 'claude-manager-model)
 (require 'claude-manager-host)
 (require 'claude-manager-state)
+(require 'claude-manager-worktrees)
 
 (defun claude-manager-events--default-visible (session)
   "Return non-nil if SESSION's buffer is in the selected window."
@@ -82,6 +84,8 @@ without a state change.  A change of tool or subagents only redraws."
     (unless (eq old new)
       (setf (claude-manager-session-state session) new
             (claude-manager-session-changed-at session) (claude-manager-now)))
+    (when (member (plist-get event :name) '("Stop" "SubagentStop" "SessionEnd"))
+      (claude-manager-worktrees-note-event session))
     (when (or (not (eq old new)) (plist-get event :claude-id-changed))
       (run-hook-wrapped 'claude-manager-session-event-functions
                         (lambda (fn)

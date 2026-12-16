@@ -7,6 +7,7 @@
 (require 'claude-manager-test-helper)
 (require 'claude-manager-model nil t)
 (require 'claude-manager-panel nil t)
+(require 'claude-manager-worktrees-test-helper)
 (require 'tramp)
 
 (defconst claude-manager-panel-test--t0 100000.0 "Fixed clock origin.")
@@ -153,7 +154,7 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
     (claude-manager-panel-test--mk "s1" 'working 10
                                    :name "Fix parser" :tags '("aoc-2026"))
     (claude-manager-panel-open)
-    (should (equal '("s1" "TRABAJANDO" "Fix parser" "aoc-2026" "10s" "" "" "—" "local")
+    (should (equal '("s1" "TRABAJANDO" "Fix parser" "aoc-2026" "10s" "" "" "—" "" "local")
                    (car (claude-manager-panel-test--rows))))))
 
 (defun claude-manager-panel-test--cells (&rest args)
@@ -193,11 +194,11 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
       (ert-info ((car case))
         (claude-manager-panel-test--with
           (should (equal (cdr case)
-                         (nth 7 (claude-manager-panel-test--cells
+                         (nth 8 (claude-manager-panel-test--cells
                                  'working 5 :name "n" :dir (car case))))))))
     (claude-manager-panel-test--with
       (should (equal "build-box"
-                     (nth 7 (claude-manager-panel-test--cells
+                     (nth 8 (claude-manager-panel-test--cells
                              'dead 5 :name "n" :dir "/ssh:dev@build-box:~/proj")))))))
 
 (ert-deftest claude-manager-panel-unparseable-remote-dir-shows-a-question-mark-and-other-rows-render ()
@@ -208,17 +209,74 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
       (claude-manager-panel-test--mk "ok" 'idle 6 :name "y")
       (claude-manager-panel-open)
       (let ((rows (claude-manager-panel-test--rows)))
-        (should (equal "?" (nth 8 (assoc "bad" rows))))
-        (should (equal "local" (nth 8 (assoc "ok" rows))))))))
+        (should (equal "?" (nth 9 (assoc "bad" rows))))
+        (should (equal "" (nth 8 (assoc "bad" rows))))
+        (should (equal "local" (nth 9 (assoc "ok" rows))))))))
 
-(ert-deftest claude-manager-panel-columns-are-state-name-tags-time-tool-subagents-context-host ()
+(ert-deftest claude-manager-panel-columns-are-state-name-tags-time-tool-subagents-context-worktrees-host ()
+  "T212: the WT column is 8 wide and sits after Ctx and before Host."
   (claude-manager-panel-test--with
     (claude-manager-panel-open)
     (with-current-buffer (claude-manager-panel-buffer)
       (should (equal [("Estado" 12 nil) ("Nombre" 30 nil) ("Tags" 20 nil)
                       ("Tiempo" 6 nil) ("Herr." 10 nil) ("Sub" 3 nil)
-                      ("Ctx" 4 nil) ("Host" 10 nil)]
+                      ("Ctx" 4 nil) ("WT" 8 nil) ("Host" 10 nil)]
                      tabulated-list-format)))))
+
+;;; Worktrees column (T213, T214)
+
+(defun claude-manager-panel-test--wt-session (state)
+  "Register a session in STATE in a real directory; return it."
+  (claude-manager-worktrees-test-session (claude-manager-test-make-socket-dir) state))
+
+(ert-deftest claude-manager-panel-row-shows-the-worktrees-of-the-repo-in-the-wt-column ()
+  "T213: a repo with 2 worktrees of 1258291 KiB shows `2 1.2G' between Ctx and Host."
+  (claude-manager-panel-test--with
+    (claude-manager-worktrees-test-with-runner
+      (let ((s (claude-manager-panel-test--wt-session 'idle)))
+        (claude-manager-worktrees-test-prime
+         s "/repo/.git" '((1000000 . "/repo/.claude/worktrees/a")
+                          (258291 . "/repo/.claude/worktrees/b")))
+        (claude-manager-panel-open)
+        (let ((cells (cdr (assoc (claude-manager-session-id s)
+                                 (claude-manager-panel-test--rows)))))
+          (should (equal "—" (nth 6 cells)))
+          (should (equal "2 1.2G" (nth 7 cells)))
+          (should (equal "local" (nth 8 cells))))))))
+
+(ert-deftest claude-manager-panel-wt-cell-of-a-dead-session-is-empty ()
+  "T213: the row of a dead session leaves WT empty."
+  (claude-manager-panel-test--with
+    (claude-manager-worktrees-test-with-runner
+      (let ((s (claude-manager-panel-test--wt-session 'idle)))
+        (claude-manager-worktrees-test-prime
+         s "/repo/.git" '((100 . "/repo/.claude/worktrees/a")))
+        (setf (claude-manager-session-state s) 'dead)
+        (claude-manager-panel-open)
+        (should (equal "" (nth 7 (cdr (assoc (claude-manager-session-id s)
+                                             (claude-manager-panel-test--rows))))))))))
+
+(ert-deftest claude-manager-panel-row-updates-after-a-worktrees-computation-completes-and-timers-run ()
+  "T214: the row shows the new value once the callback ran and the due timers fired."
+  (claude-manager-panel-test--with
+    (claude-manager-worktrees-test-with-runner
+      (add-hook 'claude-manager-redraw-functions #'claude-manager-panel-refresh)
+      (let ((s (claude-manager-panel-test--wt-session 'idle))
+            (wt-column (lambda (id)
+                         (nth 7 (cdr (assoc id (claude-manager-panel-test--rows)))))))
+        (claude-manager-panel-open)
+        (should (equal "" (funcall wt-column (claude-manager-session-id s))))
+        (claude-manager-worktrees-note-event s)
+        (claude-manager-worktrees-test-fire)
+        (claude-manager-worktrees-test-answer-resolve
+         (car (claude-manager-worktrees-test-pending 'resolve)) "/repo/.git")
+        (claude-manager-worktrees-test-fire)
+        (claude-manager-worktrees-test-answer-measure
+         (car (claude-manager-worktrees-test-pending 'measure)) "/repo/.git"
+         '((1000000 . "/repo/.claude/worktrees/a") (258291 . "/repo/.claude/worktrees/b")))
+        (claude-manager-test-run-timers)
+        (claude-manager-test-run-timers)
+        (should (equal "2 1.2G" (funcall wt-column (claude-manager-session-id s))))))))
 
 (ert-deftest claude-manager-panel-tags-render-joined-by-a-single-space ()
   (claude-manager-panel-test--with

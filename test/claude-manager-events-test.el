@@ -8,7 +8,10 @@
 (require 'claude-manager-model nil t)
 (require 'claude-manager-host nil t)
 (require 'claude-manager-events nil t)
+(require 'claude-manager-worktrees-test-helper)
+(require 'claude-manager-remote-test-helper)
 
+(defvar claude-manager-worktrees-runner-function)
 (defvar claude-manager-events-visible-function)
 (defvar claude-manager-redraw-functions)
 (defvar claude-manager-session-event-functions)
@@ -738,6 +741,90 @@
       (set-default 'window-buffer-change-functions buf-saved)
       (set-default 'window-selection-change-functions sel-saved))))
 
+;;; Worktrees (T198-T202)
+
+(defun claude-manager-events-test--session-in (dir state)
+  "Register a session in STATE whose directory is DIR."
+  (let ((s (claude-manager-events-test--session state)))
+    (setf (claude-manager-session-dir s) dir)
+    s))
+
+(defun claude-manager-events-test--commanded-processes ()
+  "Live processes that run a command (the stderr pipes of a process have none)."
+  (cl-remove-if-not (lambda (p) (and (process-live-p p) (process-command p)))
+                    (process-list)))
+
+(ert-deftest claude-manager-events-stop-starts-no-process-inside-the-hook-and-one-when-timers-run ()
+  "T198: hook-receive returns with no new process; due timers start exactly one (the resolve)."
+  :tags '(:integration)
+  (claude-manager-worktrees-test-with-env
+    (claude-manager-events-test--with-env
+      (let* ((repo (claude-manager-worktrees-test-make-repo "repo"))
+             (s (claude-manager-events-test--session-in repo 'working))
+             (before (process-list)))
+        (should-not (claude-manager-events-test--send s "Stop"))
+        (should (equal before (process-list)))
+        (claude-manager-test-run-timers)
+        (let ((started (cl-set-difference (claude-manager-events-test--commanded-processes)
+                                          before)))
+          (should (= 1 (length started))))
+        (claude-manager-test-wait-until
+         (lambda () (null (claude-manager-events-test--commanded-processes))) 5)))))
+
+(ert-deftest claude-manager-events-only-end-of-turn-events-mark-the-repo-for-recomputation ()
+  "T199: Stop, SubagentStop and SessionEnd arm the scheduler; the other events do not."
+  (claude-manager-worktrees-test-with-runner
+    (let ((dir (claude-manager-test-make-socket-dir)))
+      (dolist (case '(("Stop" working t) ("Stop" done t) ("SubagentStop" working t)
+                      ("SessionEnd" working t)
+                      ("UserPromptSubmit" idle nil) ("PreToolUse" idle nil)
+                      ("SubagentStart" working nil) ("Notification" working nil)))
+        (ert-info ((format "%s on %s" (nth 0 case) (nth 1 case)))
+          (claude-manager-events-test--with-env
+            (claude-manager-worktrees-test-with-runner
+              (let ((s (claude-manager-events-test--session-in dir (nth 1 case))))
+                (pcase (nth 0 case)
+                  ("SessionEnd" (claude-manager-events-test--send
+                                 s "SessionEnd" :reason "prompt_input_exit"))
+                  ((or "SubagentStop" "SubagentStart")
+                   (claude-manager-events-test--send s (nth 0 case) :agent-id "a1"))
+                  ("Notification" (claude-manager-events-test--send
+                                   s "Notification" :notification-type "idle_prompt"))
+                  (name (claude-manager-events-test--send s name)))
+                (should (eq (nth 2 case)
+                            (and (claude-manager-worktrees-test-schedule-timers) t)))
+                (should (null (claude-manager-worktrees-test-calls)))))))))))
+
+(ert-deftest claude-manager-events-a-burst-of-stops-leaves-at-most-one-scheduler-timer ()
+  "T200: 50 Stops of one session do not pile up timers."
+  (claude-manager-events-test--with-env
+    (claude-manager-worktrees-test-with-runner
+      (let ((s (claude-manager-events-test--session-in
+                (claude-manager-test-make-socket-dir) 'working)))
+        (dotimes (_ 50) (claude-manager-events-test--send s "Stop"))
+        (should (= 1 (length (claude-manager-worktrees-test-schedule-timers))))))))
+
+(ert-deftest claude-manager-events-a-failing-runner-does-not-disturb-the-hook-or-the-panel ()
+  "T201: the runner signals an error: the hook returns nil, the panel renders, the next event retries."
+  (claude-manager-events-test--with-env
+    (claude-manager-worktrees-test-with-runner
+      (let* ((calls 0)
+             (claude-manager-worktrees-runner-function
+              (lambda (&rest _) (cl-incf calls) (error "boom")))
+             (s (claude-manager-events-test--session-in
+                 (claude-manager-test-make-socket-dir) 'working)))
+        (should-not (claude-manager-events-test--send s "Stop"))
+        (claude-manager-test-run-timers)
+        (should (= 1 calls))
+        (should (equal "?" (claude-manager-worktrees-cell s)))
+        (claude-manager-panel-open)
+        (claude-manager-panel-refresh)
+        (should (equal "?" (nth 7 (cdr (assoc (claude-manager-session-id s)
+                                              (claude-manager-worktrees-test-rows))))))
+        (should-not (claude-manager-events-test--send s "SubagentStop" :agent-id "a1"))
+        (claude-manager-test-run-timers)
+        (should (= 2 calls))))))
+
 ;;; Benchmark (T35)
 
 (ert-deftest claude-manager-events-receive-latency-stays-under-budget ()
@@ -768,6 +855,42 @@
                  n (* 1000 p50) (* 1000 p99) (* 1000 mx))
         (should (= 1000 n))
         (should (< p99 0.05))))))
+
+(ert-deftest claude-manager-events-receive-latency-with-worktrees-stays-under-budget ()
+  "T202: Stop, SubagentStop and SessionEnd on sessions with directories keep p99 under 50 ms."
+  :tags '(:bench)
+  (claude-manager-events-test--with-env
+    (claude-manager-worktrees-test-with-runner
+      (let* ((dirs (cl-loop repeat 20 collect (claude-manager-test-make-socket-dir)))
+             (sessions (cl-loop for d in dirs
+                                collect (claude-manager-events-test--session-in d 'idle)))
+             (names '("Stop" "SubagentStop" "SessionEnd"))
+             (payloads
+              (cl-loop for i below 1000
+                       for s = (nth (mod i 20) sessions)
+                       for name = (nth (mod i 3) names)
+                       collect (cons (claude-manager-session-id s)
+                                     (claude-manager-test-encode-payload
+                                      `((hook_event_name . ,name)
+                                        (session_id . ,(claude-manager-session-claude-session-id s))
+                                        ,@(and (equal name "SubagentStop") '((agent_id . "a1")))
+                                        ,@(and (equal name "SessionEnd")
+                                               '((reason . "prompt_input_exit"))))))))
+             (times nil))
+        (dolist (p payloads)
+          (let ((t0 (float-time)))
+            (claude-manager-hook-receive (car p) (cdr p))
+            (push (- (float-time) t0) times)))
+        (let* ((sorted (sort times #'<))
+               (n (length sorted))
+               (p50 (nth (floor (* n 0.50)) sorted))
+               (p99 (nth (floor (* n 0.99)) sorted))
+               (mx (car (last sorted))))
+          (message "hook-receive latency with worktrees over %d events: p50=%.3f ms p99=%.3f ms max=%.3f ms"
+                   n (* 1000 p50) (* 1000 p99) (* 1000 mx))
+          (should (= 1000 n))
+          (should (null (claude-manager-worktrees-test-calls)))
+          (should (< p99 0.05)))))))
 
 (provide 'claude-manager-events-test)
 ;;; claude-manager-events-test.el ends here
