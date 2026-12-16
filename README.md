@@ -215,6 +215,19 @@ plano[ en HOST]: ábrela con «claude attach ID»`. Si la sesión no se detiene 
 segundo plano ID[ en HOST]`. Si tu `claude` no admite `claude agents`, se retoma
 como siempre.
 
+La opción `claude-manager-resume-stop-running` (grupo `claude-manager`, con
+`M-x customize-option`) decide qué hacer en ese caso, y también con el proceso
+que sigue vivo en el host remoto:
+
+- `ask` (por defecto): pregunta, como se describe arriba.
+- `t`: detiene sin preguntar. Si no se detiene, el error es el mismo y no se
+  lanza nada.
+- `nil`: nunca detiene y muestra el mensaje de rechazo.
+
+```elisp
+(setopt claude-manager-resume-stop-running t)
+```
+
 Si el archivo está corrupto o es de una versión desconocida, el panel arranca
 vacío, avisa y mueve el archivo a `sessions.eld.bad-<fecha>` sin modificarlo.
 
