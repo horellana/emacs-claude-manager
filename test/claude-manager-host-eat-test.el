@@ -569,5 +569,53 @@ ENV is a list of VAR=VALUE entries added to the child's environment."
       (unless result (ert-fail (list "The child Emacs gave no result" res)))
       (should (equal '(t t t t nil) result)))))
 
+(declare-function claude-manager-host-eat--resync-later "claude-manager-host-eat")
+(declare-function claude-manager-host-eat--sync-size "claude-manager-host-eat")
+
+(defmacro claude-manager-host-eat-test--recording-sync (var &rest body)
+  "Run BODY with `--sync-size' recording (BUFFER . NOW) into VAR, oldest last."
+  (declare (indent 1))
+  `(let ((,var nil))
+     (cl-letf (((symbol-function 'claude-manager-host-eat--sync-size)
+                (lambda () (push (cons (current-buffer) (claude-manager-now)) ,var))))
+       ,@body)))
+
+(ert-deftest claude-manager-host-eat-resyncs-the-size-after-0.3-and-2-seconds-of-the-fake-clock ()
+  "T83: the first sync is due at 0.3 s and the second at 2 s, each inside the terminal buffer."
+  (with-timeout (10 (ert-fail "hang"))
+    (claude-manager-test-with-clock 1000.0
+      (let ((buf (generate-new-buffer " *cm-resync-test*")))
+        (unwind-protect
+            (claude-manager-host-eat-test--recording-sync calls
+              (claude-manager-host-eat--resync-later buf)
+              (claude-manager-test-advance-clock 0.29)
+              (should (= 0 (length calls)))
+              (claude-manager-test-advance-clock (- (+ 1000.0 0.3) (claude-manager-now)))
+              (should (= 1 (length calls)))
+              (should (eq buf (car (car calls))))
+              (should (< (abs (- 1000.3 (cdr (car calls)))) 1e-6))
+              (claude-manager-test-advance-clock (- (+ 1000.0 2) (claude-manager-now)))
+              (should (= 2 (length calls)))
+              (should (eq buf (car (car calls))))
+              (should (< (abs (- 1002.0 (cdr (car calls)))) 1e-6)))
+          (kill-buffer buf))))))
+
+(ert-deftest claude-manager-host-eat-resync-of-a-killed-buffer-does-nothing-and-signals-nothing ()
+  "T83: a terminal killed before the second sync is due gets no call and no error."
+  (with-timeout (10 (ert-fail "hang"))
+    (claude-manager-test-with-clock 1000.0
+      (let ((buf (generate-new-buffer " *cm-resync-test*")) (messages nil))
+        (claude-manager-host-eat-test--recording-sync calls
+          (claude-manager-host-eat--resync-later buf)
+          (claude-manager-test-advance-clock 0.5)
+          (should (= 1 (length calls)))
+          (kill-buffer buf)
+          (cl-letf (((symbol-function 'message)
+                     (lambda (fmt &rest args)
+                       (push (and fmt (apply #'format fmt args)) messages))))
+            (claude-manager-test-advance-clock 5))
+          (should (= 1 (length calls)))
+          (should (null messages)))))))
+
 (provide 'claude-manager-host-eat-test)
 ;;; claude-manager-host-eat-test.el ends here

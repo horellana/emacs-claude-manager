@@ -11,7 +11,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'claude-manager-test-helper)
-(require 'claude-manager-core-test)
+(require 'claude-manager-core-test-helper)
 (require 'claude-manager-host-eat nil t)
 (require 'claude-manager-commands nil t)
 
@@ -224,8 +224,9 @@
 
 (ert-deftest claude-manager-emacs-stays-responsive-while-four-sessions-send-events ()
   "T115: with 4 sessions fed by the real script for 3 s, no timer gap reaches 100 ms."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-core-test-with
+   (claude-manager-test-with-real-timers
     (claude-manager-startup)
     (claude-manager-panel-open)
     (set-window-buffer (selected-window) (claude-manager-panel-buffer))
@@ -278,7 +279,7 @@
       (message "claude-manager T115: largest 10 ms-timer gap %.1f ms with %d events"
                (* 1000 max-gap) received)
       (should (> received 20))
-      (should (< max-gap 0.1)))))
+      (should (< max-gap 0.1))))))
 
 (provide 'claude-manager-pipeline-test)
 ;;; claude-manager-pipeline-test.el ends here

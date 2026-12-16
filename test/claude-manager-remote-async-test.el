@@ -92,47 +92,71 @@ Return (:result LIST :calls N :proc PROC :elapsed SECONDS)."
 ;;; Timeout
 
 (ert-deftest claude-manager-remote-async-timeout-gives-nil-exit-and-leaves-no-process-behind ()
-  "T158: a local `sleep' past TIMEOUT gives (nil ...) soon and no child survives."
+  "T70 (was T158): on the fake clock a local `sleep' is cut at TIMEOUT, not before, and no child survives."
   :tags '(:integration)
-  (let* ((marker "4001.31")
-         (r (claude-manager-remote-async-test--await
-             nil (format "sleep %s; true" marker) nil 0.5 5)))
-    (should (= 1 (plist-get r :calls)))
-    (should (null (car (plist-get r :result))))
-    (should (< (plist-get r :elapsed) 1.5))
-    (should (claude-manager-test-wait-until
-             (lambda () (null (claude-manager-worktrees-test-live-pids-with marker)))
-             2))))
+  (with-timeout (30 (ert-fail "hang"))
+    (claude-manager-test-with-clock 1000.0
+      (let* ((marker "4001.31") (calls 0) (result nil) (t0 (float-time))
+             (proc (claude-manager-remote--run-async
+                    nil (format "sleep %s; true" marker) nil 10
+                    (lambda (&rest r) (cl-incf calls) (setq result r)))))
+        (unwind-protect
+            (progn
+              (should (claude-manager-test-wait-until
+                       (lambda () (claude-manager-worktrees-test-live-pids-with marker))
+                       3))
+              (claude-manager-test-advance-clock 9.9)
+              (claude-manager-test-settle 0.1)
+              (should (= 0 calls))
+              (should (process-live-p proc))
+              (claude-manager-test-advance-clock 0.1)
+              (should (claude-manager-test-wait-until (lambda () (> calls 0)) 2))
+              (should (= 1 calls))
+              (should (null (car result)))
+              (should (claude-manager-test-wait-until
+                       (lambda () (null (claude-manager-worktrees-test-live-pids-with marker)))
+                       2))
+              (claude-manager-test-advance-clock 30)
+              (claude-manager-test-settle 0.1)
+              (should (= 1 calls))
+              (should (< (- (float-time) t0) 2.5)))
+          (when (process-live-p proc) (delete-process proc))
+          (dolist (pid (claude-manager-worktrees-test-live-pids-with marker))
+            (ignore-errors (signal-process pid 9))))))))
 
 (ert-deftest claude-manager-remote-async-callback-runs-exactly-once-whichever-ends-first ()
-  "T159: the callback is called once when the exit comes first and once on timeout."
+  "T71 (was T159, first half): after an exit the timeout timer is gone and never calls again."
   :tags '(:integration)
-  (let ((calls 0))
-    (claude-manager-remote--run-async nil "echo hi" nil 0.5
-                                      (lambda (&rest _) (cl-incf calls)))
-    (claude-manager-test-settle 1.0)
-    (should (= 1 calls)))
-  (let ((calls 0) (result nil))
-    (claude-manager-remote--run-async nil "sleep 4002.17" nil 0.3
-                                      (lambda (&rest r) (cl-incf calls) (setq result r)))
-    (claude-manager-test-settle 1.2)
-    (should (= 1 calls))
-    (should (null (car result)))))
+  (with-timeout (30 (ert-fail "hang"))
+    (claude-manager-test-with-clock 1000.0
+      (let ((calls 0))
+        (claude-manager-remote--run-async nil "echo hi" nil 10
+                                          (lambda (&rest _) (cl-incf calls)))
+        (should (claude-manager-test-wait-until (lambda () (> calls 0)) 5))
+        (should (null (claude-manager-test-fake-timers)))
+        (claude-manager-test-advance-clock 20)
+        (should (= 1 calls))))))
 
 (ert-deftest claude-manager-remote-async-ssh-timeout-gives-nil-exit-and-kills-the-stub ()
-  "T160: a stub that sleeps 30 s is cut at TIMEOUT and is gone afterwards."
+  "T72 (was T160): on the fake clock a stub that sleeps 30 s is cut at TIMEOUT and is gone afterwards."
   :tags '(:integration)
-  (claude-manager-test-with-env
-    (claude-manager-remote-test-with
-      :env '("SSH_STUB_SLEEP=30")
-      (let ((r (claude-manager-remote-async-test--await
-                claude-manager-remote-async-test--remote "echo never" nil 0.5 5)))
-        (should (= 1 (plist-get r :calls)))
-        (should (null (car (plist-get r :result))))
-        (should (< (plist-get r :elapsed) 2))
-        (let ((pid (claude-manager-remote-async-test--stub-pid)))
-          (should pid)
-          (should (claude-manager-remote-async-test--gone-p pid)))))))
+  (with-timeout (30 (ert-fail "hang"))
+    (claude-manager-test-with-env
+      (claude-manager-test-with-clock 1000.0
+        (claude-manager-remote-test-with
+          :env '("SSH_STUB_SLEEP=30")
+          (let ((calls 0) (result nil))
+            (claude-manager-remote--run-async
+             claude-manager-remote-async-test--remote "echo never" nil 10
+             (lambda (&rest r) (cl-incf calls) (setq result r)))
+            (should (claude-manager-test-wait-until
+                     (lambda () (claude-manager-remote-async-test--stub-pid)) 3))
+            (let ((pid (claude-manager-remote-async-test--stub-pid)))
+              (claude-manager-test-advance-clock 10)
+              (should (claude-manager-test-wait-until (lambda () (> calls 0)) 2))
+              (should (= 1 calls))
+              (should (null (car result)))
+              (should (claude-manager-remote-async-test--gone-p pid)))))))))
 
 (ert-deftest claude-manager-remote-async-ssh-connection-failure-gives-exit-255-quickly ()
   "T161: SSH_STUB_EXIT=255 reaches the callback as exit 255, without waiting."
@@ -149,7 +173,7 @@ Return (:result LIST :calls N :proc PROC :elapsed SECONDS)."
 
 (ert-deftest claude-manager-remote-async-does-not-block-emacs-during-a-long-command ()
   "T162: a 10 ms timer never gaps more than 100 ms while a 5 s command runs."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (let* ((probe (claude-manager-worktrees-test-start-gap-probe))
          (r (claude-manager-remote-async-test--await nil "sleep 5" nil 30 15))
          (gap (claude-manager-worktrees-test-stop-gap-probe probe)))
@@ -223,6 +247,24 @@ Return (:result LIST :calls N :proc PROC :elapsed SECONDS)."
         (should (eql 0 (nth 0 result)))
         (should (string-prefix-p "out\n" (nth 1 result)))
         (should (string-prefix-p "err\n" (nth 2 result)))))))
+
+(ert-deftest claude-manager-remote-run-times-out-on-real-time-inside-a-fake-clock-with-real-timers ()
+  "T74: the synchronous wrapper still cuts a 30 s stub at the preflight timeout under real timers."
+  :tags '(:integration)
+  (with-timeout (30 (ert-fail "hang"))
+    (claude-manager-test-with-env
+      (claude-manager-test-with-clock 1000.0
+        (claude-manager-test-with-real-timers
+          (claude-manager-remote-test-with
+            :env '("SSH_STUB_SLEEP=30")
+            (let* ((t0 (float-time))
+                   (result (let ((claude-manager-remote--preflight-timeout 1))
+                             (claude-manager-remote--run
+                              claude-manager-remote-async-test--remote "echo hi")))
+                   (elapsed (- (float-time) t0)))
+              (should (null (car result)))
+              (should (>= elapsed 0.9))
+              (should (< elapsed 1.6)))))))))
 
 ;;; Remote default-directory
 

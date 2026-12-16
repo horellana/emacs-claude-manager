@@ -10,7 +10,7 @@
 (require 'subr-x)
 (require 'tramp)
 (require 'claude-manager-test-helper)
-(require 'claude-manager-core-test)
+(require 'claude-manager-core-test-helper)
 (require 'claude-manager-remote-test-helper)
 (require 'claude-manager-commands nil t)
 

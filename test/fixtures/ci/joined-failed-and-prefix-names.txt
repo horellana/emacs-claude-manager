@@ -1,0 +1,13 @@
+Running 3 tests (2026-12-16 10:00:00-0300, selector `(not (tag :bench))`)
+   passed  1/3  claude-manager-prefix (0.000100 sec)
+   passed  2/3  claude-manager-prefix-extended (0.000100 sec)
+   FAILED  3/3  claude-manager-breaks (0.000100 sec)
+
+Ran 3 tests, 2 results as expected, 1 unexpected (2026-12-16 10:00:00-0300, 0.5 sec)
+
+1 unexpected results:
+   FAILED  claude-manager-breaks
+Running 1 tests (2026-12-16 10:00:01-0300, selector `(not (tag :bench))`)
+   passed  1/1  claude-manager-other (0.000100 sec)
+
+Ran 1 tests, 1 results as expected, 0 unexpected (2026-12-16 10:00:01-0300, 0.5 sec)

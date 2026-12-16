@@ -152,11 +152,11 @@ jobs:
 
       - name: Test
         if: ${{ needs.changes.outputs.tests == 'true' }}
-        run: make test 2>&1 | tee "$RUNNER_TEMP/make-test.txt"
+        run: make -j4 test
 
       - name: Check skipped tests
         if: ${{ needs.changes.outputs.tests == 'true' }}
-        run: .github/scripts/check-skips "$RUNNER_TEMP/make-test.txt" .github/ci-allowed-skips
+        run: .github/scripts/check-skips test/.logs/all.log .github/ci-allowed-skips
 
   openspec:
     name: openspec

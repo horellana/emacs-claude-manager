@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'claude-manager-model)
 (require 'claude-manager-host)
 (require 'eat)
 
@@ -89,11 +90,11 @@ The wrapper runs `stty rows 24 columns 80' just before the program starts,
 which overrides a size set before that.  There is no event for the end of the
 wrapper, so the size is synced from timers, which never block Emacs."
   (dolist (delay claude-manager-host-eat--resync-delays)
-    (run-with-timer delay nil
-                    (lambda ()
-                      (when (buffer-live-p buf)
-                        (with-current-buffer buf
-                          (claude-manager-host-eat--sync-size)))))))
+    (claude-manager-run-at delay
+                           (lambda ()
+                             (when (buffer-live-p buf)
+                               (with-current-buffer buf
+                                 (claude-manager-host-eat--sync-size)))))))
 
 ;;; Backend
 

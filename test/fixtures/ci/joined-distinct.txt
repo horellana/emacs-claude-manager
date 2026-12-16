@@ -1,0 +1,16 @@
+Running 2 tests (2026-12-16 10:00:00-0300, selector `(not (tag :bench))`)
+   passed  1/2  claude-manager-alpha-works (0.000100 sec)
+  skipped  2/2  claude-manager-real-host-preflight-and-remote-events-reach-the-local-server (0.000068 sec)
+
+Ran 2 tests, 1 results as expected, 0 unexpected, 1 skipped (2026-12-16 10:00:00-0300, 0.5 sec)
+
+1 skipped results:
+  SKIPPED  claude-manager-real-host-preflight-and-remote-events-reach-the-local-server
+Running 2 tests (2026-12-16 10:00:01-0300, selector `(not (tag :bench))`)
+   passed  1/2  claude-manager-beta-works (0.000100 sec)
+  skipped  2/2  claude-manager-host-eat-nw-height-changes-are-followed-with-the-old-package-loaded-and-in-use (0.000068 sec)
+
+Ran 2 tests, 1 results as expected, 0 unexpected, 1 skipped (2026-12-16 10:00:01-0300, 0.5 sec)
+
+1 skipped results:
+  SKIPPED  claude-manager-host-eat-nw-height-changes-are-followed-with-the-old-package-loaded-and-in-use

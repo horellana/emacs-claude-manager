@@ -27,6 +27,11 @@ window used) are in-memory too."
   "Function of no arguments returning the current time as a float.
 Tests rebind it to get a deterministic clock.")
 
+(defvar claude-manager-run-at-time-function #'run-at-time
+  "Function scheduling one-shot timers, with the signature of `run-at-time'.
+Called as (FUNCTION SECS nil FN ARGS...).  Tests rebind it to a fake queue
+that follows the fake clock.")
+
 (defvar claude-manager-redraw-functions nil
   "Abnormal hook run when the panel should redraw.")
 
@@ -37,6 +42,24 @@ Run when the event changes the session's state or its Claude session id.")
 (defun claude-manager-now ()
   "Return the current time as a float, from `claude-manager-clock-function'."
   (funcall claude-manager-clock-function))
+
+(defun claude-manager-run-at (secs fn &rest args)
+  "Call FN with ARGS once, in SECS seconds; return the timer.
+The timer comes from `claude-manager-run-at-time-function'."
+  (apply claude-manager-run-at-time-function secs nil fn args))
+
+(defun claude-manager-cancel-timer (timer)
+  "Cancel TIMER, a real timer or one from a fake scheduler.  Nil is a no-op."
+  (cond ((null timer) nil)
+        ((timerp timer) (cancel-timer timer) nil)
+        ((functionp timer) (funcall timer 'cancel) nil)))
+
+(defun claude-manager-timer-pending-p (timer)
+  "Return non-nil if TIMER is scheduled: not yet fired and not cancelled.
+Nil for nil, and for a fake timer whose scheduler no longer exists."
+  (cond ((null timer) nil)
+        ((timerp timer) (and (memq timer timer-list) t))
+        ((functionp timer) (funcall timer 'pending))))
 
 (defun claude-manager-session-register (session)
   "Add SESSION to the registry, replacing any with the same id."
