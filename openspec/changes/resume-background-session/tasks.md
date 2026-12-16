@@ -22,9 +22,14 @@
 ## 4. Verificación de conjunto
 
 - [x] 4.1 Ejecutar `make compile`, `make lint` y `make test` dentro de `guix shell --pure -m manifest.scm` y verificar que pasan sin avisos.
-- [ ] 4.2 Prueba manual en `mac` con una sesión remota pasada a segundo plano: retomar y responder que no (sigue en marcha y el mensaje nombra `claude attach`), luego retomar y responder que sí (se detiene, se abre la terminal, llegan eventos al panel). Anotar si `claude agents` arrancó algún daemon y si una entrada `blocked` sin `pid` impedía `--resume` (riesgos del diseño), y que una parada colgada no deja procesos de `claude` en el host (`timeout --foreground`, decisión 5).
+- [ ] 4.2 Prueba manual en `mac` con una sesión remota pasada a segundo plano: retomar y responder que no (sigue en marcha y el mensaje nombra `claude attach`), luego retomar y responder que sí (se detiene, se abre la terminal, llegan eventos al panel), y repetir con `claude-manager-resume-stop-running` en `t` (se detiene sin preguntar). Anotar si `claude agents` arrancó algún daemon y si una entrada `blocked` sin `pid` impedía `--resume` (riesgos del diseño), y que una parada colgada no deja procesos de `claude` en el host (`timeout --foreground`, decisión 5).
+
+## 5. Opción para detener sin preguntar
+
+- [ ] 5.1 Añadir la `defcustom` `claude-manager-resume-stop-running` (decisión 8) y usarla en la confirmación del segundo plano (local y remoto) y del huérfano remoto. Verificar con tests de core sobre el host fake y el remoto fake, para cada caso (segundo plano local, segundo plano remoto, huérfano remoto): con `t` no hay pregunta, se detiene y se lanza; con `nil` no hay pregunta, sale el `user-error` de rechazo, no se detiene ni se lanza nada; con `ask` se conserva lo actual; con `t` y una parada que falla, `user-error` de fallo sin lanzar; un valor desconocido pregunta; y que el valor por defecto es `ask` y la opción está en el grupo `claude-manager`.
+- [ ] 5.2 Documentar la opción en `README.md`, en la sección de retomar sesiones, con sus tres valores. Verificar que los nombres y valores coinciden con la decisión 8.
 
 ## Workflow follow-up
 
-- Abrir el PR de `fix/resume-background-session` hacia `dev` con `pr-manager` cuando `reviewer` dé el visto bueno.
+- Actualizar el PR #26 (`fix/resume-background-session` → `dev`) cuando `reviewer` dé el visto bueno a 5.1 y 5.2.
 - Archivar el cambio cuando esté fusionado.

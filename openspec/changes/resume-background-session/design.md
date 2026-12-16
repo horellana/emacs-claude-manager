@@ -46,6 +46,8 @@ Una sesión en segundo plano de Claude Code no aparece en esa búsqueda, porque 
    - Rechazo: `La conversación sigue en segundo plano[ en HOST]: ábrela con «claude attach ID»`
    - Fallo: `No se pudo detener la sesión en segundo plano ID[ en HOST]`
 
+8. **Opción `claude-manager-resume-stop-running`.** Es una `defcustom` en `claude-manager-core.el`, del grupo `claude-manager`, de tipo `(choice (const :tag "Preguntar" ask) (const :tag "Detener sin preguntar" t) (const :tag "No detener nunca" nil))`, con valor por defecto `ask`. Se consulta en un solo punto, que sustituye a cada `y-or-n-p` (segundo plano local y remoto, y huérfano remoto): `ask` pregunta como hasta ahora; `t` sigue como si la respuesta fuera sí; `nil` da el mismo `user-error` que al responder que no, sin preguntar. La parada y su fallo no cambian: con `t`, una parada que no se confirma sigue terminando en el `user-error` de fallo y no lanza nada. Un valor desconocido se trata como `ask`, porque es el único que no actúa sin el usuario. Alternativa descartada: dos opciones, una para segundo plano y otra para el huérfano; el usuario prefirió una sola porque en ambos casos la pregunta es la misma: detener lo que sigue en marcha para retomar aquí.
+
 ## Risks / Trade-offs
 
 - [`claude agents --json` y `claude stop` son una interfaz de Claude Code sin compatibilidad garantizada] → Se leen como mejor esfuerzo (decisión 4). Los campos usados (`kind`, `sessionId`, `id`) se fijan en los tests del intérprete, para que un cambio de formato se note como "sin detección" y no como un fallo.
