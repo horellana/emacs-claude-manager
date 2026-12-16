@@ -19,8 +19,13 @@
 # removed (like the real ssh, spike S3).  S existing or its directory missing
 # gives the ExitOnForwardFailure error and exit 255.
 #
-# Log: if $SSH_STUB_LOG is set, each call appends `CALL pid', one base64 line
-# per argv element, `END'; on exit `EXIT pid code'.
+# Log: if $SSH_STUB_LOG is set it names a DIRECTORY (it must exist).  Each call
+# writes one record file `NS-PID-call' holding `CALL pid', one base64 line per
+# argv element and `END'; on exit it writes `NS-PID-exit' holding `EXIT pid
+# code'.  A record is written to a dot-prefixed temp file and `mv'd into place,
+# so a reader never sees a partial record and writers never mix theirs.  NS is
+# `date +%s%N' (GNU date; Linux only): where %N is not expanded, records of
+# one test still sort by pid.
 #
 # Control: SSH_STUB_EXIT=N exits N at once.  SSH_STUB_SLEEP=N prints nothing,
 # runs nothing, sleeps N seconds and exits 255 (TERM stops it).  SIGUSR1 while
@@ -28,6 +33,15 @@
 exec 3<&0
 
 log=${SSH_STUB_LOG:-}
+rec=0
+# write_record KIND TEXT: atomically publish TEXT as record file KIND.
+write_record() {
+  rec=$((rec + 1))
+  tmp="$log/.tmp.$$.$rec"
+  printf '%s\n' "$2" > "$tmp" &&
+    mv "$tmp" "$log/$(date +%s%N 2>/dev/null)-$$-$1"
+}
+
 if [ -n "$log" ]; then
   block="CALL $$"
   for a in "$@"; do
@@ -36,11 +50,11 @@ $(printf '%s' "$a" | base64 -w0)"
   done
   block="$block
 END"
-  printf '%s\n' "$block" >> "$log"
+  write_record call "$block"
 fi
 
 finish() {
-  if [ -n "$log" ]; then printf 'EXIT %s %s\n' "$$" "$1" >> "$log"; fi
+  if [ -n "$log" ]; then write_record exit "EXIT $$ $1"; fi
   exit "$1"
 }
 
