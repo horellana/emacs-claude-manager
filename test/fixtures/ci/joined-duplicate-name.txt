@@ -1,0 +1,10 @@
+Running 2 tests (2026-12-16 10:00:00-0300, selector `(not (tag :bench))`)
+   passed  1/2  claude-manager-alpha-works (0.000100 sec)
+   passed  2/2  claude-manager-shared-name-in-two-files (0.000100 sec)
+
+Ran 2 tests, 2 results as expected, 0 unexpected (2026-12-16 10:00:00-0300, 0.5 sec)
+Running 2 tests (2026-12-16 10:00:01-0300, selector `(not (tag :bench))`)
+   passed  1/2  claude-manager-beta-works (0.000100 sec)
+   passed  2/2  claude-manager-shared-name-in-two-files (0.000100 sec)
+
+Ran 2 tests, 2 results as expected, 0 unexpected (2026-12-16 10:00:01-0300, 0.5 sec)
