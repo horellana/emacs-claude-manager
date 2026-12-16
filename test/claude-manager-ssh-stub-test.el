@@ -405,7 +405,8 @@ Everything its clients send accumulates in the property `got' of the server."
         (should (string-match-p " match " klog)))
       (dolist (file (append (directory-files-recursively
                              claude-manager-remote-test-home "" nil)
-                            (list claude-manager-remote-test-log)))
+                            (directory-files-recursively
+                             claude-manager-remote-test-log "" nil)))
         (when (file-regular-p file)
           (should-not (string-match-p
                        (regexp-quote pw)

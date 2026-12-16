@@ -1,6 +1,7 @@
 ;;; claude-manager-remote-preflight-test.el --- Integration tests of claude-manager-remote.el  -*- lexical-binding: t; -*-
 
 ;; T38 (quote round trip), T41-T60 (preflight and password verification),
+;; T13-T20 of resume-background-session (:background of the preflight),
 ;; T63 (remote hook command), T65-T70 (asynchronous title read), all against
 ;; the fake remote of claude-manager-remote-test-helper.el (test/bin/ssh-stub).
 ;;
@@ -773,5 +774,102 @@ Either may be nil.  The body is attachment lines, generated here."
       (should (= 1 (car r)))
       (should (equal "Con salida grande" (plist-get (cdr r) :title)))
       (should (equal 250 (claude-manager-remote-preflight-test--tokens r))))))
+
+;;; Background sessions (resume-background-session S0, T13-T20)
+
+(defun claude-manager-remote-preflight-test--bg (&optional resume)
+  "Preflight of the background conversation (RESUME as in `--preflight')."
+  (claude-manager-remote-preflight-test--preflight
+   nil resume claude-manager-test-bg-claude-id))
+
+(defun claude-manager-remote-preflight-test--without-background (plist)
+  (cl-loop for (k v) on plist by #'cddr
+           unless (eq k :background) append (list k v)))
+
+(defun claude-manager-remote-preflight-test--agents-calls ()
+  (claude-manager-test-agents-calls-of claude-manager-remote-test-home "agents"))
+
+(ert-deftest claude-manager-remote-preflight-reports-the-background-session-of-the-conversation-on-resume ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((baseline (claude-manager-remote-preflight-test--bg t)))
+      (claude-manager-remote-test-agents-write
+       (claude-manager-test-agents-list
+        (claude-manager-test-agents-entry "background" "51fa75a2"
+                                          claude-manager-test-bg-claude-id)))
+      (let ((r (claude-manager-remote-preflight-test--bg t)))
+        (should (equal "51fa75a2" (plist-get r :background)))
+        (should (equal (claude-manager-remote-preflight-test--without-background
+                        baseline)
+                       (claude-manager-remote-preflight-test--without-background
+                        r)))))))
+
+(ert-deftest claude-manager-remote-preflight-reports-no-background-for-other-conversations ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (claude-manager-remote-test-agents-install "only-others")
+    (let ((r (claude-manager-remote-preflight-test--bg t)))
+      (should (plist-member r :background))
+      (should-not (plist-get r :background)))))
+
+(ert-deftest claude-manager-remote-preflight-ignores-a-claude-without-the-agents-command ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (claude-manager-remote-test-agents-install "background-pretty")
+    (claude-manager-remote-test-agents-flag "agents-unsupported")
+    (let ((r (claude-manager-remote-preflight-test--bg t)))
+      (should (plist-member r :background))
+      (should-not (plist-get r :background))
+      (should (eq 'ok (plist-get r :auth))))))
+
+(ert-deftest claude-manager-remote-preflight-ignores-agents-output-that-is-not-json ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (claude-manager-remote-test-agents-write "Sorry, this is not JSON\nat all\n")
+    (let ((r (claude-manager-remote-preflight-test--bg t)))
+      (should (plist-member r :background))
+      (should-not (plist-get r :background))
+      (should (eq 'ok (plist-get r :auth))))))
+
+(ert-deftest claude-manager-remote-preflight-detects-pretty-printed-agents-output ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (claude-manager-remote-test-agents-install "background-pretty")
+    (should (equal "51fa75a2"
+                   (plist-get (claude-manager-remote-preflight-test--bg t)
+                              :background)))))
+
+(ert-deftest claude-manager-remote-preflight-does-not-query-agents-when-not-resuming ()
+  "Guard: it passes before the feature exists."
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (claude-manager-remote-test-agents-install "background-pretty")
+    (let ((r (claude-manager-remote-preflight-test--bg nil)))
+      (should-not (plist-get r :background))
+      (should-not (claude-manager-remote-preflight-test--agents-calls)))))
+
+(ert-deftest claude-manager-remote-preflight-drops-a-background-id-that-is-unsafe-for-a-shell ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (claude-manager-remote-test-agents-write
+     (claude-manager-test-agents-list
+      (claude-manager-test-agents-entry "background" "a;b"
+                                        claude-manager-test-bg-claude-id)))
+    (let ((r (claude-manager-remote-preflight-test--bg t)))
+      (should (plist-member r :background))
+      (should-not (plist-get r :background)))))
+
+(ert-deftest claude-manager-remote-preflight-gives-up-on-a-hung-agents-query-without-failing ()
+  :tags '(:integration :slow)
+  (claude-manager-remote-test-with
+    (claude-manager-remote-test-agents-install "background-pretty")
+    (claude-manager-remote-test-agents-flag "agents-hang")
+    (let* ((start (float-time))
+           (r (claude-manager-remote-preflight-test--bg t))
+           (elapsed (- (float-time) start)))
+      (should (plist-member r :background))
+      (should-not (plist-get r :background))
+      (should (eq 'ok (plist-get r :auth)))
+      (should (< elapsed 10)))))
 
 ;;; claude-manager-remote-preflight-test.el ends here

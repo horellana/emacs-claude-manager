@@ -42,6 +42,15 @@
 ;;     remote: ~/.cache/claude-manager created 0700 (or chmod 0700), and
 ;;     `<ID>-*.sock' removed when no live process belongs to ID.
 ;;
+;;   (claude-manager-remote--background-id JSON CLAUDE-ID)
+;;     Pure.  JSON is the text of `claude agents --json' (or nil).  Returns the
+;;     short id (`id') of the first array element with kind \"background\" and
+;;     sessionId CLAUDE-ID (any state, pid may be null), or nil: invalid or
+;;     non-array JSON, empty text, no match, interactive entries.  An id that
+;;     is not `claude-manager-remote--background-id-regexp' (alphanumeric
+;;     first, then alphanumerics, `_' and `-', at most 64 chars) is dropped
+;;     with a `message' and nil.  No signal is ever raised.
+;;
 ;;   (claude-manager-remote--settings EMACS-ID SOCKET PREFLIGHT)
 ;;     The `--settings' JSON string for a remote session reporting to the
 ;;     remote SOCKET.  PREFLIGHT is the plist above (:jq :base64 :timeout
@@ -326,5 +335,113 @@
          (r (claude-manager-remote--transcript-from-output output)))
     (should (equal "Con ruido" (plist-get r :title)))
     (should (equal 50000 (plist-get (plist-get r :usage) :tokens)))))
+
+;;; Background session interpreter (S0, T1-T12)
+
+(defconst claude-manager-remote-test--other-id
+  "99999999-aaaa-4bbb-8ccc-dddddddddddd")
+
+(defun claude-manager-remote-test--bg-id (json)
+  "Interpret JSON for the conversation of the agents fixtures."
+  (claude-manager-remote--background-id
+   json claude-manager-test-bg-claude-id))
+
+(defun claude-manager-remote-test--bg-entry (id &optional session-id)
+  (claude-manager-test-agents-entry
+   "background" id (or session-id claude-manager-test-bg-claude-id)))
+
+(defmacro claude-manager-remote-test--with-messages (var &rest body)
+  "Run BODY collecting the text of every `message' in VAR (after BODY).
+VAR must be bound by the caller; it is set to the messages, oldest first."
+  (declare (indent 1))
+  `(progn
+     (setq ,var nil)
+     (cl-letf (((symbol-function 'message)
+                (lambda (fmt &rest args)
+                  (when fmt (push (apply #'format fmt args) ,var)))))
+       ,@body)
+     (setq ,var (nreverse ,var))))
+
+(ert-deftest claude-manager-remote-background-id-returns-the-short-id-of-the-conversation ()
+  (should (equal "51fa75a2"
+                 (claude-manager-remote-test--bg-id
+                  (claude-manager-test-agents-list
+                   (claude-manager-remote-test--bg-entry "51fa75a2"))))))
+
+(ert-deftest claude-manager-remote-background-id-ignores-background-sessions-of-other-conversations ()
+  (should-not (claude-manager-remote-test--bg-id
+               (claude-manager-test-agents-fixture "only-others"))))
+
+(ert-deftest claude-manager-remote-background-id-does-not-count-interactive-sessions ()
+  (let ((interactive (claude-manager-test-agents-entry
+                      "interactive" "0c3d9e11"
+                      claude-manager-test-bg-claude-id "idle" 4242)))
+    (should-not (claude-manager-remote-test--bg-id
+                 (claude-manager-test-agents-list interactive)))
+    (should (equal "51fa75a2"
+                   (claude-manager-remote-test--bg-id
+                    (claude-manager-test-agents-list
+                     interactive
+                     (claude-manager-remote-test--bg-entry "51fa75a2")))))))
+
+(ert-deftest claude-manager-remote-background-id-counts-a-blocked-session-without-pid ()
+  (should (equal "51fa75a2"
+                 (claude-manager-remote-test--bg-id
+                  (claude-manager-test-agents-fixture "blocked-null-pid")))))
+
+(ert-deftest claude-manager-remote-background-id-gives-nil-for-invalid-or-truncated-json ()
+  (dolist (json '("not json" "[{\"kind\":\"background\"" "[{\"kind\":"
+                  "{\"kind\":\"background\",}" "]["))
+    (should-not (claude-manager-remote-test--bg-id json))))
+
+(ert-deftest claude-manager-remote-background-id-gives-nil-when-the-json-is-not-an-array ()
+  (let ((entry (claude-manager-remote-test--bg-entry "51fa75a2")))
+    (dolist (json (list entry
+                        (format "{\"agents\":[%s]}" entry)
+                        "\"background\"" "42" "null" "true"))
+      (should-not (claude-manager-remote-test--bg-id json)))))
+
+(ert-deftest claude-manager-remote-background-id-gives-nil-for-empty-input ()
+  (dolist (json '("[]" "" "  " "\n" " \n\t " nil))
+    (should-not (claude-manager-remote-test--bg-id json))))
+
+(ert-deftest claude-manager-remote-background-id-rejects-ids-that-are-not-safe-for-claude-stop ()
+  (let ((session claude-manager-test-bg-claude-id))
+    (dolist (raw (list "\"a;b\"" "\"$(x)\"" "\"\"" "\"--all\"" "\"-x\""
+                       (format "\"%s\"" (make-string 65 ?a))
+                       "51" "null" nil))
+      (let* ((json (format "[{\"kind\":\"background\",%s\"sessionId\":\"%s\"}]"
+                           (if raw (format "\"id\":%s," raw) "") session))
+             result msgs)
+        (claude-manager-remote-test--with-messages msgs
+          (setq result (claude-manager-remote-test--bg-id json)))
+        (should-not result)
+        (should msgs)))))
+
+(ert-deftest claude-manager-remote-background-id-accepts-ids-of-up-to-64-safe-characters ()
+  (dolist (id (list (make-string 64 ?a) "a" "7" "A_b-c" "ab_" "a-"
+                    (concat "z" (make-string 62 ?-) "9")))
+    (should (equal id (claude-manager-remote-test--bg-id
+                       (claude-manager-test-agents-list
+                        (claude-manager-remote-test--bg-entry id)))))))
+
+(ert-deftest claude-manager-remote-background-id-skips-malformed-elements-and-finds-a-later-match ()
+  (let ((json (format "[42,null,\"x\",[],{},{\"kind\":\"background\"},{\"sessionId\":\"%s\"},{\"kind\":7,\"sessionId\":\"%s\"},%s]"
+                      claude-manager-test-bg-claude-id
+                      claude-manager-test-bg-claude-id
+                      (claude-manager-remote-test--bg-entry "51fa75a2"))))
+    (should (equal "51fa75a2" (claude-manager-remote-test--bg-id json)))))
+
+(ert-deftest claude-manager-remote-background-id-reads-pretty-printed-output-with-unknown-fields ()
+  (should (equal "51fa75a2"
+                 (claude-manager-remote-test--bg-id
+                  (claude-manager-test-agents-fixture "background-pretty")))))
+
+(ert-deftest claude-manager-remote-background-id-returns-the-first-of-several-matching-sessions ()
+  (should (equal "aaaa1111"
+                 (claude-manager-remote-test--bg-id
+                  (claude-manager-test-agents-list
+                   (claude-manager-remote-test--bg-entry "aaaa1111")
+                   (claude-manager-remote-test--bg-entry "bbbb2222"))))))
 
 ;;; claude-manager-remote-test.el ends here
