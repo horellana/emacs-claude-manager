@@ -723,5 +723,76 @@ of the worktrees under .claude/worktrees/."
       (claude-manager-worktrees-test-fire)
       (should (equal "3 1.0G" (claude-manager-worktrees-cell s))))))
 
+;;; Scheduler timers on the fake queue (T84-T86)
+
+(defun claude-manager-worktrees-test--fake-schedule-timers ()
+  "Fake timers (DUE FN . ARGS) that run the worktrees scheduler."
+  (cl-remove-if-not (lambda (e) (eq (cadr e) #'claude-manager-worktrees-schedule))
+                    (claude-manager-test-fake-timers)))
+
+(defmacro claude-manager-worktrees-test--with-fake-clock (&rest body)
+  "Run BODY in a worktrees env on the fake clock (1000.0) with the fake runner."
+  (declare (indent 0))
+  `(with-timeout (30 (ert-fail "hang"))
+     (claude-manager-worktrees-test-with-env
+       (claude-manager-test-with-clock 1000.0
+         (claude-manager-worktrees-test-with-runner ,@body)))))
+
+(defun claude-manager-worktrees-test--primed-with-pending-timer ()
+  "Measure at 1100, events at 1110 and 1120; return the session.
+Leaves one scheduler timer pending, due at 1160."
+  (let* ((l (claude-manager-worktrees-test--layout "r" "a" "b"))
+         (s (claude-manager-worktrees-test-session (plist-get l :repo))))
+    (claude-manager-test-set-clock 1100.0)
+    (claude-manager-worktrees-test-prime s (plist-get l :common)
+                                         (claude-manager-worktrees-test--340m l))
+    (dolist (at '(1110.0 1120.0))
+      (claude-manager-test-set-clock at)
+      (claude-manager-worktrees-note-event s)
+      (claude-manager-worktrees-test-fire))
+    s))
+
+(ert-deftest claude-manager-worktrees-events-inside-the-interval-leave-one-scheduler-timer-on-the-fake-queue ()
+  "T84: measured at 1100, events at 1110 and 1120 leave one timer due 1160; it measures again only then."
+  (claude-manager-worktrees-test--with-fake-clock
+    (claude-manager-worktrees-test--primed-with-pending-timer)
+    (should (= 1 (length (claude-manager-worktrees-test-calls 'measure))))
+    (let ((timers (claude-manager-worktrees-test--fake-schedule-timers)))
+      (should (= 1 (length timers)))
+      (should (< (abs (- 1160.0 (car (car timers)))) 1e-6)))
+    (claude-manager-test-advance-clock 39.9)
+    (should (= 1 (length (claude-manager-worktrees-test-calls 'measure))))
+    (claude-manager-test-advance-clock (- 1160.0 (claude-manager-now)))
+    (should (= 2 (length (claude-manager-worktrees-test-calls 'measure))))))
+
+(ert-deftest claude-manager-worktrees-reset-cancels-the-pending-scheduler-timer-on-the-fake-queue ()
+  "T85: after reset no scheduler timer is left, and time passing starts no run."
+  (claude-manager-worktrees-test--with-fake-clock
+    (claude-manager-worktrees-test--primed-with-pending-timer)
+    (should (= 1 (length (claude-manager-worktrees-test--fake-schedule-timers))))
+    (let ((calls (length (claude-manager-worktrees-test-calls))))
+      (claude-manager-worktrees-reset)
+      (should (null (claude-manager-worktrees-test--fake-schedule-timers)))
+      (claude-manager-test-advance-clock 100)
+      (should (= calls (length (claude-manager-worktrees-test-calls)))))))
+
+(ert-deftest claude-manager-worktrees-timer-left-pending-by-an-earlier-clock-scope-does-not-block-a-new-one ()
+  "T86: a timer whose fake queue is gone is not pending: the same key arms again, and reset copes."
+  (claude-manager-worktrees-test-with-env
+    (claude-manager-worktrees-test-with-runner
+      (with-timeout (30 (ert-fail "hang"))
+        (let* ((l (claude-manager-worktrees-test--layout "r" "a"))
+               (s (claude-manager-worktrees-test-session (plist-get l :repo))))
+          (claude-manager-test-with-clock 1000.0
+            (claude-manager-worktrees-note-event s)
+            (should (= 1 (length (claude-manager-worktrees-test--fake-schedule-timers)))))
+          (claude-manager-test-with-clock 2000.0
+            (should (null (claude-manager-worktrees-test--fake-schedule-timers)))
+            (claude-manager-worktrees-note-event s)
+            (should (= 1 (length (claude-manager-worktrees-test--fake-schedule-timers))))
+            (should-not (condition-case err (progn (claude-manager-worktrees-reset) nil)
+                          (error err)))
+            (should (null (claude-manager-worktrees-test--fake-schedule-timers)))))))))
+
 (provide 'claude-manager-worktrees-test)
 ;;; claude-manager-worktrees-test.el ends here

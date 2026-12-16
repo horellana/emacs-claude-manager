@@ -25,6 +25,9 @@
 (require 'claude-manager-remote-test-helper)
 (require 'claude-manager-remote nil t)
 
+(defvar claude-manager-remote--title-timeout)
+(defvar claude-manager-run-at-time-function)
+
 (defconst claude-manager-remote-preflight-test--id
   "11111111-2222-3333-4444-555555555555")
 
@@ -543,23 +546,86 @@ Return the list of callback invocations, each a one-element list (TITLE)."
                    '((nil))))))
 
 (ert-deftest claude-manager-remote-read-transcript-title-returns-without-waiting-for-a-slow-host ()
+  "T79: the call returns at once; the title timeout, moved on the fake clock, ends the read."
   :tags '(:integration)
-  (claude-manager-remote-test-with :env '("SSH_STUB_SLEEP=5")
-    (let* (results
-           (path (claude-manager-remote-preflight-test--install-transcript
-                  "single-title.jsonl"))
-           (start (float-time)))
-      (claude-manager-remote--read-transcript
-       (claude-manager-remote-preflight-test--remote "/") path
-       (lambda (r) (push (list (plist-get r :title)) results)))
-      (should (< (- (float-time) start) 0.05))
-      (should (null results))
-      ;; Let it finish so no stub outlives the test.
-      (claude-manager-test-wait-until (lambda () results) 9)
-      (should (equal results '((nil)))))))
+  (with-timeout (30 (ert-fail "hang"))
+    (claude-manager-test-with-clock 1000.0
+      (claude-manager-remote-test-with :env '("SSH_STUB_SLEEP=5")
+        (let* (results
+               (path (claude-manager-remote-preflight-test--install-transcript
+                      "single-title.jsonl"))
+               (start (float-time)))
+          (claude-manager-remote--read-transcript
+           (claude-manager-remote-preflight-test--remote "/") path
+           (lambda (r) (push (list (plist-get r :title)) results)))
+          (should (< (- (float-time) start) 0.05))
+          (should (null results))
+          (should (claude-manager-test-wait-until
+                   (lambda () (claude-manager-remote-preflight-test--stub-pids)) 3))
+          (claude-manager-test-advance-clock claude-manager-remote--title-timeout)
+          (should (claude-manager-test-wait-until (lambda () results) 2))
+          (should (equal results '((nil))))
+          (should (claude-manager-test-wait-until
+                   (lambda () (null (claude-manager-remote-preflight-test--stub-pids)))
+                   2))
+          (should (< (- (float-time) start) 2)))))))
+
+(ert-deftest claude-manager-remote-read-transcript-title-is-cut-at-the-title-timeout-on-the-fake-clock ()
+  "T77: a stub that sleeps 25 s is killed at the title timeout, not before; one callback with nil."
+  :tags '(:integration)
+  (with-timeout (30 (ert-fail "hang"))
+    (claude-manager-test-with-clock 1000.0
+      (claude-manager-remote-test-with :env '("SSH_STUB_SLEEP=25")
+        (let* (results
+               (calls 0)
+               (path (claude-manager-remote-preflight-test--install-transcript
+                      "single-title.jsonl"))
+               (start (float-time)))
+          (claude-manager-remote--read-transcript
+           (claude-manager-remote-preflight-test--remote "/") path
+           (lambda (r) (cl-incf calls) (push (list (plist-get r :title)) results)))
+          (should (claude-manager-test-wait-until
+                   (lambda () (claude-manager-remote-preflight-test--stub-pids)) 3))
+          (claude-manager-test-advance-clock
+           (- claude-manager-remote--title-timeout 0.1))
+          (claude-manager-test-settle 0.2)
+          (should (null results))
+          (should (claude-manager-remote-preflight-test--stub-pids))
+          (claude-manager-test-advance-clock 0.1)
+          (should (claude-manager-test-wait-until (lambda () results) 2))
+          (should (equal results '((nil))))
+          (should (= 1 calls))
+          (should (claude-manager-test-wait-until
+                   (lambda () (null (claude-manager-remote-preflight-test--stub-pids)))
+                   2))
+          (claude-manager-test-advance-clock 30)
+          (claude-manager-test-settle 0.2)
+          (should (= 1 calls))
+          (should (< (- (float-time) start) 3)))))))
+
+(ert-deftest claude-manager-remote-read-transcript-title-leaves-no-fake-timer-after-a-normal-answer ()
+  "T78: once ssh answers, the timeout timer is cancelled and never calls back again."
+  :tags '(:integration)
+  (with-timeout (30 (ert-fail "hang"))
+    (claude-manager-test-with-clock 1000.0
+      (claude-manager-remote-test-with
+        (let* (results
+               (path (claude-manager-remote-preflight-test--install-transcript
+                      "single-title.jsonl")))
+          (claude-manager-remote--read-transcript
+           (claude-manager-remote-preflight-test--remote "/") path
+           (lambda (r) (push (list (plist-get r :title)) results)))
+          (should (claude-manager-test-wait-until (lambda () results) 5))
+          (should (null (claude-manager-test-fake-timers)))
+          (claude-manager-test-advance-clock
+           (1+ claude-manager-remote--title-timeout))
+          (claude-manager-test-settle 0.2)
+          (should (= 1 (length results)))
+          (should (stringp (caar results))))))))
 
 (ert-deftest claude-manager-remote-read-transcript-title-kills-an-unresponsive-ssh-and-calls-back-once-with-nil ()
   :tags '(:integration :slow)
+  (should (eq #'run-at-time claude-manager-run-at-time-function))
   (claude-manager-remote-test-with :env '("SSH_STUB_SLEEP=25")
     (let* (results
            (path (claude-manager-remote-preflight-test--install-transcript

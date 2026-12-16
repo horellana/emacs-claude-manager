@@ -188,6 +188,31 @@
   (should (null (claude-manager-remote-password "n4")))
   (should (claude-manager-remote-password "n3")))
 
+(defvar claude-manager-remote--password-lifetime)
+
+(ert-deftest claude-manager-remote-password-is-dropped-exactly-when-its-lifetime-ends ()
+  "T75: on the fake clock, a password is there just before its lifetime and gone at it."
+  (with-timeout (10 (ert-fail "hang"))
+    (claude-manager-test-with-clock 1000.0
+      (let ((due (+ 1000.0 claude-manager-remote--password-lifetime)))
+        (claude-manager-remote-register-password "n5" "pw5")
+        (claude-manager-remote-register-password "n6" "pw6")
+        (claude-manager-test-advance-clock
+         (- claude-manager-remote--password-lifetime 0.1))
+        (should (claude-manager-remote-password "n5"))
+        (claude-manager-test-advance-clock (- due (claude-manager-now)))
+        (should (null (claude-manager-remote-password "n6")))))))
+
+(ert-deftest claude-manager-remote-password-collected-before-its-lifetime-ends-leaves-no-error-after-it ()
+  "T76: the timer of an already collected password fires without error."
+  (with-timeout (10 (ert-fail "hang"))
+    (claude-manager-test-with-clock 1000.0
+      (claude-manager-remote-register-password "n7" "pw7")
+      (should (claude-manager-remote-password "n7"))
+      (claude-manager-test-advance-clock
+       (+ claude-manager-remote--password-lifetime 10))
+      (should (null (claude-manager-remote-password "n7"))))))
+
 ;;; Remote settings (4.2)
 
 (defconst claude-manager-remote-test--events

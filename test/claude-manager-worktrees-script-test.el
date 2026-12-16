@@ -347,32 +347,42 @@ Inside BODY, `shell' is the absolute path of the shell and the test runs in
   (string-match-p regexp (claude-manager-worktrees-cell session)))
 
 (ert-deftest claude-manager-worktrees-script-remote-timeout-keeps-the-previous-value-and-adds-a-question-mark ()
-  "T183: a remote row with a value, then a host that never answers: value plus `?' in 2 s."
+  "T183: a remote row with a value, then a host that never answers: value plus `?' once the fake clock passes the timeout."
   :tags '(:integration)
-  (claude-manager-worktrees-test-with-env
-    (claude-manager-remote-test-with
-      :programs '()
-      (let* ((repo (claude-manager-worktrees-test-make-repo "repo"))
-             (_ (claude-manager-worktrees-test-add-worktree
-                 repo (concat repo "/.claude/worktrees/a")))
-             (_ (claude-manager-worktrees-test-add-worktree
-                 repo (concat repo "/.claude/worktrees/b")))
-             (tramp-mode t)
-             (session (claude-manager-worktrees-test-session (concat "/ssh:box:" repo))))
-        (claude-manager-worktrees-note-event session)
-        (should (claude-manager-worktrees-test-wait
-                 (lambda () (claude-manager-worktrees-script-test--cell-matches
-                             session "\\`2 [0-9.]+[KMGT]\\'"))))
-        (let ((value (claude-manager-worktrees-cell session))
-              (claude-manager-worktrees-timeout 0.5)
-              (process-environment (cons "SSH_STUB_SLEEP=30" process-environment))
-              (t0 (float-time)))
-          (claude-manager-worktrees-refresh)
-          (should (claude-manager-worktrees-test-wait
-                   (lambda () (equal (concat value "?")
-                                     (claude-manager-worktrees-cell session)))
-                   4))
-          (should (< (- (float-time) t0) 2)))))))
+  (with-timeout (60 (ert-fail "hang"))
+    (claude-manager-worktrees-test-with-env
+      (claude-manager-test-with-clock 1000.0
+        (claude-manager-remote-test-with
+          :programs '()
+          (let* ((repo (claude-manager-worktrees-test-make-repo "repo"))
+                 (_ (claude-manager-worktrees-test-add-worktree
+                     repo (concat repo "/.claude/worktrees/a")))
+                 (_ (claude-manager-worktrees-test-add-worktree
+                     repo (concat repo "/.claude/worktrees/b")))
+                 (tramp-mode t)
+                 (session (claude-manager-worktrees-test-session (concat "/ssh:box:" repo))))
+            (claude-manager-worktrees-note-event session)
+            (should (claude-manager-worktrees-test-wait
+                     (lambda () (claude-manager-worktrees-script-test--cell-matches
+                                 session "\\`2 [0-9.]+[KMGT]\\'"))))
+            (let ((value (claude-manager-worktrees-cell session))
+                  (process-environment (cons "SSH_STUB_SLEEP=30" process-environment))
+                  (before (length (claude-manager-remote-test-calls))))
+              (claude-manager-worktrees-refresh)
+              (should (claude-manager-worktrees-test-wait
+                       (lambda () (> (length (claude-manager-remote-test-calls)) before))
+                       4))
+              (let ((pid (plist-get (nth before (claude-manager-remote-test-calls)) :pid))
+                    (t0 (float-time)))
+                (claude-manager-test-advance-clock 30)
+                (should (claude-manager-worktrees-test-wait
+                         (lambda () (equal (concat value "?")
+                                           (claude-manager-worktrees-cell session)))
+                         2))
+                (should (< (- (float-time) t0) 2))
+                (should (claude-manager-test-wait-until
+                         (lambda () (not (claude-manager-remote-test-process-alive-p pid)))
+                         2))))))))))
 
 (ert-deftest claude-manager-worktrees-script-remote-computation-does-not-block-emacs ()
   "T184: while a remote computation waits 5 s for a slow host, a 10 ms timer never gaps 100 ms."
@@ -394,34 +404,39 @@ Inside BODY, `shell' is the absolute path of the shell and the test runs in
 ;;; Local failure paths through the real runner
 
 (ert-deftest claude-manager-worktrees-script-local-du-timeout-keeps-the-previous-value-and-adds-a-question-mark ()
-  "T206: a du that sleeps past the timeout leaves the value with `?' in 2 s and no process."
+  "T206: a du that sleeps past the timeout leaves the value with `?' once the fake clock passes it, and no process."
   :tags '(:integration)
-  (claude-manager-worktrees-test-with-env
-    (let* ((marker "4004.77")
-           (repo (claude-manager-worktrees-test-make-repo "repo"))
-           (_ (claude-manager-worktrees-test-add-worktree
-               repo (concat repo "/.claude/worktrees/a")))
-           (session (claude-manager-worktrees-test-session repo)))
-      (claude-manager-worktrees-note-event session)
-      (should (claude-manager-worktrees-test-wait
-               (lambda () (claude-manager-worktrees-script-test--cell-matches
-                           session "\\`1 [0-9.]+[KMGT]\\'"))))
-      (let* ((value (claude-manager-worktrees-cell session))
-             (fake (claude-manager-worktrees-script-test--fake-du
-                    (format "exec sleep %s" marker)))
-             (process-environment (cons (concat "PATH=" fake ":" (getenv "PATH"))
-                                        process-environment))
-             (claude-manager-worktrees-timeout 0.5)
-             (t0 (float-time)))
-        (claude-manager-worktrees-refresh)
-        (should (claude-manager-worktrees-test-wait
-                 (lambda () (equal (concat value "?")
-                                   (claude-manager-worktrees-cell session)))
-                 4))
-        (should (< (- (float-time) t0) 2))
-        (should (claude-manager-test-wait-until
-                 (lambda () (null (claude-manager-worktrees-test-live-pids-with marker)))
-                 2))))))
+  (with-timeout (60 (ert-fail "hang"))
+    (claude-manager-worktrees-test-with-env
+      (claude-manager-test-with-clock 1000.0
+        (let* ((marker "4004.77")
+               (repo (claude-manager-worktrees-test-make-repo "repo"))
+               (_ (claude-manager-worktrees-test-add-worktree
+                   repo (concat repo "/.claude/worktrees/a")))
+               (session (claude-manager-worktrees-test-session repo)))
+          (claude-manager-worktrees-note-event session)
+          (should (claude-manager-worktrees-test-wait
+                   (lambda () (claude-manager-worktrees-script-test--cell-matches
+                               session "\\`1 [0-9.]+[KMGT]\\'"))))
+          (let* ((value (claude-manager-worktrees-cell session))
+                 (fake (claude-manager-worktrees-script-test--fake-du
+                        (format "exec sleep %s" marker)))
+                 (process-environment (cons (concat "PATH=" fake ":" (getenv "PATH"))
+                                            process-environment)))
+            (claude-manager-worktrees-refresh)
+            (should (claude-manager-worktrees-test-wait
+                     (lambda () (claude-manager-worktrees-test-live-pids-with marker))
+                     4))
+            (let ((t0 (float-time)))
+              (claude-manager-test-advance-clock 30)
+              (should (claude-manager-worktrees-test-wait
+                       (lambda () (equal (concat value "?")
+                                         (claude-manager-worktrees-cell session)))
+                       2))
+              (should (< (- (float-time) t0) 2))
+              (should (claude-manager-test-wait-until
+                       (lambda () (null (claude-manager-worktrees-test-live-pids-with marker)))
+                       2)))))))))
 
 (ert-deftest claude-manager-worktrees-script-missing-git-shows-a-question-mark-and-the-panel-still-renders ()
   "T207: with no git on PATH the WT cell is `?' and the other columns are intact."

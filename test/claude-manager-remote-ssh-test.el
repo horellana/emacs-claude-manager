@@ -66,6 +66,7 @@ Emacs keeps serving its sockets meanwhile.  Return (EXIT . OUTPUT)."
   (let ((host (claude-manager-remote-ssh-test--host)))
     (skip-unless host)
     (claude-manager-core-test-with
+     (claude-manager-test-with-real-timers
       (claude-manager-startup)
       (let* ((claude-manager-ssh-program claude-manager-remote-ssh-test--real-ssh)
              (s (claude-manager-core-test-create "proj"))
@@ -106,7 +107,7 @@ Emacs keeps serving its sockets meanwhile.  Return (EXIT . OUTPUT)."
                 (should (string-match-p "^drwx------[@+.]? .*claude-manager$" out))))
           ;; (4) The real ssh leaves the sockets: remove them.
           (claude-manager-remote-ssh-test--ssh
-           host nil nil (format "rm -f %s %s" sock1 sock2)))))))
+           host nil nil (format "rm -f %s %s" sock1 sock2))))))))
 
 (ert-deftest claude-manager-the-real-host-test-is-skipped-without-its-variable ()
   "T119: with CLAUDE_MANAGER_TEST_SSH_HOST unset, T120 is skipped, never failed."

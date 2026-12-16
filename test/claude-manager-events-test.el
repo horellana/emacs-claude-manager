@@ -34,8 +34,10 @@
              (cancel-timer tm)))))))
 
 (defun claude-manager-events-test--new-timers ()
-  (cl-remove-if (lambda (tm) (memq tm claude-manager-events-test--baseline))
-                timer-list))
+  "Timers pending now that did not exist before the body: real ones and fake ones."
+  (append (cl-remove-if (lambda (tm) (memq tm claude-manager-events-test--baseline))
+                        timer-list)
+          (claude-manager-test-fake-timers)))
 
 (defun claude-manager-events-test--session (state &optional handle)
   "Register and return a session in STATE."

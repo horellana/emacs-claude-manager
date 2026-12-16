@@ -878,6 +878,41 @@
                      (plist-get (claude-manager-core-test-saved-entry id)
                                 :claude-session-id))))))
 
+(ert-deftest claude-manager-id-changes-share-one-pending-deferred-save-until-it-runs ()
+  "T81: two id-changing hooks leave one deferred save on the scheduler; it writes once; a later hook schedules another."
+  :tags '(:integration)
+  (with-timeout (30 (ert-fail "hang"))
+    (claude-manager-core-test-with
+      (claude-manager-startup)
+      (let* ((s (claude-manager-core-test-create "proj"))
+             (saves 0))
+        (claude-manager-core-test-flush)
+        (advice-add 'claude-manager-registry-save :before
+                    (lambda (&rest _) (cl-incf saves))
+                    '((name . cm-test-save-spy-81)))
+        (unwind-protect
+            (let ((save-timers
+                   (lambda ()
+                     (cl-remove-if-not
+                      (lambda (e) (eq (cadr e) #'claude-manager-core--save-now))
+                      (claude-manager-test-fake-timers)))))
+              (should (null (funcall save-timers)))
+              (claude-manager-core-test-hook
+               s "user-prompt-submit" (claude-manager-core-test--claude-id 201))
+              (claude-manager-core-test-hook
+               s "user-prompt-submit" (claude-manager-core-test--claude-id 202))
+              (should (= 1 (length (funcall save-timers))))
+              (should (= 0 saves))
+              (claude-manager-core-test-flush)
+              (should (= 1 saves))
+              (should (null (funcall save-timers)))
+              (claude-manager-core-test-hook
+               s "user-prompt-submit" (claude-manager-core-test--claude-id 203))
+              (should (= 1 (length (funcall save-timers))))
+              (claude-manager-core-test-flush)
+              (should (= 2 saves)))
+          (advice-remove 'claude-manager-registry-save 'cm-test-save-spy-81))))))
+
 ;;; Fix 3: dependencies checked before launching (T135-T139)
 
 (ert-deftest claude-manager-create-without-jq-refuses-and-leaves-nothing ()

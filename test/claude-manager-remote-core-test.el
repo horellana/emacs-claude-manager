@@ -1323,4 +1323,13 @@ orphan is a plain fake claude of the same conversation."
       (should (claude-manager-remote-test-group-alive-p pgid))
       (should-not (claude-manager-remote-test-launch-calls)))))
 
+(defvar claude-manager-run-at-time-function)
+
+(ert-deftest claude-manager-remote-core-environment-runs-on-real-timers-with-the-fake-clock ()
+  "T89: the synchronous ssh wait needs real timers; the clock stays at 1000.0."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (should (eq #'run-at-time claude-manager-run-at-time-function))
+    (should (= 1000.0 (claude-manager-now)))))
+
 ;;; claude-manager-remote-core-test.el ends here
