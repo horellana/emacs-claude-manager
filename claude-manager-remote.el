@@ -197,6 +197,32 @@ EXIT is nil when the call timed out and the process was killed."
 
 ;;; Preflight
 
+(defconst claude-manager-remote--background-id-regexp
+  "\\`[A-Za-z0-9][A-Za-z0-9_-]\\{0,63\\}\\'"
+  "Short ids of background sessions that are safe to pass to `claude stop'.")
+
+(defun claude-manager-remote--background-id (json claude-id)
+  "Return the short id of the background session of CLAUDE-ID in JSON, or nil.
+JSON is the text printed by `claude agents --json'.  The first entry of kind
+\"background\" whose sessionId is CLAUDE-ID counts, whatever its state.  An id
+that does not match `claude-manager-remote--background-id-regexp' is logged and
+dropped; anything unreadable gives nil without signaling."
+  (ignore-errors
+    (let ((list (json-parse-string json :object-type 'alist :array-type 'list
+                                   :null-object nil :false-object nil)))
+      (catch 'found
+        (dolist (entry list)
+          (when (and (consp entry)
+                     (equal (alist-get 'kind entry) "background")
+                     (equal (alist-get 'sessionId entry) claude-id))
+            (let ((id (alist-get 'id entry)))
+              (if (and (stringp id)
+                       (string-match-p claude-manager-remote--background-id-regexp
+                                       id))
+                  (throw 'found id)
+                (message "claude-manager: id de segundo plano no válido: %S" id)
+                (throw 'found nil)))))))))
+
 (defconst claude-manager-remote--preflight-script
   (mapconcat
    #'identity
@@ -220,6 +246,14 @@ EXIT is nil when the call timed out and the process was killed."
      "if [ \"$resume\" = 0 ] && [ -n \"$real\" ]; then"
      "  top=$(git -C \"$real\" rev-parse --show-toplevel 2>/dev/null)"
      "  case $top in /*) echo \"toplevel=$top\" ;; esac"
+     "fi"
+     "if [ \"$resume\" = 1 ]; then"
+     "  c=$(command -v claude 2>/dev/null); j=$(command -v jq 2>/dev/null)"
+     "  t=$(command -v timeout 2>/dev/null)"
+     "  if [ -n \"$c\" ] && [ -n \"$j\" ] && [ -n \"$t\" ]; then"
+     "    a=$(\"$t\" 5 \"$c\" agents --json </dev/null 2>/dev/null | \"$j\" -c . 2>/dev/null)"
+     "    case $a in ?*) echo \"agents=$a\" ;; esac"
+     "  fi"
      "fi"
      "sd=$HOME/.cache/claude-manager"
      "if [ ! -d \"$sd\" ]; then"
@@ -294,11 +328,12 @@ naming the host when anything is missing or the host does not answer."
      ((/= exit 0)
       (user-error "No se pudo ejecutar ssh en %s: %s" host
                   (string-trim (nth 2 result)))))
-    (claude-manager-remote--preflight-plist host dir alist resume)))
+    (claude-manager-remote--preflight-plist host dir alist resume emacs-id)))
 
-(defun claude-manager-remote--preflight-plist (host dir alist resume)
+(defun claude-manager-remote--preflight-plist (host dir alist resume claude-id)
   "Validate the parsed preflight ALIST of HOST and DIR; return the plist.
-RESUME is as in `claude-manager-remote--preflight'."
+RESUME is as in `claude-manager-remote--preflight'; CLAUDE-ID is the
+conversation whose background session `:background' reports."
   (let* ((get (lambda (key) (alist-get key alist nil nil #'equal)))
          (os (funcall get "os"))
          (darwin (equal os "Darwin"))
@@ -339,7 +374,10 @@ RESUME is as in `claude-manager-remote--preflight'."
           :auth (if (equal auth "ok") 'ok 'locked)
           :orphan (let ((pgid (funcall get "orphan")))
                     (and resume pgid (string-match-p "\\`[0-9]+\\'" pgid)
-                         (string-to-number pgid))))))
+                         (string-to-number pgid)))
+          :background (and resume
+                           (claude-manager-remote--background-id
+                            (funcall get "agents") claude-id)))))
 
 ;;; Remote settings
 

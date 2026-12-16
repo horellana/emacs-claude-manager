@@ -5,7 +5,9 @@
 # (exit 1).  SSH_STUB_AUTH_EXIT overrides the exit code.  Any other call
 # records auth, TERM, COLORTERM, pid, ppid and pgid in the pipeline control
 # dir ($HOME/pipe, or $HOME/pipe/SID/ when $HOME/pipe-per-session exists) and
-# execs claude-pipeline-stub with the same arguments.
+# execs claude-pipeline-stub with the same arguments.  `agents' and `stop'
+# (background sessions) exec claude-agents-stub instead, before anything else is
+# recorded: the pipeline stub would hang on them.
 logged_in() {
   [ "$SSH_STUB_AUTH" = ok ] && return 0
   [ -n "$SSH_STUB_KEYCHAIN" ] && [ -e "$HOME/.stub-keychain/unlocked-${SSH_STUB_CONN:-none}" ] && return 0
@@ -21,6 +23,9 @@ if [ "$1" = auth ] && [ "$2" = status ]; then
   fi
   exit "${SSH_STUB_AUTH_EXIT:-$code}"
 fi
+case $1 in
+  agents|stop) exec "$(dirname "$(readlink -f "$0")")/../claude-agents-stub" "$@" ;;
+esac
 ctl="$HOME/pipe"
 if [ -e "$HOME/pipe-per-session" ]; then
   sid=unknown

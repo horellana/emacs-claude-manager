@@ -231,6 +231,31 @@ Emacs todas las sesiones aparecen como `MUERTA`. Con `R` se relanza la
 conversación (`claude --resume`) conservando nombre y tags. Con `x` se elimina
 una sesión muerta del panel y del archivo.
 
+Si la conversación sigue viva en una sesión en segundo plano de Claude Code
+(local o en el host remoto), al retomar se pregunta `La conversación sigue en
+segundo plano (ID)[ en HOST]. ¿Detenerla y retomarla aquí? `. Si aceptas, se
+detiene con `claude stop` y se retoma en Emacs. Si la rechazas, no se lanza
+nada y el mensaje indica cómo abrirla a mano: `La conversación sigue en segundo
+plano[ en HOST]: ábrela con «claude attach ID»`. Si la sesión no se detiene en
+10 s, tampoco se lanza nada y se avisa con `No se pudo detener la sesión en
+segundo plano ID[ en HOST]`. Si tu `claude` no admite `claude agents`, se retoma
+como siempre.
+
+La opción `claude-manager-resume-stop-running` (grupo `claude-manager`, con
+`M-x customize-option`) decide qué hacer en ese caso, y también con el proceso
+que sigue vivo en el host remoto:
+
+- `ask` (por defecto): pregunta, como se describe arriba.
+- `t`: detiene sin preguntar. Si no se detiene, no se lanza nada y sale el
+  mismo error que al aceptar la pregunta: `No se pudo detener la sesión en
+  segundo plano ID[ en HOST]` para la sesión en segundo plano, o `No se pudo
+  terminar la conversación activa en HOST` para el proceso del host remoto.
+- `nil`: nunca detiene y muestra el mensaje de rechazo.
+
+```elisp
+(setopt claude-manager-resume-stop-running t)
+```
+
 Si el archivo está corrupto o es de una versión desconocida, el panel arranca
 vacío, avisa y mueve el archivo a `sessions.eld.bad-<fecha>` sin modificarlo.
 

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Stub of the `agents' and `stop' commands of the real `claude' CLI (Claude
+# Code background sessions).  Invoked under the name `claude': locally through
+# a symlink in a directory placed first in PATH, on the fake remote through
+# test/bin/remote/claude, which execs it for `agents' and `stop'.
+#
+# State lives in $HOME (a temp dir inside tests):
+#   claude-agents.log   one `CALL ARGS...' line per invocation
+#   agents.json         what `agents --json' prints (`[]' when missing); it may
+#                       be pretty-printed
+# Switches (a file in $HOME with that name; its content is the argument):
+#   agents-unsupported  `agents': stderr "error: unknown command 'agents'", exit 1
+#   agents-hang         `agents': sleeps (exec, so TERM stops it)
+#   agents-exit         `agents': exits with the code in the file
+#   agents-stderr       `agents': also writes noise to stderr
+#   stop-ignored        `stop ID': exit 0 and changes nothing
+#   stop-hang           `stop ID': sleeps
+# Otherwise `stop ID' removes from agents.json the entries whose .id is ID
+# and exits 0.  Any other command fails loudly like test/bin/claude.
+home=${HOME:-/nonexistent}
+{ printf 'CALL'; for a in "$@"; do printf ' %s' "$a"; done; printf '\n'; } >> "$home/claude-agents.log" 2>/dev/null
+case $1 in
+  agents)
+    if [ -e "$home/agents-unsupported" ]; then
+      echo "error: unknown command 'agents'" >&2
+      exit 1
+    fi
+    [ -e "$home/agents-hang" ] && exec sleep 60
+    [ -e "$home/agents-stderr" ] && echo "warning: noisy stderr from claude agents" >&2
+    if [ -e "$home/agents-exit" ]; then
+      code=$(cat "$home/agents-exit")
+      exit "${code:-1}"
+    fi
+    if [ -f "$home/agents.json" ]; then cat "$home/agents.json"; else echo '[]'; fi
+    exit 0
+    ;;
+  stop)
+    [ -e "$home/stop-hang" ] && exec sleep 60
+    [ -e "$home/stop-ignored" ] && exit 0
+    if [ -f "$home/agents.json" ]; then
+      tmp="$home/agents.json.$$"
+      if jq --arg id "$2" 'map(select((type != "object") or (.id != $id)))' \
+           "$home/agents.json" > "$tmp"; then
+        mv "$tmp" "$home/agents.json"
+      else
+        rm -f "$tmp"
+      fi
+    fi
+    exit 0
+    ;;
+esac
+echo "test/bin/claude-agents-stub: STUB. Unsupported command: $*" >&2
+exit 1

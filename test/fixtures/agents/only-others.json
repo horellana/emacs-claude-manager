@@ -1,0 +1,16 @@
+[
+  {
+    "kind": "background",
+    "id": "aaaa1111",
+    "sessionId": "99999999-aaaa-4bbb-8ccc-dddddddddddd",
+    "state": "working",
+    "pid": 100
+  },
+  {
+    "kind": "interactive",
+    "id": "bbbb2222",
+    "sessionId": "88888888-aaaa-4bbb-8ccc-dddddddddddd",
+    "state": "idle",
+    "pid": 101
+  }
+]
