@@ -52,25 +52,49 @@ it when it is loaded.")
 (defvar claude-manager-core--save-timer nil
   "The pending deferred registry save timer, or nil.")
 
-(defconst claude-manager-core--title-delay 0.5
+(defvar claude-manager-core--title-delay 0.5
   "Seconds of idle time before a transcript is read for its title.")
 
-(defconst claude-manager-core--ssh-connect-timeout 10
+(defvar claude-manager-core--ssh-connect-timeout 10
   "Seconds ssh waits to connect when it launches a remote session.")
 
-(defconst claude-manager-core--kill-grace 12
+(defvar claude-manager-core--kill-grace 12
   "Seconds after a kill during which a resume waits for the remote to end.
 On the host the watcher of the killed session ends it within 10 seconds.")
 
-;; Dynamic so the tests can shorten them.
-(defconst claude-manager-core--agents-timeout 5
+(defvar claude-manager-core--agents-timeout 5
   "Seconds a local `claude agents' or `claude stop' may run.")
 
-(defconst claude-manager-core--background-stop-wait 10
+(defvar claude-manager-core--background-stop-wait 10
   "Seconds to wait for a stopped background session to leave the list.")
 
-(defconst claude-manager-core--background-poll 0.5
+(defvar claude-manager-core--background-poll 0.5
   "Seconds between two local checks of the list of background sessions.")
+
+(defvar claude-manager-core--remote-call-cap 15
+  "Seconds the ssh call of a stop or an end of a remote group may take.")
+
+(defvar claude-manager-core--stop-script-cap 14
+  "Seconds the whole stop script of a remote background session may run.
+It stays under `claude-manager-core--remote-call-cap'.")
+
+(defvar claude-manager-core--stop-script-stop-timeout 5
+  "Seconds the `claude stop' of the stop script may run.")
+
+(defvar claude-manager-core--stop-script-agents-timeout 3
+  "Seconds each `claude agents' of the stop script may run.")
+
+(defvar claude-manager-core--stop-script-wait 10
+  "Seconds the stop script waits for the session to leave the list.")
+
+(defvar claude-manager-core--end-orphan-wait 10
+  "Seconds the end-orphan script waits for the group to end.")
+
+(defvar claude-manager-core--watcher-poll 5
+  "Seconds between two checks of the watcher of a remote session.")
+
+(defvar claude-manager-core--watcher-grace 5
+  "Seconds the watcher waits between HUP and KILL of the group.")
 
 (defvar claude-manager-core--killed-at (make-hash-table :test #'equal)
   "Id of a remote session -> `float-time' at which the user killed it.")
@@ -255,8 +279,10 @@ password that PASSWORD (non-nil: one is waiting) is fetched by."
        "case $p in ''|*[!0-9]*) p=$PPID ;; esac"
        ;; The watcher: when the ssh server process is gone, end the group.
        (concat "( trap 'kill $s 2>/dev/null; exit 0' TERM; "
-               "while kill -0 \"$p\" 2>/dev/null; do sleep 5 & s=$!; wait \"$s\"; done; "
-               "rm -f \"$sock\"; trap '' HUP; kill -HUP -$g; sleep 5; kill -KILL -$g ) &")
+               (format "while kill -0 \"$p\" 2>/dev/null; do sleep %d & s=$!; wait \"$s\"; done; "
+                       claude-manager-core--watcher-poll)
+               (format "rm -f \"$sock\"; trap '' HUP; kill -HUP -$g; sleep %d; kill -KILL -$g ) &"
+                       claude-manager-core--watcher-grace))
        "w=$!"
        "trap 'kill \"$w\" 2>/dev/null; rm -f \"$sock\"' EXIT"
        ;; Over -tt, macOS `security' reads the password from the terminal and
@@ -357,22 +383,26 @@ after.  PASSWORD, when non-nil, is handed to the remote once, by nonce."
 
 (defun claude-manager-core--end-orphan-script (pgid)
   "Return the shell script that ends the process group PGID.
-It sends TERM, waits up to 10 seconds and exits 1 if the group is still
-there.  The negative pid is given without `--': dash rejects that form."
+It sends TERM, waits up to `claude-manager-core--end-orphan-wait' seconds and
+exits 1 if the group is still there.  The negative pid is given without `--':
+dash rejects that form."
   (format (concat "kill -TERM -%d 2>/dev/null\n"
                   "i=0\n"
-                  "while kill -0 -%d 2>/dev/null && [ $i -lt 50 ]; do\n"
+                  "while kill -0 -%d 2>/dev/null && [ $i -lt %d ]; do\n"
                   "  sleep 0.2; i=$((i + 1))\n"
                   "done\n"
                   "if kill -0 -%d 2>/dev/null; then exit 1; fi\n"
                   "exit 0")
-          pgid pgid pgid))
+          pgid pgid (* claude-manager-core--end-orphan-wait 5) pgid))
 
 (defun claude-manager-core--end-orphan (remote pgid)
-  "End the process group PGID on REMOTE: TERM, then wait up to 10 seconds.
-Signal a `user-error' if it is still there; the call is capped at 15 seconds."
+  "End the process group PGID on REMOTE: TERM, then wait.
+Wait up to `claude-manager-core--end-orphan-wait' seconds and signal a
+`user-error' if it is still there; the call is capped at
+`claude-manager-core--remote-call-cap' seconds."
   (let* ((script (claude-manager-core--end-orphan-script pgid))
-         (result (let ((claude-manager-remote--preflight-timeout 15))
+         (result (let ((claude-manager-remote--preflight-timeout
+                          claude-manager-core--remote-call-cap))
                    (claude-manager-remote--run
                     remote (claude-manager-remote--login-command script)))))
     (unless (eql (nth 0 result) 0)
@@ -439,21 +469,24 @@ Signal a `user-error' if it stays."
 
 (defun claude-manager-core--stop-background-script (claude jq timeout short-id claude-id)
   "Return the sh script that stops the background session SHORT-ID.
-It runs CLAUDE stop under TIMEOUT 5, then waits up to 10 seconds for JQ to
-confirm that the list of `agents', each read under TIMEOUT 3, no longer holds a
-background session of CLAUDE-ID.  A failed or unreadable list counts as still
-running.  Exit 0 if gone, else 1.  The whole script runs under TIMEOUT 14, so
+It runs CLAUDE stop under TIMEOUT `--stop-script-stop-timeout' seconds, then
+waits up to `--stop-script-wait' seconds for JQ to confirm that the list of
+`agents', each read under TIMEOUT `--stop-script-agents-timeout' seconds, no
+longer holds a background session of CLAUDE-ID.  A failed or unreadable list
+counts as still running.  Exit 0 if gone, else 1.  The whole script runs under
+TIMEOUT `--stop-script-cap' seconds (all `claude-manager-core' variables), so
 it ends by itself, with a status other than 0, before the ssh cap.  The inner
 timeouts use `--foreground' so they stay in the process group the outer one
 terminates, and no hung `claude' outlives the script."
   (let* ((q #'claude-manager-remote--quote)
          (inner
           (concat
-           (format "%s --foreground 5 %s stop %s </dev/null >/dev/null 2>&1\n"
-                   (funcall q timeout) (funcall q claude) (funcall q short-id))
+           (format "%s --foreground %d %s stop %s </dev/null >/dev/null 2>&1\n"
+                   (funcall q timeout) claude-manager-core--stop-script-stop-timeout
+                   (funcall q claude) (funcall q short-id))
            (format (concat "i=0\n"
-                           "while [ $i -lt 50 ]; do\n"
-                           "  l=$(%s --foreground 3 %s agents --json </dev/null 2>/dev/null) &&\n"
+                           "while [ $i -lt %d ]; do\n"
+                           "  l=$(%s --foreground %d %s agents --json </dev/null 2>/dev/null) &&\n"
                            "    printf '%%s' \"$l\" | %s -e --arg s %s"
                            " 'type == \"array\" and"
                            " (any(.[]; .kind == \"background\" and .sessionId == $s) | not)'"
@@ -461,18 +494,22 @@ terminates, and no hung `claude' outlives the script."
                            "  sleep 0.2; i=$((i + 1))\n"
                            "done\n"
                            "exit 1")
-                   (funcall q timeout) (funcall q claude) (funcall q jq)
-                   (funcall q claude-id)))))
-    (format "exec %s 14 sh -c %s" (funcall q timeout) (funcall q inner))))
+                   (* claude-manager-core--stop-script-wait 5)
+                   (funcall q timeout) claude-manager-core--stop-script-agents-timeout
+                   (funcall q claude) (funcall q jq) (funcall q claude-id)))))
+    (format "exec %s %d sh -c %s" (funcall q timeout)
+            claude-manager-core--stop-script-cap (funcall q inner))))
 
 (defun claude-manager-core--stop-remote-background (remote pre short-id claude-id)
   "Stop the background session SHORT-ID of CLAUDE-ID on REMOTE.
-PRE is its preflight.  One ssh call, capped at 15 seconds; signal a
-`user-error' if the session is still there."
+PRE is its preflight.  One ssh call, capped at
+`claude-manager-core--remote-call-cap' seconds; signal a `user-error' if the
+session is still there."
   (let* ((script (claude-manager-core--stop-background-script
                   (plist-get pre :claude) (plist-get pre :jq)
                   (plist-get pre :timeout) short-id claude-id))
-         (result (let ((claude-manager-remote--preflight-timeout 15))
+         (result (let ((claude-manager-remote--preflight-timeout
+                          claude-manager-core--remote-call-cap))
                    (claude-manager-remote--run
                     remote (claude-manager-remote--login-command script)))))
     (unless (eql (nth 0 result) 0)
