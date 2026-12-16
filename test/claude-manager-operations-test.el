@@ -590,9 +590,9 @@ a form giving the error text, with DIR and HOST bound."
             (claude-manager-remote-core-test-ui nil t
               (claude-manager-operations-test--press "R" id)
               (should (equal (list claude-manager-operations-test--bg-question)
-                             claude-manager-remote-core-test--confirm-prompts)))
+                             claude-manager-remote-core-test--confirm-prompts))
+              (should (eq 'ok (car (claude-manager-test-await-handle h)))))
           (advice-remove 'claude-manager-host-start 'cm-test-operations-probe))
-        (should (eq 'ok (car (claude-manager-test-await-handle h))))
         (should (equal '(nil) listed-at-start))
         (should (equal (list (list "stop" claude-manager-test-bg-short-id))
                        (claude-manager-operations-test--stop-calls)))

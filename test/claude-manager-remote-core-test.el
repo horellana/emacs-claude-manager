@@ -272,6 +272,8 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
   "T88: user-error naming the host; no launch, row or registry; the password is not cached."
   :tags '(:integration)
   (claude-manager-remote-core-test-with-locked-keychain nil
+    ;; Answering the pause opens the panel: have it before the snapshot.
+    (claude-manager-remote-core-test-boot)
     (claude-manager-remote-core-test-ui "bad-pw-1" nil
       (let ((msg (claude-manager-remote-core-test--refused-late
                    (claude-manager-create
@@ -1033,8 +1035,18 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
         ;; Real values: the hang is cut by the real timeouts, so real timers.
         (claude-manager-test-with-real-timers
           (claude-manager-remote-core-test-ui nil t
-            (should (equal claude-manager-remote-core-test--bg-failure
-                           (claude-manager-remote-core-test--late-error id)))))
+            (let* ((h (claude-manager-test-start (claude-manager-resume id)))
+                   (result
+                    (claude-manager-test-await-handle
+                     h :real-cap 20
+                     :on-step
+                     (lambda (hh)
+                       (when (eq 'confirm (claude-manager-operation-step id))
+                         (claude-manager-core-test-command-on-row
+                          id #'claude-manager-resume-session))))))
+              (should (eq 'error (nth 0 result)))
+              (should (equal claude-manager-remote-core-test--bg-failure
+                             (nth 2 result))))))
         (should (< (- (float-time) start) 17.0)))
       (should-not (claude-manager-remote-test-launch-calls))
       (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
