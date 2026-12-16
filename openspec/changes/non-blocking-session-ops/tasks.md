@@ -18,11 +18,11 @@ Requisito previo: `speed-up-ci-tests` fusionado en `dev` (planificador inyectabl
 
 ## 3. Operaciones remotas (slice 2)
 
-- [ ] 3.1 Crear en remoto de forma asíncrona, con la fila provisional en INICIANDO que solo se guarda al lanzar y desaparece con un error (D2). Se verifica con tests de "Creación correcta", "La creación falla", "Host lento al crear" y "Contraseña incorrecta" (no queda ninguna fila).
-- [ ] 3.2 Hacer asíncrona la verificación del llavero y pedir la contraseña al responder la pausa. Se verifica con tests de "Llavero bloqueado al retomar" y "Contraseña recordada", y de que la contraseña no aparece en el argv de ningún proceso.
-- [ ] 3.3 Hacer asíncronos `--stop-remote-background` y `--end-orphan`, cada uno tras su pausa, en el orden actual (primero el segundo plano). Se verifica con los tests de `resume-background-session` y del huérfano migrados, incluidos "No se detiene a tiempo" y "El proceso remoto no termina", sin esperas reales.
-- [ ] 3.4 Reescribir `--await-remote-end` con timers sobre el planificador y pasar `killed-at` a `claude-manager-now` en el mismo commit (D7). Se verifica con un test en reloj falso del escenario "Esperar a que termine una sesión recién matada": vuelve a comprobar cada 1 s y se rinde al acabar la gracia.
-- [ ] 3.5 Añadir el test de "Emacs sigue respondiendo" en remoto (D8): con un stub de ssh que tarda 1 s en responder al preflight, la llamada a retomar vuelve en menos de 50 ms y la operación termina después por el CALLBACK. Se verifica con ese test en verde y viendo que falla contra el código síncrono.
+- [x] 3.1 Crear en remoto de forma asíncrona, con la fila provisional en INICIANDO que solo se guarda al lanzar y desaparece con un error (D2). Se verifica con tests de "Creación correcta", "La creación falla", "Host lento al crear" y "Contraseña incorrecta" (no queda ninguna fila).
+- [x] 3.2 Hacer asíncrona la verificación del llavero y pedir la contraseña al responder la pausa. Se verifica con tests de "Llavero bloqueado al retomar" y "Contraseña recordada", y de que la contraseña no aparece en el argv de ningún proceso.
+- [x] 3.3 Hacer asíncronos `--stop-remote-background` y `--end-orphan`, cada uno tras su pausa, en el orden actual (primero el segundo plano). Se verifica con los tests de `resume-background-session` y del huérfano migrados, incluidos "No se detiene a tiempo" y "El proceso remoto no termina", sin esperas reales.
+- [x] 3.4 Reescribir `--await-remote-end` con timers sobre el planificador y pasar `killed-at` a `claude-manager-now` en el mismo commit (D7). Se verifica con un test en reloj falso del escenario "Esperar a que termine una sesión recién matada": vuelve a comprobar cada 1 s y se rinde al acabar la gracia.
+- [x] 3.5 Añadir el test de "Emacs sigue respondiendo" en remoto (D8): con un stub de ssh que tarda 1 s en responder al preflight, la llamada a retomar vuelve en menos de 50 ms y la operación termina después por el CALLBACK. Se verifica con ese test en verde y viendo que falla contra el código síncrono.
 
 ## 4. Operaciones locales (slice 3)
 
