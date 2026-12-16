@@ -224,7 +224,7 @@
 
 (ert-deftest claude-manager-emacs-stays-responsive-while-four-sessions-send-events ()
   "T115: with 4 sessions fed by the real script for 3 s, no timer gap reaches 100 ms."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-startup)
     (claude-manager-panel-open)

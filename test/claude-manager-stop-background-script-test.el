@@ -23,6 +23,21 @@
 
 (declare-function claude-manager-core--stop-background-script "claude-manager-core")
 
+;; Timing knobs of the generated script (rendered into it as integers).
+(defvar claude-manager-core--stop-script-cap)
+(defvar claude-manager-core--stop-script-stop-timeout)
+(defvar claude-manager-core--stop-script-agents-timeout)
+(defvar claude-manager-core--stop-script-wait)
+
+(defmacro claude-manager-stop-background-test-with-timings (cap stop agents wait &rest body)
+  "Run BODY with the script's outer CAP, STOP and AGENTS timeouts and WAIT, in s."
+  (declare (indent 4))
+  `(let ((claude-manager-core--stop-script-cap ,cap)
+         (claude-manager-core--stop-script-stop-timeout ,stop)
+         (claude-manager-core--stop-script-agents-timeout ,agents)
+         (claude-manager-core--stop-script-wait ,wait))
+     ,@body))
+
 (defconst claude-manager-stop-background-test-cap 25
   "Seconds after which a shell running the script is killed.")
 
@@ -96,18 +111,19 @@ Return (CLAUDE JQ TIMEOUT), their absolute paths."
                       (claude-manager-test-agents-log home)))
       (should-not (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id)))))
 
-(ert-deftest claude-manager-stop-background-script-fails-after-ten-seconds-when-the-session-ignores-the-stop ()
-  "T22: stop ignored: exit 1 after the 10 s wait."
-  :tags '(:integration :slow)
+(ert-deftest claude-manager-stop-background-script-fails-after-the-wait-when-the-session-ignores-the-stop ()
+  "T22 (wait 1 s): stop ignored: exit 1 after the wait, the entry still listed."
+  :tags '(:integration)
   (claude-manager-stop-background-test-for-each-shell
     (claude-manager-test-agents-install home "background-pretty")
     (claude-manager-test-agents-flag home "stop-ignored")
     (let* ((paths (claude-manager-stop-background-test--link-dir "bin"))
-           (result (claude-manager-stop-background-test--run
-                    shell (claude-manager-stop-background-test--script paths))))
+           (result (claude-manager-stop-background-test-with-timings 14 5 3 1
+                     (claude-manager-stop-background-test--run
+                      shell (claude-manager-stop-background-test--script paths)))))
       (should (eql 1 (car result)))
-      (should (>= (cdr result) 8))
-      (should (< (cdr result) 15))
+      (should (>= (cdr result) 0.8))
+      (should (< (cdr result) 3))
       (should (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id)))))
 
 (ert-deftest claude-manager-stop-background-script-ignores-other-background-sessions-still-listed ()
@@ -144,29 +160,31 @@ Return (CLAUDE JQ TIMEOUT), their absolute paths."
       (should-not (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id)))))
 
 (ert-deftest claude-manager-stop-background-script-counts-a-failing-agents-query-as-still-running ()
-  "T25: the session is gone from the list but `agents' fails: exit 1 after 10 s."
-  :tags '(:integration :slow)
+  "T25 (wait 1 s): the session is gone from the list but `agents' fails: exit 1."
+  :tags '(:integration)
   (claude-manager-stop-background-test-for-each-shell
     (claude-manager-test-agents-write home "[]")
     (claude-manager-test-agents-flag home "agents-exit" "1")
     (let* ((paths (claude-manager-stop-background-test--link-dir "bin"))
-           (result (claude-manager-stop-background-test--run
-                    shell (claude-manager-stop-background-test--script paths))))
+           (result (claude-manager-stop-background-test-with-timings 14 5 3 1
+                     (claude-manager-stop-background-test--run
+                      shell (claude-manager-stop-background-test--script paths)))))
       (should (eql 1 (car result)))
-      (should (>= (cdr result) 8))
-      (should (< (cdr result) 15)))))
+      (should (>= (cdr result) 0.8))
+      (should (< (cdr result) 3)))))
 
 (ert-deftest claude-manager-stop-background-script-counts-an-unreadable-agents-list-as-still-running ()
-  "T25: `agents' exits 0 with text that is not JSON: exit 1 after 10 s."
-  :tags '(:integration :slow)
+  "T25b (wait 1 s): `agents' exits 0 with text that is not JSON: exit 1."
+  :tags '(:integration)
   (claude-manager-stop-background-test-for-each-shell
     (claude-manager-test-agents-write home "this is not JSON")
     (let* ((paths (claude-manager-stop-background-test--link-dir "bin"))
-           (result (claude-manager-stop-background-test--run
-                    shell (claude-manager-stop-background-test--script paths))))
+           (result (claude-manager-stop-background-test-with-timings 14 5 3 1
+                     (claude-manager-stop-background-test--run
+                      shell (claude-manager-stop-background-test--script paths)))))
       (should (eql 1 (car result)))
-      (should (>= (cdr result) 8))
-      (should (< (cdr result) 15)))))
+      (should (>= (cdr result) 0.8))
+      (should (< (cdr result) 3)))))
 
 (ert-deftest claude-manager-stop-background-script-quotes-program-paths-with-spaces-and-quotes ()
   "T26: claude and jq under a directory with spaces and single quotes work."
@@ -191,36 +209,67 @@ Return (CLAUDE JQ TIMEOUT), their absolute paths."
   (cl-remove-if-not #'claude-manager-remote-test-process-alive-p
                     (claude-manager-remote-test--home-pids home)))
 
-(defun claude-manager-stop-background-test--check-bounded (shell home)
-  "Run the script under SHELL against a stub in HOME: it must give up in time.
-Expect a non-zero exit in under 15 s and no process of the stub left."
+(defun claude-manager-stop-background-test--check-bounded (shell home limit)
+  "Run the script under SHELL against a stub in HOME (timings already bound).
+Expect a non-zero exit in under LIMIT seconds and no process of the stub left."
   (unwind-protect
       (let* ((paths (claude-manager-stop-background-test--link-dir "bin"))
              (result (claude-manager-stop-background-test--run
                       shell (claude-manager-stop-background-test--script paths))))
         (should (integerp (car result)))
         (should-not (eql 0 (car result)))
-        (should (< (cdr result) 15))
+        (should (< (cdr result) limit))
         (claude-manager-test-settle 0.5)
         (should-not (claude-manager-stop-background-test--stub-alive home)))
     (claude-manager-remote-test--cleanup home)))
 
-(ert-deftest claude-manager-stop-background-script-gives-up-in-time-and-leaves-nothing-when-claude-stop-hangs ()
-  "3.5: `claude stop' hangs: non-zero exit in under 15 s, no stub process alive."
-  :tags '(:integration :slow)
+(ert-deftest claude-manager-stop-background-script-outer-cap-ends-a-hung-claude-stop-and-leaves-nothing ()
+  "T30: cap 1 s, stop timeout 5 s, `claude stop' hangs: the cap ends it."
+  :tags '(:integration)
   (claude-manager-stop-background-test-for-each-shell
     (claude-manager-test-agents-install home "background-pretty")
     (claude-manager-test-agents-flag home "stop-hang")
-    (claude-manager-stop-background-test--check-bounded shell home)))
+    (claude-manager-stop-background-test-with-timings 1 5 3 10
+      (claude-manager-stop-background-test--check-bounded shell home 2.5))))
 
-(ert-deftest claude-manager-stop-background-script-gives-up-in-time-and-leaves-nothing-when-claude-agents-hangs ()
-  "3.5: the stop does not remove the entry and `agents' hangs: bounded, nothing alive."
-  :tags '(:integration :slow)
+(ert-deftest claude-manager-stop-background-script-outer-cap-ends-a-hung-agents-query-and-leaves-nothing ()
+  "T31: cap 2 s, agents timeout 5 s, stop ignored and `agents' hangs."
+  :tags '(:integration)
   (claude-manager-stop-background-test-for-each-shell
     (claude-manager-test-agents-install home "background-pretty")
     (claude-manager-test-agents-flag home "stop-ignored")
     (claude-manager-test-agents-flag home "agents-hang")
-    (claude-manager-stop-background-test--check-bounded shell home)))
+    (claude-manager-stop-background-test-with-timings 2 5 5 10
+      (claude-manager-stop-background-test--check-bounded shell home 3.5))))
+
+(ert-deftest claude-manager-stop-background-script-inner-stop-timeout-lets-the-wait-continue ()
+  "T32: cap 4, stop timeout 1, agents timeout 1, wait 1: exit 1, agents asked after the stop."
+  :tags '(:integration)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-test-agents-install home "background-pretty")
+    (claude-manager-test-agents-flag home "stop-hang")
+    (unwind-protect
+        (let* ((paths (claude-manager-stop-background-test--link-dir "bin"))
+               (result (claude-manager-stop-background-test-with-timings 4 1 1 1
+                         (claude-manager-stop-background-test--run
+                          shell (claude-manager-stop-background-test--script paths))))
+               (log (claude-manager-test-agents-log home))
+               (stop-at (cl-position-if (lambda (c) (equal (car c) "stop")) log)))
+          (should (eql 1 (car result)))
+          (should (< (cdr result) 4))
+          (should stop-at)
+          (should (cl-some (lambda (c) (equal (car c) "agents"))
+                           (nthcdr (1+ stop-at) log))))
+      (claude-manager-remote-test--cleanup home))))
+
+(ert-deftest claude-manager-stop-background-script-gives-up-within-the-real-cap-when-claude-stop-hangs ()
+  "T33: real values (dash only): `claude stop' hangs: non-zero in under 15 s, nothing alive."
+  :tags '(:integration :slow)
+  (claude-manager-test-with-env
+    (let ((shell (claude-manager-stop-background-test--shell "dash")))
+      (claude-manager-test-agents-install home "background-pretty")
+      (claude-manager-test-agents-flag home "stop-hang")
+      (claude-manager-stop-background-test--check-bounded shell home 15))))
 
 (provide 'claude-manager-stop-background-script-test)
 ;;; claude-manager-stop-background-script-test.el ends here

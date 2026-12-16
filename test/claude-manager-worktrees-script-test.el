@@ -376,7 +376,7 @@ Inside BODY, `shell' is the absolute path of the shell and the test runs in
 
 (ert-deftest claude-manager-worktrees-script-remote-computation-does-not-block-emacs ()
   "T184: while a remote computation waits 5 s for a slow host, a 10 ms timer never gaps 100 ms."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-worktrees-test-with-env
     (claude-manager-remote-test-with
       :programs '()
@@ -446,7 +446,7 @@ Inside BODY, `shell' is the absolute path of the shell and the test runs in
 
 (ert-deftest claude-manager-worktrees-script-slow-local-du-does-not-block-emacs ()
   "T208: a du that sleeps 3 s never makes a 10 ms timer gap more than 100 ms."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-worktrees-test-with-env
     (let* ((repo (claude-manager-worktrees-test-make-repo "repo"))
            (_ (claude-manager-worktrees-test-add-worktree

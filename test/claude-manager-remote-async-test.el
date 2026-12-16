@@ -149,7 +149,7 @@ Return (:result LIST :calls N :proc PROC :elapsed SECONDS)."
 
 (ert-deftest claude-manager-remote-async-does-not-block-emacs-during-a-long-command ()
   "T162: a 10 ms timer never gaps more than 100 ms while a 5 s command runs."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (let* ((probe (claude-manager-worktrees-test-start-gap-probe))
          (r (claude-manager-remote-async-test--await nil "sleep 5" nil 30 15))
          (gap (claude-manager-worktrees-test-stop-gap-probe probe)))

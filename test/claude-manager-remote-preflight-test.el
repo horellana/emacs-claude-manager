@@ -412,16 +412,18 @@
                             (claude-manager-remote-test-read
                              ".stub-keychain/log")))))
 
-(ert-deftest claude-manager-remote-verify-password-gives-up-on-a-silent-host-within-ten-seconds ()
-  :tags '(:integration :slow)
+(ert-deftest claude-manager-remote-verify-password-gives-up-on-a-silent-host-at-the-preflight-timeout ()
+  "T39: with the preflight timeout at 1 s a silent host gives nil in under 2.5 s."
+  :tags '(:integration)
   (claude-manager-remote-test-with
     :programs claude-manager-remote-preflight-test--darwin-programs
     :env '("SSH_STUB_SLEEP=30")
     (let* ((start (float-time))
-           (ok (claude-manager-remote--verify-password
-                (claude-manager-remote-preflight-test--remote) "secreto")))
+           (ok (let ((claude-manager-remote--preflight-timeout 1))
+                 (claude-manager-remote--verify-password
+                  (claude-manager-remote-preflight-test--remote) "secreto"))))
       (should-not ok)
-      (should (< (- (float-time) start) 10.5)))))
+      (should (< (- (float-time) start) 2.5)))))
 
 ;;; Remote hook command (4.2)
 
@@ -860,7 +862,7 @@ Either may be nil.  The body is attachment lines, generated here."
       (should-not (plist-get r :background)))))
 
 (ert-deftest claude-manager-remote-preflight-gives-up-on-a-hung-agents-query-without-failing ()
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-remote-test-with
     (claude-manager-remote-test-agents-install "background-pretty")
     (claude-manager-remote-test-agents-flag "agents-hang")

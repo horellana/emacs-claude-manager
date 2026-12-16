@@ -62,7 +62,7 @@ Emacs keeps serving its sockets meanwhile.  Return (EXIT . OUTPUT)."
 
 (ert-deftest claude-manager-real-host-preflight-and-remote-events-reach-the-local-server ()
   "T120: real preflight; the generated hook command over a real -R socket delivers an event; the socket is 0600 in a 0700 directory; no claude is launched."
-  :tags '(:ssh :integration :slow)
+  :tags '(:ssh :integration)
   (let ((host (claude-manager-remote-ssh-test--host)))
     (skip-unless host)
     (claude-manager-core-test-with

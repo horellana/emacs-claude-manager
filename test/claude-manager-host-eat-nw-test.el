@@ -128,7 +128,7 @@ Return their sizes, in order."
 
 (ert-deftest claude-manager-host-eat-nw-process-sees-the-window-of-a-session-shown-later ()
   "T22: started unshown and shown in a later step, process, terminal and window agree."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-test-with-env
     (let* ((r (car (claude-manager-host-eat-nw-test--run
                     "claude-manager-host-eat-nw-driver.el" "t22")))
@@ -137,7 +137,7 @@ Return their sizes, in order."
 
 (ert-deftest claude-manager-host-eat-nw-process-sees-the-window-when-created-and-shown-in-one-command ()
   "T23: started and shown in the same callback, all three sizes agree and are not 24x80."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-test-with-env
     (let* ((r (car (claude-manager-host-eat-nw-test--run
                     "claude-manager-host-eat-nw-driver.el" "t23")))
@@ -146,7 +146,7 @@ Return their sizes, in order."
 
 (ert-deftest claude-manager-host-eat-nw-process-follows-height-only-changes ()
   "T24: splitting below lowers the rows, deleting the other windows restores them; cols stay."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-test-with-env
     (claude-manager-host-eat-nw-test--height-changes
      (car (claude-manager-host-eat-nw-test--run
@@ -154,7 +154,7 @@ Return their sizes, in order."
 
 (ert-deftest claude-manager-host-eat-nw-process-follows-width-changes ()
   "T25: splitting to the right lowers the columns and keeps the rows."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-test-with-env
     (pcase-let ((`(,full ,split)
                  (claude-manager-host-eat-nw-test--sizes
@@ -166,7 +166,7 @@ Return their sizes, in order."
 
 (ert-deftest claude-manager-host-eat-nw-process-matches-the-new-window-when-shown-again-in-a-smaller-one ()
   "T26: shown, hidden, frame split, shown in the smaller window: the process matches it."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-test-with-env
     (pcase-let ((`(,full ,small)
                  (claude-manager-host-eat-nw-test--sizes
@@ -179,7 +179,7 @@ Return their sizes, in order."
 
 (ert-deftest claude-manager-host-eat-nw-showing-and-splitting-a-finished-session-raises-no-error ()
   "T27: a session whose process exited can be shown and its window split without hook errors."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-test-with-env
     (let* ((r (car (claude-manager-host-eat-nw-test--run
                     "claude-manager-host-eat-nw-driver.el" "t27")))
@@ -193,7 +193,7 @@ Return their sizes, in order."
 
 (ert-deftest claude-manager-host-eat-nw-height-changes-are-followed-with-the-old-package-loaded-and-in-use ()
   "T28: T24 again with the old package loaded, optimizing resizes, with a session of its own open."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-test-with-env
     (let ((r (car (claude-manager-host-eat-nw-test--run
                    "claude-manager-host-eat-nw-claude-code.el"))))
