@@ -16,6 +16,7 @@
   :group 'tools
   :prefix "claude-manager-")
 
+(require 'claude-manager-faces)
 (require 'claude-manager-model)
 (require 'claude-manager-host)
 (require 'claude-manager-state)
