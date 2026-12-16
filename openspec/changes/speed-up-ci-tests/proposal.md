@@ -11,7 +11,7 @@ El job de CI pasó de ~370 s (15-12) a ~620 s (mediana de 8 ejecuciones verdes d
 - **Contrato real preservado**: un test instantáneo verifica las relaciones entre los topes (p. ej. tope del script < tope de ssh; tope del resume ≤ 17 s; cotas de los specs: 10 s preflight, 15 s limpieza remota, 60 s a MUERTA). Se conserva un solo test `:slow` por contrato con los valores reales.
 - **Tests aislados para correr en paralelo**: los archivos de test dejan de cargar tests de otros archivos (los helpers compartidos se separan en módulos `*-helper.el`), y los identificadores fijos de conversación que el código busca en la tabla de procesos (`claude-manager-test-bg-claude-id` y similares) pasan a ser únicos por proceso.
 - **`make test` en paralelo**: un proceso Emacs por archivo con `make -j`, con el log unido para `check-skips`. CI sigue siendo un único job.
-- **Medición antes/después**: la línea base es la de arriba; el cambio se acepta con la mediana y el peor caso de 5 ejecuciones de CI, con el mismo número de tests (668) y los mismos 2 skips permitidos.
+- **Medición antes/después**: la línea base es la de arriba; el cambio se acepta con la mediana y el peor caso de 5 ejecuciones de CI, sin perder ningún test de la línea base (764, ver baseline.md; el cambio suma tests nuevos) y con los mismos 2 skips permitidos.
 
 Fuera de alcance: cachear apt o ELPA (ahorro medido ≤ 20 s), repartir en varios jobs, y correr `:slow` solo hacia `main` o en un cron.
 
