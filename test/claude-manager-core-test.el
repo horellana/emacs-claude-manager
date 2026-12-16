@@ -1491,6 +1491,124 @@ Needs the agents stub installed by the caller."
           (should (string-match-p "not dead" (cadr err))))
         (should-not (claude-manager-test-agents-log home))))))
 
+;;; Option `claude-manager-resume-stop-running' (resume-background-session 5.1)
+
+(defvar claude-manager-resume-stop-running)
+(declare-function claude-manager-core--confirm-stop "claude-manager-core")
+
+(ert-deftest claude-manager-resume-stop-running-defaults-to-ask ()
+  "T51: the standard value of the option is `ask'."
+  (let ((standard (get 'claude-manager-resume-stop-running 'standard-value)))
+    (should standard)
+    (should (eq 'ask (eval (car standard) t)))))
+
+(ert-deftest claude-manager-resume-stop-running-is-a-customizable-choice-of-ask-t-and-nil ()
+  "T52: a user option of the claude-manager group offering exactly ask, t, nil."
+  (should (custom-variable-p 'claude-manager-resume-stop-running))
+  (should (member '(claude-manager-resume-stop-running custom-variable)
+                  (get 'claude-manager 'custom-group)))
+  (let* ((type (get 'claude-manager-resume-stop-running 'custom-type))
+         (values (mapcar #'car (mapcar #'last (cdr type)))))
+    (should (eq 'choice (car type)))
+    (should (= 3 (length values)))
+    (should-not (cl-set-exclusive-or values '(ask t nil) :test #'equal))
+    (should (cl-every (lambda (c) (eq 'const (car c))) (cdr type)))))
+
+(ert-deftest claude-manager-resume-with-stop-running-t-stops-the-background-session-without-asking ()
+  "T53: option t: no prompt, stopped before the host starts, --resume, idle."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let* ((claude-manager-resume-stop-running t)
+             (s (claude-manager-core-test--bg-session))
+             (home (getenv "HOME"))
+             (listed-at-start nil)
+             (probe (lambda (&rest _)
+                      (push (claude-manager-test-agents-listed-p home "51fa75a2")
+                            listed-at-start))))
+        (advice-add 'claude-manager-host-start :before probe
+                    '((name . cm-test-bg-always-probe)))
+        (unwind-protect
+            (claude-manager-core-test--answering nil
+              (claude-manager-resume (claude-manager-session-id s)))
+          (advice-remove 'claude-manager-host-start 'cm-test-bg-always-probe))
+        (should-not claude-manager-core-test--prompts)
+        (should (member '("stop" "51fa75a2")
+                        (claude-manager-test-agents-log home)))
+        (should (equal '(nil) listed-at-start))
+        (should (equal claude-manager-test-bg-claude-id
+                       (cadr (member "--resume"
+                                     (plist-get (cadr (claude-manager-core-test--starts))
+                                                :args)))))
+        (should (eq 'idle (claude-manager-session-state s)))))))
+
+(ert-deftest claude-manager-resume-with-stop-running-nil-refuses-a-background-session-without-asking ()
+  "T54: option nil: the refusal user-error, no prompt, nothing stopped or launched."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let* ((claude-manager-resume-stop-running nil)
+             (s (claude-manager-core-test--bg-session))
+             (home (getenv "HOME")))
+        (claude-manager-core-test--answering t
+          (let ((err (should-error (claude-manager-resume
+                                    (claude-manager-session-id s))
+                                  :type 'user-error)))
+            (should (equal claude-manager-core-test--bg-refusal (cadr err)))))
+        (should-not claude-manager-core-test--prompts)
+        (should-not (claude-manager-test-agents-calls-of home "stop"))
+        (should (claude-manager-test-agents-listed-p home "51fa75a2"))
+        (should (= 1 (length (claude-manager-core-test--starts))))
+        (should (eq 'dead (claude-manager-session-state s)))))))
+
+(ert-deftest claude-manager-resume-with-stop-running-t-still-fails-when-the-background-session-does-not-stop ()
+  "T55: option t, stop ignored: no prompt, the failure user-error, nothing launched."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let* ((claude-manager-resume-stop-running t)
+             (s (claude-manager-core-test--bg-session))
+             (home (getenv "HOME"))
+             (claude-manager-core--background-stop-wait 1)
+             (claude-manager-core--background-poll 0.1))
+        (claude-manager-test-agents-flag home "stop-ignored")
+        (claude-manager-core-test--answering nil
+          (let ((err (should-error (claude-manager-resume
+                                    (claude-manager-session-id s))
+                                  :type 'user-error)))
+            (should (equal claude-manager-core-test--bg-failure (cadr err)))))
+        (should-not claude-manager-core-test--prompts)
+        (should (= 1 (length (claude-manager-core-test--starts))))
+        (should (eq 'dead (claude-manager-session-state s)))))))
+
+(ert-deftest claude-manager-resume-with-an-unknown-stop-running-value-asks-like-ask ()
+  "T56 (guard): any value other than t and nil asks; no declines, nothing stops."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-agents-stub
+      (let* ((claude-manager-resume-stop-running 'always)
+             (s (claude-manager-core-test--bg-session))
+             (home (getenv "HOME")))
+        (claude-manager-core-test--answering nil
+          (let ((err (should-error (claude-manager-resume
+                                    (claude-manager-session-id s))
+                                  :type 'user-error)))
+            (should (equal claude-manager-core-test--bg-refusal (cadr err)))))
+        (should (equal (list claude-manager-core-test--bg-question)
+                       claude-manager-core-test--prompts))
+        (should-not (claude-manager-test-agents-calls-of home "stop"))))))
+
+(ert-deftest claude-manager-confirm-stop-with-nil-signals-the-decline-text-verbatim ()
+  "T67: the decline is not a format string: `%' in it survives; nothing is asked."
+  (let ((claude-manager-resume-stop-running nil)
+        (decline "Sigue al 100% en %s y %d"))
+    (claude-manager-core-test--answering t
+      (let ((err (should-error
+                  (claude-manager-core--confirm-stop "¿Detener? " decline)
+                  :type 'user-error)))
+        (should (equal decline (cadr err)))))
+    (should-not claude-manager-core-test--prompts)))
+
 ) ; unless claude-manager-core-test--tests-defined
 
 (provide 'claude-manager-core-test)

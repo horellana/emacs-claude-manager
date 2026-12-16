@@ -1323,5 +1323,192 @@ FIXTURE (default background-pretty) is what the fake remote lists."
       (should-not (claude-manager-remote-test-launch-calls))
       (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
 
+;;; Option `claude-manager-resume-stop-running' on the host (5.1, T57-T66)
+
+(defvar claude-manager-resume-stop-running)
+
+(defconst claude-manager-remote-core-test--orphan-question
+  "La conversación sigue activa en testhost. ¿Terminarla y retomarla aquí? ")
+(defconst claude-manager-remote-core-test--orphan-refusal
+  "La conversación sigue activa en testhost")
+(defconst claude-manager-remote-core-test--orphan-failure
+  "No se pudo terminar la conversación activa en testhost")
+
+(defun claude-manager-remote-core-test--orphan-of-bg ()
+  "Spawn a remote orphan of the background conversation; return its pgid."
+  (claude-manager-remote-test-spawn-orphan claude-manager-test-bg-claude-id))
+
+(ert-deftest claude-manager-resume-with-stop-running-t-stops-the-remote-background-session-without-asking ()
+  "T57: option t: no prompt; stopped before launching; two calls without tty; ESPERA."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((claude-manager-resume-stop-running t)
+           (id (claude-manager-remote-core-test--bg-seed "background-pretty"))
+           (listed-at-start nil)
+           (probe (lambda (&rest _)
+                    (push (claude-manager-remote-test-agents-listed-p "51fa75a2")
+                          listed-at-start))))
+      (advice-add 'claude-manager-host-start :before probe
+                  '((name . cm-test-remote-always-probe)))
+      (unwind-protect
+          (claude-manager-remote-core-test-ui nil nil
+            (claude-manager-resume id)
+            (should-not claude-manager-remote-core-test--confirm-prompts))
+        (advice-remove 'claude-manager-host-start 'cm-test-remote-always-probe))
+      (should (equal '(nil) listed-at-start))
+      (should (equal '(("stop" "51fa75a2"))
+                     (claude-manager-remote-core-test--stop-calls)))
+      (should (claude-manager-remote-core-test-wait-ready))
+      (should (= 2 (length (claude-manager-remote-test-preflight-calls))))
+      (should (= 1 (length (claude-manager-remote-test-launch-calls))))
+      (should (claude-manager-remote-core-test-wait-label id "ESPERA")))))
+
+(ert-deftest claude-manager-resume-with-stop-running-nil-refuses-a-remote-background-session-without-asking ()
+  "T58: option nil: the refusal user-error, no prompt, no stop, no launch; MUERTA."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((claude-manager-resume-stop-running nil)
+           (id (claude-manager-remote-core-test--bg-seed "background-pretty")))
+      (claude-manager-remote-core-test-ui nil t
+        (should (equal claude-manager-remote-core-test--bg-refusal
+                       (claude-manager-remote-core-test--user-error id)))
+        (should-not claude-manager-remote-core-test--confirm-prompts))
+      (claude-manager-test-settle 0.3)
+      (should-not (claude-manager-remote-core-test--stop-calls))
+      (should-not (claude-manager-remote-test-launch-calls))
+      (should (= 1 (length (claude-manager-remote-test-preflight-calls))))
+      (should (claude-manager-remote-test-agents-listed-p "51fa75a2"))
+      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
+
+(ert-deftest claude-manager-resume-with-stop-running-t-still-fails-when-the-remote-background-session-does-not-stop ()
+  "T59: option t, stop ignored: no prompt, the failure user-error, no launch."
+  :tags '(:integration :slow)
+  (claude-manager-remote-core-test-with
+    (let* ((claude-manager-resume-stop-running t)
+           (id (claude-manager-remote-core-test--bg-seed "background-pretty")))
+      (claude-manager-remote-test-agents-flag "stop-ignored")
+      (claude-manager-remote-core-test-ui nil nil
+        (should (equal claude-manager-remote-core-test--bg-failure
+                       (claude-manager-remote-core-test--user-error id)))
+        (should-not claude-manager-remote-core-test--confirm-prompts))
+      (should-not (claude-manager-remote-test-launch-calls))
+      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
+
+(ert-deftest claude-manager-resume-with-an-unknown-stop-running-value-asks-about-a-remote-background-session ()
+  "T60 (guard): `always' asks; no declines; nothing stops or launches."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((claude-manager-resume-stop-running 'always)
+           (id (claude-manager-remote-core-test--bg-seed "background-pretty")))
+      (claude-manager-remote-core-test-ui nil nil
+        (should (equal claude-manager-remote-core-test--bg-refusal
+                       (claude-manager-remote-core-test--user-error id)))
+        (should (equal (list claude-manager-remote-core-test--bg-question)
+                       claude-manager-remote-core-test--confirm-prompts)))
+      (should-not (claude-manager-remote-core-test--stop-calls))
+      (should-not (claude-manager-remote-test-launch-calls)))))
+
+(ert-deftest claude-manager-resume-with-stop-running-t-ends-the-remote-orphan-without-asking ()
+  "T61: option t: no prompt; the orphan's group is gone at launch; one launch; ESPERA."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((claude-manager-resume-stop-running t)
+           (id (claude-manager-remote-core-test--bg-seed))
+           (pgid (claude-manager-remote-core-test--orphan-of-bg))
+           (alive-at-launch nil)
+           (probe (lambda (&rest _)
+                    (push (claude-manager-remote-test-group-alive-p pgid)
+                          alive-at-launch))))
+      (advice-add 'claude-manager-host-start :before probe
+                  '((name . cm-test-orphan-always-probe)))
+      (unwind-protect
+          (claude-manager-remote-core-test-ui nil nil
+            (claude-manager-resume id)
+            (should-not claude-manager-remote-core-test--confirm-prompts))
+        (advice-remove 'claude-manager-host-start 'cm-test-orphan-always-probe))
+      (should (equal '(nil) alive-at-launch))
+      (should (= 1 (length (claude-manager-remote-core-test-wait-launches 1))))
+      (should (claude-manager-remote-core-test-wait-label id "ESPERA")))))
+
+(ert-deftest claude-manager-resume-with-stop-running-nil-refuses-a-remote-orphan-without-asking ()
+  "T62: option nil: the orphan refusal user-error, no prompt, group alive, no launch."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((claude-manager-resume-stop-running nil)
+           (id (claude-manager-remote-core-test--bg-seed))
+           (pgid (claude-manager-remote-core-test--orphan-of-bg)))
+      (claude-manager-remote-core-test-ui nil t
+        (should (equal claude-manager-remote-core-test--orphan-refusal
+                       (claude-manager-remote-core-test--user-error id)))
+        (should-not claude-manager-remote-core-test--confirm-prompts))
+      (claude-manager-test-settle 0.3)
+      (should (claude-manager-remote-test-group-alive-p pgid))
+      (should-not (claude-manager-remote-test-launch-calls))
+      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
+
+(ert-deftest claude-manager-resume-with-stop-running-t-still-fails-when-the-remote-orphan-ignores-term ()
+  "T63: option t, orphan ignores TERM: no prompt, the failure user-error in 8-15 s."
+  :tags '(:integration :slow)
+  (claude-manager-remote-core-test-with
+    (let* ((claude-manager-resume-stop-running t)
+           (id (claude-manager-remote-core-test--bg-seed))
+           (pgid (claude-manager-remote-test-spawn-orphan
+                  claude-manager-test-bg-claude-id :ignore-term t))
+           (start (float-time)))
+      (claude-manager-remote-core-test-ui nil nil
+        (should (equal claude-manager-remote-core-test--orphan-failure
+                       (claude-manager-remote-core-test--user-error id)))
+        (should-not claude-manager-remote-core-test--confirm-prompts))
+      (let ((elapsed (- (float-time) start)))
+        (should (>= elapsed 8.0))
+        (should (< elapsed 15.0)))
+      (should-not (claude-manager-remote-test-launch-calls))
+      (should (claude-manager-remote-test-group-alive-p pgid))
+      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
+
+(ert-deftest claude-manager-resume-with-an-unknown-stop-running-value-asks-about-a-remote-orphan ()
+  "T64 (guard): `always' asks; no declines; the group stays alive; no launch."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((claude-manager-resume-stop-running 'always)
+           (id (claude-manager-remote-core-test--bg-seed))
+           (pgid (claude-manager-remote-core-test--orphan-of-bg)))
+      (claude-manager-remote-core-test-ui nil nil
+        (should (equal claude-manager-remote-core-test--orphan-refusal
+                       (claude-manager-remote-core-test--user-error id)))
+        (should (equal (list claude-manager-remote-core-test--orphan-question)
+                       claude-manager-remote-core-test--confirm-prompts)))
+      (should (claude-manager-remote-test-group-alive-p pgid))
+      (should-not (claude-manager-remote-test-launch-calls)))))
+
+(ert-deftest claude-manager-resume-with-stop-running-t-handles-background-and-orphan-without-asking ()
+  "T65: option t, both present: no prompt, both ended, one launch."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((claude-manager-resume-stop-running t)
+           (id (claude-manager-remote-core-test--bg-seed "background-pretty"))
+           (pgid (claude-manager-remote-core-test--orphan-of-bg)))
+      (claude-manager-remote-core-test-ui nil nil
+        (claude-manager-resume id)
+        (should-not claude-manager-remote-core-test--confirm-prompts))
+      (should-not (claude-manager-remote-test-agents-listed-p "51fa75a2"))
+      (should-not (claude-manager-remote-test-group-alive-p pgid))
+      (should (= 1 (length (claude-manager-remote-core-test-wait-launches 1)))))))
+
+(ert-deftest claude-manager-resume-with-stop-running-nil-refuses-the-background-session-first-when-both-are-present ()
+  "T66: option nil, both present: the background refusal; nothing stopped or launched."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((claude-manager-resume-stop-running nil)
+           (id (claude-manager-remote-core-test--bg-seed "background-pretty"))
+           (pgid (claude-manager-remote-core-test--orphan-of-bg)))
+      (claude-manager-remote-core-test-ui nil t
+        (should (equal claude-manager-remote-core-test--bg-refusal
+                       (claude-manager-remote-core-test--user-error id)))
+        (should-not claude-manager-remote-core-test--confirm-prompts))
+      (should-not (claude-manager-remote-core-test--stop-calls))
+      (should (claude-manager-remote-test-group-alive-p pgid))
+      (should-not (claude-manager-remote-test-launch-calls)))))
+
 (provide 'claude-manager-remote-core-test)
 ;;; claude-manager-remote-core-test.el ends here
