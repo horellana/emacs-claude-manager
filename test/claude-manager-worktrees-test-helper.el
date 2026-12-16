@@ -131,7 +131,7 @@
 
 (defun claude-manager-worktrees-test--observe-timers ()
   "Record the due time, in test-clock seconds, of every scheduler timer not seen."
-  (dolist (tm (claude-manager-worktrees-test-schedule-timers))
+  (dolist (tm (cl-remove-if #'consp (claude-manager-worktrees-test-schedule-timers)))
     (unless (assq tm claude-manager-worktrees-test--timer-dues)
       (push (cons tm (+ (float-time (timer--time tm))
                         claude-manager-worktrees-test--offset))
@@ -140,7 +140,9 @@
 (defun claude-manager-worktrees-test-timer-due (timer)
   "The due time of scheduler TIMER in test-clock seconds, as armed."
   (claude-manager-worktrees-test--observe-timers)
-  (cdr (assq timer claude-manager-worktrees-test--timer-dues)))
+  (if (consp timer)
+      (car timer)                       ; a fake timer: (DUE FN . ARGS)
+    (cdr (assq timer claude-manager-worktrees-test--timer-dues))))
 
 (defun claude-manager-worktrees-test-set-clock (time)
   "Make the test clock read TIME now; it keeps moving with real time."
@@ -197,10 +199,15 @@
 ;;; Timers
 
 (defun claude-manager-worktrees-test-schedule-timers ()
-  "Timers in `timer-list' that run the scheduler."
-  (cl-remove-if-not (lambda (tm)
-                      (eq (timer--function tm) #'claude-manager-worktrees-schedule))
-                    timer-list))
+  "Timers that run the scheduler: real ones in `timer-list' and fake ones.
+A fake timer is the list (DUE FN . ARGS) of `claude-manager-test-fake-timers'."
+  (append (cl-remove-if-not (lambda (tm)
+                              (eq (timer--function tm)
+                                  #'claude-manager-worktrees-schedule))
+                            timer-list)
+          (cl-remove-if-not (lambda (e)
+                              (eq (cadr e) #'claude-manager-worktrees-schedule))
+                            (claude-manager-test-fake-timers))))
 
 (defun claude-manager-worktrees-test-fire ()
   "Run every timer that is due now, a few rounds (chains of `run-at-time 0')."
@@ -211,9 +218,12 @@
 The scheduler decides by the test clock, so firing early is harmless: the
 tests move the clock first, as the passing of time."
   (dolist (tm (claude-manager-worktrees-test-schedule-timers))
-    (when (memq tm timer-list)
-      (cancel-timer tm)
-      (apply (timer--function tm) (timer--args tm))))
+    (if (consp tm)
+        ;; The scheduler disarms (cancels) its own timer when it runs.
+        (apply (cadr tm) (cddr tm))
+      (when (memq tm timer-list)
+        (cancel-timer tm)
+        (apply (timer--function tm) (timer--args tm)))))
   (claude-manager-worktrees-test-fire))
 
 (defun claude-manager-worktrees-test-wait (pred &optional timeout)
