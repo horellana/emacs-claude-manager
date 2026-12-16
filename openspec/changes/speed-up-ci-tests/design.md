@@ -48,6 +48,13 @@ Por cada contrato con tiempo visible queda un solo test que lo mide con el valor
 **D6. `make test` corre un Emacs por archivo con `make -j`.** Cada archivo es un objetivo que escribe su log en `test/.logs/` (ignorado por git); `make test` los une en un log y falla si falla alguno. El paralelismo lo decide `-j` (en CI, `-j$(nproc)`). Se mantienen `make test-unit` y `make test-bench`, y `make test-serial` conserva el modo actual de un solo proceso para depurar. `check-skips` lee el log unido. D5 garantiza que no haya tests repetidos, y un test de la suite de CI comprueba que no aparecen nombres repetidos en el log.
 - Alternativa descartada: varios jobs de CI. Cada job vuelve a pagar unos 40 s de setup y suma YAML, y el runner ya tiene 4 vCPU, casi todas ociosas mientras los tests esperan.
 
+**D7. Decisiones tomadas al planificar los tests (16-12).**
+- La espera falsa se instala sola dentro de `claude-manager-test-with-clock`, junto al reloj falso. Así ningún bucle de polling puede quedar colgado con el reloj congelado. `claude-manager-kill` registra `killed-at` con `claude-manager-now`. Los tests de kill→resume remoto esperan en tiempo real, con tiempos cortos del watcher, a que el grupo remoto termine antes de retomar. Un test nuevo cubre el caso en que el huérfano termina durante la espera.
+- `:slow` queda reservado para los 5 tests de contrato con valores reales (resume, script de parada, limpieza remota, preflight, título remoto). Se quita de los demás tests que lo llevan hoy. Todos ellos son también `:integration`, así que `make test` y `make test-unit` eligen los mismos tests que antes.
+- El test de relaciones del script de parada comprueba ambas relaciones: `stop + agents < tope` (al menos una consulta después de un stop colgado) y `stop + 3×agents ≤ tope`.
+- Si un archivo de test falla, `make test` igual corre los demás, deja el log unido completo y termina con error.
+- El tope de 15 s de la llamada ssh, hoy un literal en dos `let`, pasa a ser una variable (`claude-manager-core--remote-call-cap`) para que D4 pueda compararlo.
+
 ## Risks / Trade-offs
 
 - [Con topes cortos, un runner lento hace fallar tests que hoy pasan] → Usar topes cortos pero no mínimos (1 a 2 s, nunca menos de 10 veces el intervalo de polling). Medir 5 ejecuciones y revisar si hay fallos intermitentes antes de aceptar.
