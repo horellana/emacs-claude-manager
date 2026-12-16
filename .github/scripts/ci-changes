@@ -1,0 +1,27 @@
+#!/bin/sh
+# Uso: git diff --name-only --no-renames BASE HEAD | ci-changes
+# Lee por stdin las rutas que cambia un PR, una por línea, e imprime en el
+# formato de $GITHUB_OUTPUT:
+#   tests=true     si alguna ruta está fuera de openspec/ (hay que correr la suite)
+#   openspec=true  si alguna ruta está bajo openspec/ (hay que validar OpenSpec)
+# Sin rutas responde true a ambos: ante la duda, se prueba.
+set -u
+
+tests=false
+openspec=false
+any=false
+while IFS= read -r path || [ -n "$path" ]; do
+  [ -z "$path" ] && continue
+  any=true
+  case $path in
+    openspec/*) openspec=true ;;
+    *) tests=true ;;
+  esac
+done
+
+if [ "$any" = false ]; then
+  tests=true
+  openspec=true
+fi
+
+printf 'tests=%s\nopenspec=%s\n' "$tests" "$openspec"
