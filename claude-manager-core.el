@@ -427,26 +427,33 @@ Signal a `user-error' if it stays."
     (and (ignore-errors (vectorp (json-parse-string json)))
          (not (claude-manager-remote--background-id json claude-id)))))
 
-(defun claude-manager-core--stop-background-script (claude jq short-id claude-id)
+(defun claude-manager-core--stop-background-script (claude jq timeout short-id claude-id)
   "Return the sh script that stops the background session SHORT-ID.
-It runs CLAUDE stop, then waits up to 10 seconds for JQ to confirm that the
-list of `agents' no longer holds a background session of CLAUDE-ID.  A failed
-or unreadable list counts as still running.  Exit 0 if gone, else 1."
-  (let ((q #'claude-manager-remote--quote))
-    (concat
-     (format "%s stop %s </dev/null >/dev/null 2>&1\n"
-             (funcall q claude) (funcall q short-id))
-     (format (concat "i=0\n"
-                     "while [ $i -lt 50 ]; do\n"
-                     "  l=$(%s agents --json </dev/null 2>/dev/null) &&\n"
-                     "    printf '%%s' \"$l\" | %s -e --arg s %s"
-                     " 'type == \"array\" and"
-                     " (any(.[]; .kind == \"background\" and .sessionId == $s) | not)'"
-                     " >/dev/null 2>&1 && exit 0\n"
-                     "  sleep 0.2; i=$((i + 1))\n"
-                     "done\n"
-                     "exit 1")
-             (funcall q claude) (funcall q jq) (funcall q claude-id)))))
+It runs CLAUDE stop under TIMEOUT 5, then waits up to 10 seconds for JQ to
+confirm that the list of `agents', each read under TIMEOUT 3, no longer holds a
+background session of CLAUDE-ID.  A failed or unreadable list counts as still
+running.  Exit 0 if gone, else 1.  The whole script runs under TIMEOUT 14, so
+it ends by itself, with a status other than 0, before the ssh cap.  The inner
+timeouts use `--foreground' so they stay in the process group the outer one
+terminates, and no hung `claude' outlives the script."
+  (let* ((q #'claude-manager-remote--quote)
+         (inner
+          (concat
+           (format "%s --foreground 5 %s stop %s </dev/null >/dev/null 2>&1\n"
+                   (funcall q timeout) (funcall q claude) (funcall q short-id))
+           (format (concat "i=0\n"
+                           "while [ $i -lt 50 ]; do\n"
+                           "  l=$(%s --foreground 3 %s agents --json </dev/null 2>/dev/null) &&\n"
+                           "    printf '%%s' \"$l\" | %s -e --arg s %s"
+                           " 'type == \"array\" and"
+                           " (any(.[]; .kind == \"background\" and .sessionId == $s) | not)'"
+                           " >/dev/null 2>&1 && exit 0\n"
+                           "  sleep 0.2; i=$((i + 1))\n"
+                           "done\n"
+                           "exit 1")
+                   (funcall q timeout) (funcall q claude) (funcall q jq)
+                   (funcall q claude-id)))))
+    (format "exec %s 14 sh -c %s" (funcall q timeout) (funcall q inner))))
 
 (defun claude-manager-core--stop-remote-background (remote pre short-id claude-id)
   "Stop the background session SHORT-ID of CLAUDE-ID on REMOTE.
@@ -454,7 +461,7 @@ PRE is its preflight.  One ssh call, capped at 15 seconds; signal a
 `user-error' if the session is still there."
   (let* ((script (claude-manager-core--stop-background-script
                   (plist-get pre :claude) (plist-get pre :jq)
-                  short-id claude-id))
+                  (plist-get pre :timeout) short-id claude-id))
          (result (let ((claude-manager-remote--preflight-timeout 15))
                    (claude-manager-remote--run
                     remote (claude-manager-remote--login-command script)))))
