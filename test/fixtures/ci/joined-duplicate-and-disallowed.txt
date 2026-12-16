@@ -1,0 +1,12 @@
+Running 2 tests (2026-12-16 10:00:00-0300, selector `(not (tag :bench))`)
+   passed  1/2  claude-manager-shared-name-in-two-files (0.000100 sec)
+  skipped  2/2  claude-manager-ci-fixture-unlisted-skip (0.000068 sec)
+
+Ran 2 tests, 1 results as expected, 0 unexpected, 1 skipped (2026-12-16 10:00:00-0300, 0.5 sec)
+
+1 skipped results:
+  SKIPPED  claude-manager-ci-fixture-unlisted-skip
+Running 1 tests (2026-12-16 10:00:01-0300, selector `(not (tag :bench))`)
+   passed  1/1  claude-manager-shared-name-in-two-files (0.000100 sec)
+
+Ran 1 tests, 1 results as expected, 0 unexpected (2026-12-16 10:00:01-0300, 0.5 sec)

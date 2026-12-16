@@ -18,8 +18,8 @@
 (require 'subr-x)
 (require 'json)
 (require 'claude-manager-test-helper)
-(require 'claude-manager-core-test)
-(require 'claude-manager-remote-core-test)
+(require 'claude-manager-core-test-helper)
+(require 'claude-manager-remote-core-test-helper)
 (require 'claude-manager-remote nil t)
 
 (defconst claude-manager-remote-ssh-test--real-ssh
@@ -62,10 +62,11 @@ Emacs keeps serving its sockets meanwhile.  Return (EXIT . OUTPUT)."
 
 (ert-deftest claude-manager-real-host-preflight-and-remote-events-reach-the-local-server ()
   "T120: real preflight; the generated hook command over a real -R socket delivers an event; the socket is 0600 in a 0700 directory; no claude is launched."
-  :tags '(:ssh :integration :slow)
+  :tags '(:ssh :integration)
   (let ((host (claude-manager-remote-ssh-test--host)))
     (skip-unless host)
     (claude-manager-core-test-with
+     (claude-manager-test-with-real-timers
       (claude-manager-startup)
       (let* ((claude-manager-ssh-program claude-manager-remote-ssh-test--real-ssh)
              (s (claude-manager-core-test-create "proj"))
@@ -106,7 +107,7 @@ Emacs keeps serving its sockets meanwhile.  Return (EXIT . OUTPUT)."
                 (should (string-match-p "^drwx------[@+.]? .*claude-manager$" out))))
           ;; (4) The real ssh leaves the sockets: remove them.
           (claude-manager-remote-ssh-test--ssh
-           host nil nil (format "rm -f %s %s" sock1 sock2)))))))
+           host nil nil (format "rm -f %s %s" sock1 sock2))))))))
 
 (ert-deftest claude-manager-the-real-host-test-is-skipped-without-its-variable ()
   "T119: with CLAUDE_MANAGER_TEST_SSH_HOST unset, T120 is skipped, never failed."

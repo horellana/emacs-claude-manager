@@ -506,11 +506,18 @@ siquiera llaman a Emacs, y tampoco aparecen en el panel.
 ## Desarrollo
 
 ```sh
-guix shell --pure -m manifest.scm -- make test        # todo salvo benchmarks
+guix shell --pure -m manifest.scm -- make -j4 test    # todo salvo benchmarks, en paralelo
+guix shell --pure -m manifest.scm -- make test-serial # lo mismo en un solo Emacs (para depurar)
 guix shell --pure -m manifest.scm -- make test-unit   # sin integración, lentos ni bench
 guix shell --pure -m manifest.scm -- make test-bench  # solo mediciones
 guix shell --pure -m manifest.scm -- make compile     # byte-compile con warnings como error
 ```
+
+`make test` lanza un Emacs por archivo `test/*-test.el`; con `-jN` corren en
+paralelo. Cada archivo escribe su log en `test/.logs/<archivo>.log` y al final
+se unen en `test/.logs/all.log`. Si un archivo falla, los demás se ejecutan
+igual y `make test` termina con error al final. `make test-serial` es la
+ejecución antigua, todos los tests en un solo proceso.
 
 Los tests nunca ejecutan el `claude` real: usan un backend falso y un `claude`
 de mentira, así que no consumen la suscripción. Las sesiones remotas se prueban
@@ -527,6 +534,22 @@ remotos:
 CLAUDE_MANAGER_TEST_SSH_HOST=mac guix shell --pure -m manifest.scm -- make test
 ```
 
+### Escribir tests
+
+- `:slow` marca solo los cinco tests que miden un timeout real de producción
+  (retomar, script de parada, limpieza remota, comprobación previa y título
+  remoto). El resto usa valores cortos con `let`: las variables de tiempo son
+  `defvar` internas que los tests acortan así. Un test comprueba las relaciones
+  entre los valores por defecto, así que no cambies uno sin pasar por él.
+- `claude-manager-test-with-clock` instala un reloj falso y también una cola de
+  timers falsa. Los timers de un solo disparo de producción deben pasar por
+  `claude-manager-run-at`, `claude-manager-cancel-timer` y
+  `claude-manager-timer-pending-p`. Los tests avanzan el tiempo con
+  `claude-manager-test-advance-clock`; el código que espera de forma síncrona
+  usa `claude-manager-test-with-real-timers`.
+- Un archivo de test no hace `require` de otro. El código compartido va en
+  `test/*-helper.el`; un test lo comprueba.
+
 ### Integración continua
 
 GitHub Actions (`.github/workflows/ci.yml`) corre en cada pull request a `dev`
@@ -540,8 +563,9 @@ desde NonGNU ELPA. CI no usa Guix, así que sus dependencias pueden diverger de
 `manifest.scm`.
 
 Cada job comprueba que no corre como root y ejecuta `make compile`,
-`make lint` y `make test`. Después, `.github/scripts/check-skips` falla si algún
-test omitido no figura en `.github/ci-allowed-skips`. Hoy ese archivo permite
+`make lint` y `make -j4 test`. Después, `.github/scripts/check-skips` lee
+`test/.logs/all.log` y falla si algún test omitido no figura en
+`.github/ci-allowed-skips`, o si un mismo nombre de test aparece dos veces. Hoy ese archivo permite
 solo el test contra un host SSH real y T28 (coexistencia con `claude-code.el`),
 que no pueden correr en CI.
 
@@ -561,9 +585,8 @@ que empiezan con `#`) y justifícala en el PR.
 Para reproducirlo en local:
 
 ```sh
-guix shell --pure -m manifest.scm -- bash -o pipefail -c \
-  'make test 2>&1 | tee /tmp/make-test.txt' \
-  && .github/scripts/check-skips /tmp/make-test.txt .github/ci-allowed-skips
+guix shell --pure -m manifest.scm -- make -j4 test \
+  && .github/scripts/check-skips test/.logs/all.log .github/ci-allowed-skips
 ```
 
 El nombre `test (31.1)` lo usa la protección de ramas: renombrar el job o

@@ -1,20 +1,44 @@
-# Uso: guix shell --pure -m manifest.scm -- make test
+# Uso: guix shell --pure -m manifest.scm -- make -j4 test
+#   make test         un Emacs por archivo test/*-test.el (en paralelo con -j);
+#                     logs en test/.logs/<archivo>.log, unidos en test/.logs/all.log
+#   make test-serial  todos los tests en un solo Emacs
 EMACS ?= emacs
 BATCH  = $(EMACS) -Q --batch -L . -L test
 
 SRCS   = $(filter-out %-autoloads.el,$(wildcard *.el))
 TESTS  = $(wildcard test/*-test.el)
 LOAD_TESTS = $(foreach t,$(TESTS),-l $(t))
+LOGDIR = test/.logs
+LOGS   = $(patsubst test/%.el,$(LOGDIR)/%.log,$(TESTS))
 
 # Selectores ERT: los tests de integración llevan :tags '(:integration);
 # los lentos o de medición, :slow o :bench.
 UNIT_SELECTOR = '(not (or (tag :integration) (tag :slow) (tag :bench)))
 ALL_SELECTOR  = '(not (tag :bench))
 
-.PHONY: test test-unit test-bench test-ssh compile lint clean
+.PHONY: test test-serial test-unit test-bench test-ssh compile lint clean
 
-test:
+test-serial:
 	$(BATCH) -l ert $(LOAD_TESTS) --eval "(ert-run-tests-batch-and-exit $(ALL_SELECTOR))"
+
+# Cada archivo corre en su propio Emacs.  Un archivo que falla no detiene a los
+# demás: deja <log>.fail y `test' sale con error al final, con all.log completo.
+.PHONY: FORCE
+FORCE:
+
+$(LOGDIR)/%.log: test/%.el FORCE
+	@mkdir -p $(LOGDIR)
+	@rm -f $@ $@.fail
+	@$(BATCH) -l ert -l $< --eval "(ert-run-tests-batch-and-exit $(ALL_SELECTOR))" > $@ 2>&1 || touch $@.fail
+
+test: $(LOGS)
+	@mkdir -p $(LOGDIR)
+	@rm -f $(LOGDIR)/all.log
+	@for f in $(LOGS); do cat $$f; done > $(LOGDIR)/all.log
+	@cat $(LOGDIR)/all.log
+	@failed=; for f in $(LOGS); do \
+	  if [ -e $$f.fail ]; then failed="$$failed $$f"; fi; done; \
+	if [ -n "$$failed" ]; then echo "make: archivos con fallos:$$failed" >&2; exit 1; fi
 
 test-unit:
 	$(BATCH) -l ert $(LOAD_TESTS) --eval "(ert-run-tests-batch-and-exit $(UNIT_SELECTOR))"
@@ -42,3 +66,4 @@ lint:
 
 clean:
 	rm -f *.elc test/*.elc
+	rm -rf test/.logs

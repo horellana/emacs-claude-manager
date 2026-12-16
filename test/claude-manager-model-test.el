@@ -69,6 +69,33 @@
         (after (float-time)))
     (should (<= before now after))))
 
+;;; Injectable scheduler
+
+(ert-deftest claude-manager-model-scheduler-defaults-to-run-at-time ()
+  (should (eq #'run-at-time
+              (default-value 'claude-manager-run-at-time-function))))
+
+(ert-deftest claude-manager-model-run-at-delegates-to-the-scheduler-function ()
+  (let* ((calls nil)
+         (claude-manager-run-at-time-function
+          (lambda (&rest args) (push args calls) 'the-timer))
+         (fn (lambda (&rest _) nil)))
+    (should (eq 'the-timer (claude-manager-run-at 7 fn 'a 2)))
+    (should (equal (list (list 7 nil fn 'a 2)) calls))))
+
+(ert-deftest claude-manager-model-real-timer-can-be-scheduled-checked-and-cancelled ()
+  (let ((tm (claude-manager-run-at 60 #'ignore)))
+    (unwind-protect
+        (progn
+          (should (memq tm timer-list))
+          (should (claude-manager-timer-pending-p tm))
+          (claude-manager-cancel-timer tm)
+          (should-not (memq tm timer-list))
+          (should-not (claude-manager-timer-pending-p tm)))
+      (when (timerp tm) (cancel-timer tm))))
+  (should-not (claude-manager-cancel-timer nil))
+  (should-not (claude-manager-timer-pending-p nil)))
+
 (ert-deftest claude-manager-model-now-uses-the-configured-clock ()
   (claude-manager-test-with-clock 1000.0
     (should (= 1000.0 (claude-manager-now)))
