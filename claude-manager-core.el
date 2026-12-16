@@ -26,6 +26,16 @@
 (require 'claude-manager-panel)
 (require 'claude-manager-remote)
 
+(defcustom claude-manager-resume-stop-running 'ask
+  "What resuming does with a conversation that is still running.
+It applies to a background session (local or remote) and to a live process of
+the conversation on a remote host.  `ask' asks first; t stops it without
+asking; nil never stops it and refuses the resume.  Any other value asks."
+  :type '(choice (const :tag "Preguntar" ask)
+                 (const :tag "Detener sin preguntar" t)
+                 (const :tag "No detener nunca" nil))
+  :group 'claude-manager)
+
 (defvar claude-manager-backend nil
   "The host backend object; nil means the default one, made on first use.")
 
@@ -469,14 +479,34 @@ PRE is its preflight.  One ssh call, capped at 15 seconds; signal a
       (user-error "No se pudo detener la sesión en segundo plano %s en %s"
                   short-id (plist-get remote :host)))))
 
+(defun claude-manager-core--confirm-stop (prompt decline)
+  "Return if the running conversation may be stopped; else signal DECLINE.
+Follow `claude-manager-resume-stop-running': t returns, nil refuses, and `ask'
+or any other value asks PROMPT with `y-or-n-p'.  Refusing is a `user-error'
+with the text DECLINE."
+  (cond ((eq claude-manager-resume-stop-running t))
+        ((null claude-manager-resume-stop-running)
+         (user-error "%s" decline))
+        ((y-or-n-p prompt))
+        (t (user-error "%s" decline))))
+
 (defun claude-manager-core--confirm-background (short-id host)
-  "Ask whether to stop the background session SHORT-ID, on HOST if non-nil.
-Signal a `user-error' if the user declines."
+  "Confirm stopping the background session SHORT-ID, on HOST if non-nil.
+Signal a `user-error' if the user, or the option, declines."
   (let ((where (if host (format " en %s" host) "")))
-    (unless (y-or-n-p (format "La conversación sigue en segundo plano (%s)%s. ¿Detenerla y retomarla aquí? "
-                              short-id where))
-      (user-error "La conversación sigue en segundo plano%s: ábrela con «claude attach %s»"
-                  where short-id))))
+    (claude-manager-core--confirm-stop
+     (format "La conversación sigue en segundo plano (%s)%s. ¿Detenerla y retomarla aquí? "
+             short-id where)
+     (format "La conversación sigue en segundo plano%s: ábrela con «claude attach %s»"
+             where short-id))))
+
+(defun claude-manager-core--confirm-orphan (host)
+  "Confirm ending the live process of the conversation on HOST.
+Signal a `user-error' if the user, or the option, declines."
+  (claude-manager-core--confirm-stop
+   (format "La conversación sigue activa en %s. ¿Terminarla y retomarla aquí? "
+           host)
+   (format "La conversación sigue activa en %s" host)))
 
 (defun claude-manager-core--await-remote-end (session remote claude-id pre)
   "Return PRE, asked again until the killed SESSION has ended on REMOTE.
@@ -509,9 +539,7 @@ first, if the user agrees."
       (claude-manager-core--stop-remote-background
        remote pre background claude-id))
     (when pgid
-      (unless (y-or-n-p (format "La conversación sigue activa en %s. ¿Terminarla y retomarla aquí? "
-                                host))
-        (user-error "La conversación sigue activa en %s" host))
+      (claude-manager-core--confirm-orphan host)
       (claude-manager-core--end-orphan remote pgid))
     (claude-manager-core--remote-launch
      session remote pre (list "--resume" claude-id)
