@@ -69,6 +69,9 @@
         (after (float-time)))
     (should (<= before now after))))
 
+(ert-deftest claude-manager-model-sleep-defaults-to-sleep-for ()
+  (should (eq 'sleep-for (default-value 'claude-manager-sleep-function))))
+
 (ert-deftest claude-manager-model-now-uses-the-configured-clock ()
   (claude-manager-test-with-clock 1000.0
     (should (= 1000.0 (claude-manager-now)))

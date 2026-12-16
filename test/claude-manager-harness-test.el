@@ -38,4 +38,20 @@
                                   (insert-file-contents log)
                                   (buffer-string))))))))
 
+;;; The fake sleep installed by the fake clock
+
+(ert-deftest claude-manager-harness-fake-sleep-advances-the-fake-clock-without-waiting ()
+  (claude-manager-test-with-clock 1000.0
+    (let ((start (float-time)))
+      (funcall claude-manager-sleep-function 10)
+      (should (= 1010.0 (claude-manager-now)))
+      (should (< (- (float-time) start) 0.1)))))
+
+(ert-deftest claude-manager-harness-fake-sleeps-accumulate-and-the-real-sleep-is-restored-outside ()
+  (claude-manager-test-with-clock 1000.0
+    (funcall claude-manager-sleep-function 0.5)
+    (funcall claude-manager-sleep-function 0.5)
+    (should (= 1001.0 (claude-manager-now))))
+  (should (eq 'sleep-for claude-manager-sleep-function)))
+
 ;;; claude-manager-harness-test.el ends here

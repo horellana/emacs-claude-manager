@@ -430,17 +430,27 @@
               (claude-manager-ci-skips--fixture "allowed-skips.txt")
               claude-manager-ci-skips-real-allowlist)))))
 
+(defun claude-manager-ci-skips--defined-in-test-files-p (name)
+  "Non-nil if some test/*.el file has an `(ert-deftest NAME' form.
+Scans the text of the files; it does not load them, so no other test file is
+required (each test file must run alone)."
+  (let ((re (concat "(ert-deftest[ \t\n]+" (regexp-quote name) "[ \t\n]"))
+        found)
+    (dolist (file (directory-files claude-manager-test-dir t "\\.el\\'"))
+      (unless found
+        (with-temp-buffer
+          (insert-file-contents file)
+          (setq found (re-search-forward re nil t)))))
+    found))
+
 (ert-deftest claude-manager-ci-skips-committed-allowlist-names-only-existing-tests ()
-;; The tests named by the allowlist live in these files.  `make test' has
-  ;; loaded them already (they `provide' their feature); alone, load them now.
-  ;; Requiring them at the top level would load them twice under `make test'.
-  (require 'claude-manager-remote-ssh-test nil t)
-  (require 'claude-manager-host-eat-nw-test nil t)
   (should (file-readable-p claude-manager-ci-skips-real-allowlist))
-  (dolist (entry (claude-manager-ci-skips--effective-entries
-                  claude-manager-ci-skips-real-allowlist))
-    (ert-info (entry)
-      (should (ert-test-boundp (intern entry))))))
+  (let ((entries (claude-manager-ci-skips--effective-entries
+                  claude-manager-ci-skips-real-allowlist)))
+    (should entries)
+    (dolist (entry entries)
+      (ert-info (entry)
+        (should (claude-manager-ci-skips--defined-in-test-files-p entry))))))
 
 (provide 'claude-manager-ci-skips-test)
 ;;; claude-manager-ci-skips-test.el ends here
