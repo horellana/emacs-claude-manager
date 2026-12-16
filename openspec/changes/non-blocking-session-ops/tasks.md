@@ -1,0 +1,37 @@
+# Tasks
+
+Requisito previo: `speed-up-ci-tests` fusionado en `dev` (planificador inyectable, cola de timers falsa y tiempos en `defvar`). La rama de implementación sale de ese `dev`.
+
+## 1. Línea base
+
+- [ ] 1.1 Medir cuánto bloquea hoy cada operación y guardarlo en `openspec/changes/non-blocking-session-ops/baseline.md`. Operaciones: crear remoto, retomar remoto (sin nada vivo, con segundo plano, con huérfano y dentro del periodo de gracia), verificar contraseña, retomar local (con y sin segundo plano) y leer un transcript local de 2 MiB. Carga: stubs de ssh y `claude` de los tests con retrasos de 0, 2 y 5 s. Método: un timer real de 50 ms que registra su desfase mientras dura la operación; se anota el máximo desfase y la duración total, 5 repeticiones, mediana y peor caso, con la máquina y la versión de Emacs. Se verifica con la tabla en `baseline.md`.
+
+## 2. Núcleo de operaciones (slice 1)
+
+- [ ] 2.1 Añadir la tabla de operaciones por sesión (tipo, paso visible, proceso, timer, continuación, CALLBACK, error) y la comprobación de "operación actual" de cada paso (D1, D2). Las comprobaciones de timer pendiente usan `claude-manager-timer-pending-p`, nunca `timer-list`. Se verifica con tests unitarios: una operación nueva sobre una sesión con operación se rechaza con un mensaje, y un callback de una operación cancelada no hace nada.
+- [ ] 2.2 Mostrar en el panel el paso de la operación en lugar del estado, con el error en el tooltip, y ordenar CONFIRMAR junto a NECESITA-PERMISO. Se verifica con tests del panel para cada paso y para el orden (escenario "Una operación espera confirmación").
+- [ ] 2.3 Añadir el helper `claude-manager-test-await` sobre `claude-manager-test-advance-clock` y `claude-manager-test-settle`, con tope de pasos (D8). Se verifica con un test del helper: una operación de 10 s de timers falsos termina en menos de 0,1 s reales, y una que nunca llama al CALLBACK falla por el tope y no se cuelga.
+- [ ] 2.4 Implementar la pausa CONFIRMAR: guardar la continuación, avisar con `message`, `claude-manager-core--confirm-timeout` y la caducidad (D3). Se verifica con tests de los escenarios "La pausa caduca" y "La opción decide sin preguntar", y de que no se abre el minibuffer al pausar.
+- [ ] 2.5 `R` sobre una fila en CONFIRMAR hace la pregunta y reanuda; `k` sobre una fila con operación la cancela y mata sus procesos (D4). Se verifica con tests de los escenarios "El usuario confirma", "El usuario rechaza" (mismo texto que hoy), "Retomar dos veces" y "Cancelar una operación en curso", y de que tras cancelar no queda ningún proceso `claude-manager-*` vivo.
+- [ ] 2.6 Hacer asíncrono `claude-manager-remote--preflight` sobre `--run-async`, con los mismos errores por callback (D6). Se verifica con los tests del preflight migrados a la forma asíncrona y con el escenario "El host no responde al retomar".
+- [ ] 2.7 Documentar en el README los pasos visibles, la pausa CONFIRMAR y el uso de `R` y `k` sobre filas con operación. Se verifica revisando el diff.
+
+## 3. Operaciones remotas (slice 2)
+
+- [ ] 3.1 Crear en remoto de forma asíncrona, con la fila provisional en INICIANDO que solo se guarda al lanzar y desaparece con un error (D2). Se verifica con tests de "Creación correcta", "La creación falla", "Host lento al crear" y "Contraseña incorrecta" (no queda ninguna fila).
+- [ ] 3.2 Hacer asíncrona la verificación del llavero y pedir la contraseña al responder la pausa. Se verifica con tests de "Llavero bloqueado al retomar" y "Contraseña recordada", y de que la contraseña no aparece en el argv de ningún proceso.
+- [ ] 3.3 Hacer asíncronos `--stop-remote-background` y `--end-orphan`, cada uno tras su pausa, en el orden actual (primero el segundo plano). Se verifica con los tests de `resume-background-session` y del huérfano migrados, incluidos "No se detiene a tiempo" y "El proceso remoto no termina", sin esperas reales.
+- [ ] 3.4 Reescribir `--await-remote-end` con timers sobre el planificador y pasar `killed-at` a `claude-manager-now` en el mismo commit (D7). Se verifica con un test en reloj falso del escenario "Esperar a que termine una sesión recién matada": vuelve a comprobar cada 1 s y se rinde al acabar la gracia.
+- [ ] 3.5 Añadir el test de "Emacs sigue respondiendo" en remoto (D8): un timer real de 0,1 s se dispara mientras un stub de ssh tarda 1 s en responder al preflight. Se verifica con ese test en verde.
+
+## 4. Operaciones locales (slice 3)
+
+- [ ] 4.1 Hacer asíncronos `claude agents --json` y `claude stop` al retomar en local, con polling por timers y sin superponer consultas (D7). Se verifica con tests en reloj falso: se rinde a los `--background-stop-wait` s, y una consulta colgada se mata al agotar su tope.
+- [ ] 4.2 Añadir el test de "Emacs sigue respondiendo" en local (escenario "Retomar una sesión con `claude` lento"). Se verifica con ese test en verde.
+
+## 5. Limpieza (slice 4)
+
+- [ ] 5.1 Migrar las llamadas de los tests a `claude-manager-create` y `claude-manager-resume` al helper `claude-manager-test-await`, con un script. Se verifica con `grep` (ninguna llamada usa ya el valor de retorno como sesión lanzada) y con la suite en verde.
+- [ ] 5.2 Eliminar `claude-manager-remote--run` y `claude-manager-core--run-claude`, y quitar la excepción de timers reales de `claude-manager-remote-core-test-with`. Se verifica con la suite en verde sobre timers falsos, con `grep` (ni `remote--run ` ni `run-claude` ni `sleep-for` ni `accept-process-output` fuera de los tests), con `make compile` sin avisos y con la suite en verde.
+- [ ] 5.3 Repetir la medición de la tarea 1 y añadir la tabla antes/después a `baseline.md`. Se verifica con un desfase máximo del timer de menos de 50 ms en todas las operaciones.
+- [ ] 5.4 Prueba manual en `mac`, retomando una sesión remota: con el llavero bloqueado, con una sesión en segundo plano y con un huérfano. En cada caso comprobar que se puede editar en otro buffer, que la fila pasa por RETOMANDO y CONFIRMAR, y que `k` cancela sin dejar ssh vivos. Fijar `claude-manager-core--confirm-timeout`. Se verifica anotando el resultado en esta tarea.

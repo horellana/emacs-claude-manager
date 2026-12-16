@@ -17,6 +17,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'claude-manager-model)
+(require 'claude-manager-faces)
 (require 'claude-manager-remote)
 
 (declare-function claude-manager-events-schedule-redraw "claude-manager-events")
@@ -162,12 +163,28 @@ The value is rounded before the format and the unit are chosen."
 (defun claude-manager-worktrees-format-cell (count kb &optional inside failed running)
   "Return the text of the WT cell for COUNT worktrees using KB kibibytes.
 COUNT nil means never computed.  INSIDE adds `*', FAILED adds `?' and RUNNING
-without a value shows an ellipsis."
+without a value shows an ellipsis.  The marks carry their own face and the
+whole cell a `help-echo' saying what it means."
   (cond
-   ((and (null count) running) "…")
-   ((or (null count) (<= count 0)) (if failed "?" ""))
-   (t (concat (format "%d %s" count (claude-manager-worktrees-format-size kb))
-              (and inside "*") (and failed "?")))))
+   ((and (null count) running)
+    (propertize "…" 'face 'claude-manager-empty
+                'help-echo "Calculando los worktrees de Claude"))
+   ((or (null count) (<= count 0))
+    (if failed
+        (propertize "?" 'face 'claude-manager-unknown
+                    'help-echo "Falló el último cálculo de worktrees")
+      ""))
+   (t (propertize
+       (concat (format "%d %s" count (claude-manager-worktrees-format-size kb))
+               (and inside (propertize "*" 'face 'claude-manager-worktree-inside))
+               (and failed (propertize "?" 'face 'claude-manager-unknown)))
+       'help-echo
+       (string-join
+        (delq nil
+              (list "Worktrees de Claude: cantidad y tamaño en disco"
+                    (and inside "la sesión está dentro de un worktree")
+                    (and failed "falló el último cálculo, se muestra el último valor")))
+        "; ")))))
 
 ;;; State
 
@@ -295,8 +312,8 @@ The plist has :count :kb :paths :failed :running :dirty and :last-run."
           (let* ((dkey (claude-manager-worktrees--dkey target))
                  (entry (gethash dkey claude-manager-worktrees--dirs)))
             (pcase (plist-get entry :status)
-              ('resolving "…")
-              ('failed "?")
+              ('resolving (claude-manager-worktrees-format-cell nil nil nil nil t))
+              ('failed (claude-manager-worktrees-format-cell nil nil nil t))
               ('ok (let ((st (gethash (claude-manager-worktrees--repo-key dkey)
                                       claude-manager-worktrees--repos)))
                      (claude-manager-worktrees-format-cell

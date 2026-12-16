@@ -66,7 +66,7 @@ Las celdas se marcan con la propiedad `face`.
 
 Una función recibe la sesión y la hora actual, y devuelve el face de cada columna. Prioridad:
 
-1. Fila MUERTA: `claude-manager-dead-row` en todas las celdas, salvo el estado de una MUERTA (conexión).
+1. Fila MUERTA: `claude-manager-dead-row` en todas las celdas, salvo el estado de una MUERTA (conexión). El estado de una MUERTA normal lleva la lista `(claude-manager-state-dead claude-manager-dead-row)`, para que personalizar `state-dead` siga teniendo efecto.
 2. Valores especiales: `—`, `…` y vacío van en `empty`; `?` va en `unknown`.
 3. Regla de la columna: umbral, estado o host.
 
@@ -83,7 +83,7 @@ La celda WT se arma concatenando partes con su face:
 - `*` con `claude-manager-worktree-inside`;
 - `?` con `claude-manager-unknown`.
 
-`claude-manager-worktrees-format-cell` mantiene su firma y su texto. Se agrega un paso que aplica los faces sobre las partes, o la función los aplica directamente: lo decide la implementación.
+`claude-manager-worktrees-format-cell` mantiene su firma y su texto, y devuelve el string con los faces de sus partes y su `help-echo` ya aplicados. Las ramas de `claude-manager-worktrees-cell` que no pasan por ella (`…` y `?` sin valor) también devuelven strings con face.
 
 - **Por qué:** el `*` y el `?` son marcas distintas dentro de la misma celda. Colorear la celda entera mezclaría sus significados.
 
