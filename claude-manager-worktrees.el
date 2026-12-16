@@ -190,7 +190,8 @@ STATUS is `resolving', `ok', `norepo' or `failed'.")
 (defun claude-manager-worktrees-reset ()
   "Forget every cached value, cancel the timers and kill the running processes."
   (cl-incf claude-manager-worktrees--generation)
-  (maphash (lambda (_ tm) (cancel-timer tm)) claude-manager-worktrees--timers)
+  (maphash (lambda (_ tm) (claude-manager-cancel-timer tm))
+           claude-manager-worktrees--timers)
   (dolist (table (list claude-manager-worktrees--dirs
                        claude-manager-worktrees--repos))
     (maphash (lambda (_ state)
@@ -331,15 +332,15 @@ MODE is `resolve' or `measure'; CALLBACK is called once with
   "Arm the timer that calls the scheduler for KEY after DELAY seconds.
 Do nothing if one is pending for KEY."
   (let ((tm (gethash key claude-manager-worktrees--timers)))
-    (unless (and tm (memq tm timer-list))
-      (puthash key (run-at-time (max 0 delay) nil
-                                #'claude-manager-worktrees-schedule key)
+    (unless (claude-manager-timer-pending-p tm)
+      (puthash key (claude-manager-run-at (max 0 delay)
+                                         #'claude-manager-worktrees-schedule key)
                claude-manager-worktrees--timers))))
 
 (defun claude-manager-worktrees--disarm (key)
   "Cancel the pending timer of KEY, if any."
   (when-let* ((tm (gethash key claude-manager-worktrees--timers)))
-    (cancel-timer tm)
+    (claude-manager-cancel-timer tm)
     (remhash key claude-manager-worktrees--timers)))
 
 (defun claude-manager-worktrees--start (remote dir mode callback)

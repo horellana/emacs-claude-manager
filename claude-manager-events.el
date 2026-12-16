@@ -39,9 +39,9 @@
 (defun claude-manager-events-schedule-redraw ()
   "Schedule one redraw; do nothing if one is already pending."
   (unless (and claude-manager-events--redraw-timer
-               (memq claude-manager-events--redraw-timer timer-list))
+               (claude-manager-timer-pending-p claude-manager-events--redraw-timer))
     (setq claude-manager-events--redraw-timer
-          (run-with-timer 0 nil #'claude-manager-events--redraw))))
+          (claude-manager-run-at 0 #'claude-manager-events--redraw))))
 
 (defun claude-manager-events--track (session event)
   "Update the tool and subagents of SESSION for EVENT.

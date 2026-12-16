@@ -67,8 +67,9 @@ killed and awaited before the environment is torn down."
     `(claude-manager-core-test-with
        (claude-manager-remote-test-with
          ,@(nreverse options)
-         (unwind-protect (progn ,@body)
-           (ignore-errors (claude-manager-remote-core-test--quiesce)))))))
+         (claude-manager-test-with-real-timers
+           (unwind-protect (progn ,@body)
+             (ignore-errors (claude-manager-remote-core-test--quiesce))))))))
 
 (defmacro claude-manager-remote-core-test-ui (password confirm &rest body)
   "Run BODY with `read-passwd' returning PASSWORD and `y-or-n-p' CONFIRM.

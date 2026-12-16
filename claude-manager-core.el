@@ -150,9 +150,9 @@ LABEL names its terminal buffer."
 (defun claude-manager-core--schedule-save ()
   "Save the registry from a timer; do nothing if one is already pending."
   (unless (and claude-manager-core--save-timer
-               (memq claude-manager-core--save-timer timer-list))
+               (claude-manager-timer-pending-p claude-manager-core--save-timer))
     (setq claude-manager-core--save-timer
-          (run-with-timer 0 nil #'claude-manager-core--save-now))))
+          (claude-manager-run-at 0 #'claude-manager-core--save-now))))
 
 (defun claude-manager-core--manual-name-p (session)
   "Return non-nil if the user gave SESSION a name."

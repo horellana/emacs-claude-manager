@@ -18,6 +18,7 @@
 (require 'subr-x)
 (require 'tramp)
 (require 'claude-manager-hooks)
+(require 'claude-manager-model)
 (require 'claude-manager-naming)
 
 (defcustom claude-manager-ssh-program "ssh"
@@ -151,7 +152,7 @@ anything is started."
         ((finish (exit)
            (unless done
              (setq done t)
-             (when timer (cancel-timer timer))
+             (claude-manager-cancel-timer timer)
              (let ((stdout (with-current-buffer out (buffer-string)))
                    (stderr (with-current-buffer err (buffer-string))))
                (claude-manager-remote--kill-group proc)
@@ -176,7 +177,7 @@ anything is started."
       (when errproc
         (set-process-query-on-exit-flag errproc nil)
         (set-process-sentinel errproc (lambda (_proc _event) (check))))
-      (setq timer (run-at-time timeout nil (lambda () (finish nil))))
+      (setq timer (claude-manager-run-at timeout (lambda () (finish nil))))
       (ignore-errors
         (when input (process-send-string proc input))
         (process-send-eof proc))
@@ -416,8 +417,9 @@ base64, timeout and nc paths are given to the embedded hook script."
 (defun claude-manager-remote-register-password (nonce password)
   "Register NONCE as waiting for PASSWORD (a string, or nil for none)."
   (puthash nonce password claude-manager-remote--passwords)
-  (run-at-time claude-manager-remote--password-lifetime nil
-               (lambda () (remhash nonce claude-manager-remote--passwords))))
+  (claude-manager-run-at claude-manager-remote--password-lifetime
+                         (lambda ()
+                           (remhash nonce claude-manager-remote--passwords))))
 
 (defun claude-manager-remote-password (nonce)
   "Return the base64 of the UTF-8 password of registered NONCE, once.
@@ -471,7 +473,7 @@ seconds)."
           (lambda (proc exit)
             (unless done
               (setq done t)
-              (when timer (cancel-timer timer))
+              (claude-manager-cancel-timer timer)
               (let ((result (and (eql exit 0)
                                  (ignore-errors
                                    (claude-manager-remote--transcript-from-output
@@ -491,8 +493,8 @@ seconds)."
                 :sentinel (lambda (p _event)
                             (unless (process-live-p p)
                               (funcall finish p (process-exit-status p)))))))
-    (setq timer (run-at-time claude-manager-remote--title-timeout nil
-                             (lambda () (funcall finish proc nil))))
+    (setq timer (claude-manager-run-at claude-manager-remote--title-timeout
+                                (lambda () (funcall finish proc nil))))
     proc))
 
 (provide 'claude-manager-remote)
