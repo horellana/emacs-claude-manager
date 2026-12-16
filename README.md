@@ -545,6 +545,15 @@ test omitido no figura en `.github/ci-allowed-skips`. Hoy ese archivo permite
 solo el test contra un host SSH real y T28 (coexistencia con `claude-code.el`),
 que no pueden correr en CI.
 
+Un job previo, `changes`, mira qué archivos cambia el PR con
+`.github/scripts/ci-changes`. Si el PR solo toca `openspec/`, `test (31.1)`
+salta todos sus pasos y termina en verde, sin correr la suite: el job sigue
+existiendo para que el check obligatorio reporte. Cuando el PR toca
+`openspec/`, el job `openspec` instala el CLI (`@fission-ai/openspec`, versión
+fijada en el workflow) y corre `openspec validate --all --strict`. Cualquier
+otro archivo, también `README.md` o el propio workflow, hace correr la suite;
+`workflow_dispatch` corre siempre todo.
+
 Para permitir una omisión nueva, añade el nombre exacto del test a
 `.github/ci-allowed-skips` (uno por línea; se ignoran las líneas en blanco y las
 que empiezan con `#`) y justifícala en el PR.

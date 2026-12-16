@@ -17,8 +17,41 @@ defaults:
     shell: bash
 
 jobs:
+  # Decide qué corre según los archivos del PR (skip-tests-on-spec-only).
+  # En pull_request el checkout es el commit de merge: su primer padre es la
+  # punta de la base, así que HEAD^1..HEAD es justo lo que el PR cambia.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.decide.outputs.tests }}
+      openspec: ${{ steps.decide.outputs.openspec }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Decide what to run
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+          else
+            : > "$RUNNER_TEMP/changed.txt"   # sin lista: corre todo
+          fi
+          echo "Changed files:"; cat "$RUNNER_TEMP/changed.txt"
+          .github/scripts/ci-changes < "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
+
+  # El job siempre corre para que el check obligatorio `test (31.1)` reporte;
+  # si el PR solo toca openspec/, se saltan los pasos y termina en verde.
+  # (Un job de matriz saltado con `if:` reporta un nombre sin expandir.)
   test:
     name: test (${{ matrix.emacs }})
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -31,16 +64,19 @@ jobs:
           persist-credentials: false
 
       - uses: purcell/setup-emacs@bdc64dc730ae1fcba200bfd52cb1b4cf6159cbe5 # v8.0
+        if: ${{ needs.changes.outputs.tests == 'true' }}
         with:
           version: ${{ matrix.emacs }}
 
       - name: Install system tools
+        if: ${{ needs.changes.outputs.tests == 'true' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             jq netcat-openbsd openssh-client bsdutils perl
 
       - name: Check required tools
+        if: ${{ needs.changes.outputs.tests == 'true' }}
         run: |
           missing=()
           for tool in emacs emacsclient jq nc ssh script perl base64 timeout make grep sed ps git du dash bash; do
@@ -52,6 +88,7 @@ jobs:
           fi
 
       - name: Refuse to run as root
+        if: ${{ needs.changes.outputs.tests == 'true' }}
         run: |
           if [ "$(id -u)" -eq 0 ]; then
             echo "Tests must not run as root (three of them skip as root)." >&2
@@ -59,6 +96,7 @@ jobs:
           fi
 
       - name: Install Lisp dependencies
+        if: ${{ needs.changes.outputs.tests == 'true' }}
         env:
           ELPA_DIR: ${{ runner.temp }}/elpa
         run: |
@@ -89,6 +127,7 @@ jobs:
           echo "EMACSLOADPATH=$path" >> "$GITHUB_ENV"
 
       - name: Show versions
+        if: ${{ needs.changes.outputs.tests == 'true' }}
         run: |
           emacs -Q --batch --eval '
             (progn
@@ -104,13 +143,38 @@ jobs:
               (message "eat: %s" (locate-library "eat")))'
 
       - name: Byte-compile
+        if: ${{ needs.changes.outputs.tests == 'true' }}
         run: make compile
 
       - name: Lint
+        if: ${{ needs.changes.outputs.tests == 'true' }}
         run: make lint
 
       - name: Test
+        if: ${{ needs.changes.outputs.tests == 'true' }}
         run: make test 2>&1 | tee "$RUNNER_TEMP/make-test.txt"
 
       - name: Check skipped tests
+        if: ${{ needs.changes.outputs.tests == 'true' }}
         run: .github/scripts/check-skips "$RUNNER_TEMP/make-test.txt" .github/ci-allowed-skips
+
+  openspec:
+    name: openspec
+    needs: changes
+    if: ${{ needs.changes.outputs.openspec == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Install OpenSpec CLI
+        run: npm install -g --no-fund --no-audit @fission-ai/openspec@2.4.1
+
+      - name: Validate OpenSpec
+        run: openspec validate --all --strict --no-interactive
