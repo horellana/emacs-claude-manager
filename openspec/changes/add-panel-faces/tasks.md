@@ -34,7 +34,7 @@
 ## 4. Capturas y verificación integrada (D7)
 
 - [x] 4.1 Hacer que `docs/screenshots/render.el` cargue `modus-vivendi` y regenerar `docs/screenshots/panel.png` y `dispatch.png` bajo Xvfb. Verificar a ojo que PERMISO se ve en rojo y negrita, TERMINÓ en verde, la fila MUERTA atenuada y Ctx alto en advertencia.
-- [ ] 4.2 Ejecutar `make clean`, `make compile`, `make lint` y `make test` sin warnings ni fallos inesperados, y `check-skips` con `.github/ci-allowed-skips`.
+- [x] 4.2 Ejecutar `make clean`, `make compile`, `make lint` y `make test` sin warnings ni fallos inesperados, y `check-skips` con `.github/ci-allowed-skips`.
 - [ ] 4.3 Prueba manual: abrir el panel con sesiones reales y verificar que
   - los colores siguen al tema al cambiar entre `modus-operandi` y `modus-vivendi`;
   - `customize-face` sobre el face de PERMISO se ve en el siguiente refresco;
