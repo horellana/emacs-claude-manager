@@ -17,6 +17,8 @@
 - [x] 3.3 Integrar en `claude-manager-core--resume-remote` la pregunta y la parada de la sesión en segundo plano antes de tratar el huérfano (decisión 6). Verificar con tests en `claude-manager-remote-core-test.el` los escenarios de `specs/remote-sessions/spec.md`, comprobando que sin segundo plano no se abre ningún `ssh` extra.
 - [x] 3.4 Documentar en `README.md`, en la sección de retomar sesiones, el caso de la sesión en segundo plano y la pregunta para detenerla. Verificar que el texto coincide con los mensajes de la decisión 7.
 
+- [ ] 3.5 Acotar el script de parada remota con la ruta `:timeout` del preflight (decisión 5): `timeout 5` en `claude stop`, `timeout 3` en cada `claude agents` y `timeout 14` para el script entero. Verificar con tests del script bajo `dash` y `bash`: con `stop-hang` y con `agents-hang` sale con código distinto de 0 en menos de 15 s y no queda ningún proceso del stub vivo; los tests T21–T26 siguen en verde.
+
 ## 4. Verificación de conjunto
 
 - [x] 4.1 Ejecutar `make compile`, `make lint` y `make test` dentro de `guix shell --pure -m manifest.scm` y verificar que pasan sin avisos.
