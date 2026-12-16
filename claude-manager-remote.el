@@ -440,20 +440,24 @@ Return nil for an unknown NONCE, one without password or already collected."
     (and (stringp password)
          (base64-encode-string (encode-coding-string password 'utf-8) t))))
 
-(defun claude-manager-remote--verify-password (remote password)
-  "Return non-nil when PASSWORD unlocks the keychain of REMOTE.
-PASSWORD goes to `security unlock-keychain' on stdin (never in argv); then
-`claude auth status' is judged by `loggedIn'.  Wait at most 10 seconds."
-  (let* ((script (concat "security unlock-keychain >/dev/null 2>&1\n"
-                         "claude auth status </dev/null 2>/dev/null\n"
-                         "exit 0"))
-         (result (claude-manager-remote--run
-                  remote (claude-manager-remote--login-command script)
-                  (concat password "\n"))))
-    (and (eql (nth 0 result) 0)
-         (string-match-p "\"loggedIn\"[[:space:]]*:[[:space:]]*true"
-                         (nth 1 result))
-         t)))
+(defun claude-manager-remote--verify-password (remote password callback)
+  "Check in the background that PASSWORD unlocks the keychain of REMOTE.
+Return the process at once.  CALLBACK is called once with (OK), OK non-nil when
+`claude auth status' reports `loggedIn' after the unlock.  PASSWORD goes to
+`security unlock-keychain' on stdin (never in argv).  A host that does not
+answer within `claude-manager-remote--preflight-timeout' seconds gives nil."
+  (let ((script (concat "security unlock-keychain >/dev/null 2>&1\n"
+                        "claude auth status </dev/null 2>/dev/null\n"
+                        "exit 0")))
+    (claude-manager-remote--run-async
+     remote (claude-manager-remote--login-command script)
+     (concat password "\n") claude-manager-remote--preflight-timeout
+     (lambda (exit stdout _stderr)
+       (funcall callback
+                (and (eql exit 0)
+                     (string-match-p "\"loggedIn\"[[:space:]]*:[[:space:]]*true"
+                                     stdout)
+                     t))))))
 
 ;;; Transcript title and usage
 
