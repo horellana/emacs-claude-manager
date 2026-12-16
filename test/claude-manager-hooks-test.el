@@ -1,7 +1,7 @@
 ;;; claude-manager-hooks-test.el --- Tests for the --settings hook generation  -*- lexical-binding: t; -*-
 
 ;; T61 (unit), T62 and T63 (integration).  Uses the server helpers of
-;; claude-manager-hook-script-test.el.
+;; claude-manager-hook-script-test-helper.el.
 
 ;;; Code:
 
@@ -11,7 +11,7 @@
 (require 'server)
 (require 'subr-x)
 (require 'claude-manager-test-helper)
-(require 'claude-manager-hook-script-test)
+(require 'claude-manager-hook-script-test-helper)
 (require 'claude-manager-hooks nil t)
 
 (defvar claude-manager-hooks-script)

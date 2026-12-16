@@ -32,318 +32,11 @@
 (require 'tramp)
 (require 'password-cache)
 (require 'claude-manager-test-helper)
-(require 'claude-manager-core-test)
+(require 'claude-manager-core-test-helper)
+(require 'claude-manager-remote-core-test-helper)
 (require 'claude-manager-remote-test-helper)
 (require 'claude-manager-remote nil t)
 (require 'claude-manager-commands nil t)
-
-(defconst claude-manager-remote-core-test--host "testhost")
-
-(defconst claude-manager-remote-core-test--password "Zq7-correct-pw"
-  "The keychain password of the fake locked Mac.")
-
-(defconst claude-manager-remote-core-test--password-key
-  "claude-manager:testhost")
-
-(defvar claude-manager-remote-core-test--password-prompts nil
-  "Prompts given to the stubbed `read-passwd', newest first.")
-
-(defvar claude-manager-remote-core-test--confirm-prompts nil
-  "Prompts given to the stubbed `y-or-n-p', newest first.")
-
-;;; Environment
-
-(defun claude-manager-remote-core-test--quiesce ()
-  "Kill every live session and wait until the manager has seen them die.
-Their exit handlers schedule timers; letting those run here keeps them out of
-the next test."
-  (dolist (s (claude-manager-sessions))
-    (when-let* ((h (claude-manager-session-handle s)))
-      (ignore-errors (claude-manager-host-kill h))))
-  (claude-manager-test-wait-until
-   (lambda ()
-     (cl-notany (lambda (s)
-                  (and (claude-manager-session-handle s)
-                       (claude-manager-host-live-p (claude-manager-session-handle s))))
-                (claude-manager-sessions)))
-   5)
-  (claude-manager-test-settle 0.2)
-  (claude-manager-core-test-flush 3)
-  ;; Terminal buffers of dead sessions must not leak into the next test.
-  (dolist (b (buffer-list))
-    (when (string-prefix-p "*claude-manager:" (buffer-name b))
-      (let ((kill-buffer-query-functions nil))
-        (ignore-errors (kill-buffer b))))))
-
-(defmacro claude-manager-remote-core-test-with (&rest body)
-  "Run BODY (keywords of `claude-manager-remote-test-with' first) in a core
-test environment plus a fake remote host.  Sessions still alive at the end are
-killed and awaited before the environment is torn down."
-  (declare (indent 0))
-  (let (options)
-    (while (keywordp (car body))
-      (push (pop body) options)
-      (push (pop body) options))
-    `(claude-manager-core-test-with
-       (claude-manager-remote-test-with
-         ,@(nreverse options)
-         (unwind-protect (progn ,@body)
-           (ignore-errors (claude-manager-remote-core-test--quiesce)))))))
-
-(defmacro claude-manager-remote-core-test-ui (password confirm &rest body)
-  "Run BODY with `read-passwd' returning PASSWORD and `y-or-n-p' CONFIRM.
-Both are forms evaluated at each question; the prompts are recorded."
-  (declare (indent 2))
-  `(let ((claude-manager-remote-core-test--password-prompts nil)
-         (claude-manager-remote-core-test--confirm-prompts nil))
-     (cl-letf (((symbol-function 'read-passwd)
-                (lambda (prompt &rest _)
-                  (push prompt claude-manager-remote-core-test--password-prompts)
-                  ,password))
-               ((symbol-function 'y-or-n-p)
-                (lambda (prompt &rest _)
-                  (push prompt claude-manager-remote-core-test--confirm-prompts)
-                  ,confirm)))
-       ,@body)))
-
-(defmacro claude-manager-remote-core-test-with-locked-keychain (extra-env &rest body)
-  "Like `claude-manager-remote-core-test-with' on a Mac whose keychain is locked.
-EXTRA-ENV is a list of more stub environment entries.  The password cache is
-empty before and after BODY."
-  (declare (indent 1))
-  `(claude-manager-remote-core-test-with
-     :programs '("uname" "claude" "git" "security")
-     :env (append '("SSH_STUB_UNAME=Darwin" "SSH_STUB_AUTH"
-                    "SSH_STUB_KEYCHAIN=locked"
-                    "SSH_STUB_KEYCHAIN_PASSWORD=Zq7-correct-pw")
-                  ,extra-env)
-     (let ((password-cache t)
-           (password-cache-expiry 60))
-       (password-cache-remove claude-manager-remote-core-test--password-key)
-       (unwind-protect (progn ,@body)
-         (password-cache-remove claude-manager-remote-core-test--password-key)))))
-
-(defun claude-manager-remote-core-test-boot ()
-  "Start the manager and open the panel."
-  (claude-manager-startup)
-  (claude-manager-panel-open))
-
-;;; Paths
-
-(defun claude-manager-remote-core-test-tramp (path &optional user port)
-  "The TRAMP name of remote PATH on the fake host."
-  (format "/ssh:%s%s%s:%s"
-          (if user (concat user "@") "")
-          claude-manager-remote-core-test--host
-          (if port (format "#%s" port) "")
-          path))
-
-(defun claude-manager-remote-core-test-dir (name)
-  "Create directory NAME in the remote HOME; return its local path."
-  (let ((d (claude-manager-remote-test-file name)))
-    (make-directory d t)
-    d))
-
-(defun claude-manager-remote-core-test-create (name)
-  "Create a session in new remote directory NAME; return it."
-  (claude-manager-create
-   (claude-manager-remote-core-test-tramp
-    (claude-manager-remote-core-test-dir name))))
-
-(defun claude-manager-remote-core-test-seed (&rest specs)
-  "Save dead remote sessions in the registry and start the manager.
-Each of SPECS is a plist (:id :claude-id :dir :name :tags :title); the dir is
-a local path of the fake remote.  Return the list of session ids."
-  (claude-manager-registry-save
-   (cl-loop
-    for spec in specs
-    for n from 0
-    collect (make-claude-manager-session
-             :id (plist-get spec :id)
-             :claude-session-id (or (plist-get spec :claude-id)
-                                    (plist-get spec :id))
-             :dir (claude-manager-remote-core-test-tramp (plist-get spec :dir))
-             :name (plist-get spec :name)
-             :title (plist-get spec :title)
-             :tags (or (plist-get spec :tags) '("seed"))
-             :created (+ 1700000000.0 n) :state 'idle)))
-  (claude-manager-remote-core-test-boot)
-  (mapcar (lambda (s) (plist-get s :id)) specs))
-
-;;; Stub log
-
-(defun claude-manager-remote-core-test--launches ()
-  (claude-manager-remote-test-launch-calls))
-
-(defun claude-manager-remote-core-test-wait-launches (n &optional timeout)
-  "Wait until N launch calls are logged; return them."
-  (claude-manager-test-wait-until
-   (lambda () (>= (length (claude-manager-remote-core-test--launches)) n))
-   (or timeout 10))
-  (claude-manager-remote-core-test--launches))
-
-(defun claude-manager-remote-core-test--command (call)
-  "The remote command (last word) of stub CALL."
-  (car (last (plist-get call :argv))))
-
-(defun claude-manager-remote-core-test--tail-calls ()
-  "Stub calls of the asynchronous title reader."
-  (cl-remove-if-not
-   (lambda (c) (string-match-p "tail -c"
-                               (claude-manager-remote-core-test--command c)))
-   (claude-manager-remote-test-calls)))
-
-(defun claude-manager-remote-core-test--socket-of (call)
-  "The remote socket path given to -R in launch CALL."
-  (let ((r (cadr (member "-R" (plist-get call :argv)))))
-    (and r (car (split-string r ":")))))
-
-(defun claude-manager-remote-core-test--call-for (id)
-  "The launch call whose -R names a socket of session ID."
-  (cl-find-if (lambda (c)
-                (string-match-p (regexp-quote id)
-                                (or (claude-manager-remote-core-test--socket-of c) "")))
-              (claude-manager-remote-core-test--launches)))
-
-(defun claude-manager-remote-core-test--visible-buffers ()
-  (sort (cl-remove-if (lambda (n) (string-prefix-p " " n))
-                      (mapcar #'buffer-name (buffer-list)))
-        #'string<))
-
-(defun claude-manager-remote-core-test--refused (thunk &optional max-calls)
-  "Run THUNK, which must signal `user-error' and leave nothing behind.
-At most MAX-CALLS (default 1: the preflight) stub calls may have been made.
-Return the message."
-  (let* ((buffers (claude-manager-remote-core-test--visible-buffers))
-         (err (should-error (funcall thunk) :type 'user-error))
-         (calls (claude-manager-remote-test-calls)))
-    (should (null (claude-manager-remote-test-launch-calls)))
-    (should (<= (length calls) (or max-calls 1)))
-    (should-not (cl-some (lambda (c) (member "-R" (plist-get c :argv))) calls))
-    (should (null (claude-manager-sessions)))
-    (should-not (file-exists-p claude-manager-registry-file))
-    (should (equal buffers (claude-manager-remote-core-test--visible-buffers)))
-    (cadr err)))
-
-;;; Pipeline stub control
-
-(defun claude-manager-remote-core-test--ctl (name &optional sid)
-  (claude-manager-remote-test-file
-   (concat "pipe/" (and sid (concat sid "/")) name)))
-
-(defun claude-manager-remote-core-test-wait-ctl (name &optional sid timeout)
-  "Wait until control file NAME of the fake claude exists."
-  (claude-manager-test-wait-until
-   (lambda () (file-exists-p (claude-manager-remote-core-test--ctl name sid)))
-   (or timeout 10)))
-
-(defun claude-manager-remote-core-test-wait-ready (&optional sid timeout)
-  (claude-manager-remote-core-test-wait-ctl "ready" sid timeout))
-
-(defun claude-manager-remote-core-test-ctl-read (name &optional sid)
-  "Trimmed contents of control file NAME, or nil."
-  (let ((s (claude-manager-remote-test--read-file
-            (claude-manager-remote-core-test--ctl name sid))))
-    (and s (string-trim (decode-coding-string s 'utf-8)))))
-
-(defun claude-manager-remote-core-test-touch (name &optional sid)
-  (let ((f (claude-manager-remote-core-test--ctl name sid)))
-    (make-directory (file-name-directory f) t)
-    (write-region "" nil f nil 'silent)))
-
-(defun claude-manager-remote-core-test-stub-args (&optional sid)
-  "The argv the fake remote claude received."
-  (mapcar (lambda (l) (decode-coding-string (base64-decode-string l) 'utf-8))
-          (split-string
-           (or (claude-manager-remote-test--read-file
-                (claude-manager-remote-core-test--ctl "args" sid))
-               "")
-           "\n" t)))
-
-(defun claude-manager-remote-core-test-pgid (&optional sid)
-  (string-to-number (or (claude-manager-remote-core-test-ctl-read "pgid" sid) "0")))
-
-(defun claude-manager-remote-core-test-finish-claude (&optional sid)
-  "Release the four steps of the fake claude and make it exit normally."
-  (dotimes (i 4)
-    (claude-manager-remote-core-test-touch (format "go-%d" (1+ i)) sid)
-    (should (claude-manager-remote-core-test-wait-ctl
-             (format "done-%d" (1+ i)) sid)))
-  (claude-manager-remote-core-test-touch "exit" sid))
-
-(defun claude-manager-remote-core-test-reset-pipe ()
-  "Remove the control files, so the next launch can be told apart."
-  (let ((d (claude-manager-remote-test-file "pipe")))
-    (when (file-directory-p d) (delete-directory d t))))
-
-(defun claude-manager-remote-core-test-wait-group-gone (pgid &optional timeout)
-  "Wait until no live process belongs to group PGID."
-  (claude-manager-test-wait-until
-   (lambda () (not (claude-manager-remote-test-group-alive-p pgid)))
-   (or timeout 10)))
-
-(defun claude-manager-remote-core-test-kill-remote-group (pgid)
-  "Kill the remote group PGID outright, as a dying host would."
-  (signal-process (- pgid) 9)
-  (should (claude-manager-remote-core-test-wait-group-gone pgid)))
-
-(defun claude-manager-remote-core-test-sockets ()
-  "The remote socket files left in the remote cache directory."
-  (let ((d (claude-manager-remote-test-file ".cache/claude-manager")))
-    (and (file-directory-p d)
-         (directory-files d nil "\\.sock\\'"))))
-
-;;; Panel
-
-(defun claude-manager-remote-core-test-label (id)
-  (claude-manager-core-test-flush 1)
-  (nth 0 (claude-manager-core-test-row id)))
-
-(defun claude-manager-remote-core-test-wait-label (id label &optional timeout)
-  (claude-manager-test-wait-until
-   (lambda () (equal label (claude-manager-remote-core-test-label id)))
-   (or timeout 5)))
-
-;;; Panel commands
-
-(defun claude-manager-remote-core-test-command-on-row (id command)
-  "Call panel COMMAND with point on the row of session ID, in the panel buffer."
-  (claude-manager-core-test-flush 2)
-  (with-current-buffer (claude-manager-panel-buffer)
-    (goto-char (point-min))
-    (while (and (not (eobp)) (not (equal id (tabulated-list-get-id))))
-      (forward-line 1))
-    (should (equal id (tabulated-list-get-id)))
-    (funcall command)))
-
-;;; Keychain stub log
-
-(defun claude-manager-remote-core-test-keychain-log ()
-  "Lines of the fake `security' log in the remote HOME."
-  (split-string (or (claude-manager-remote-test-read ".stub-keychain/log") "")
-                "\n" t))
-
-;;; Events
-
-(defun claude-manager-remote-core-test-event (session name &optional transcript)
-  "Send hook event NAME (a string such as \"Stop\") for SESSION."
-  (let ((id (claude-manager-session-id session)))
-    (claude-manager-hook-receive
-     id
-     (claude-manager-test-encode-payload
-      (append (list (cons 'hook_event_name name) (cons 'session_id id))
-              (and transcript (list (cons 'transcript_path transcript))))))))
-
-(defun claude-manager-remote-core-test-run-due-timers ()
-  "Run the due timers, idle ones too, without waiting for any process."
-  (claude-manager-test-run-timers)
-  (dolist (tm (copy-sequence timer-idle-list))
-    (when (memq tm timer-idle-list) (timer-event-handler tm))))
-
-(defun claude-manager-remote-core-test-stop-title-reads ()
-  "Terminate the stub processes of title reads, so a test does not wait for them."
-  (dolist (c (claude-manager-remote-core-test--tail-calls))
-    (ignore-errors (signal-process (plist-get c :pid) 'SIGTERM))))
 
 ;;; T78 unsupported methods
 
@@ -1149,11 +842,11 @@ Return the message."
 ;;; Background sessions on the host (resume-background-session S1, T42-T50)
 
 (defconst claude-manager-remote-core-test--bg-question
-  "La conversación sigue en segundo plano (51fa75a2) en testhost. ¿Detenerla y retomarla aquí? ")
+  (concat "La conversación sigue en segundo plano (" claude-manager-test-bg-short-id ") en testhost. ¿Detenerla y retomarla aquí? "))
 (defconst claude-manager-remote-core-test--bg-refusal
-  "La conversación sigue en segundo plano en testhost: ábrela con «claude attach 51fa75a2»")
+  (concat "La conversación sigue en segundo plano en testhost: ábrela con «claude attach " claude-manager-test-bg-short-id "»"))
 (defconst claude-manager-remote-core-test--bg-failure
-  "No se pudo detener la sesión en segundo plano 51fa75a2 en testhost")
+  (concat "No se pudo detener la sesión en segundo plano " claude-manager-test-bg-short-id " en testhost"))
 
 (defun claude-manager-remote-core-test--bg-seed (&optional fixture)
   "Seed a dead remote session of the background conversation; return its id.
@@ -1194,7 +887,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
       (claude-manager-test-settle 0.3)
       (should-not (claude-manager-remote-test-launch-calls))
       (should-not (claude-manager-remote-core-test--stop-calls))
-      (should (claude-manager-remote-test-agents-listed-p "51fa75a2"))
+      (should (claude-manager-remote-test-agents-listed-p claude-manager-test-bg-short-id))
       (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
 
 (ert-deftest claude-manager-resume-accepted-stops-the-remote-background-session-before-launching ()
@@ -1204,7 +897,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
     (let* ((id (claude-manager-remote-core-test--bg-seed "background-pretty"))
            (listed-at-start nil)
            (probe (lambda (&rest _)
-                    (push (claude-manager-remote-test-agents-listed-p "51fa75a2")
+                    (push (claude-manager-remote-test-agents-listed-p claude-manager-test-bg-short-id)
                           listed-at-start))))
       (advice-add 'claude-manager-host-start :before probe
                   '((name . cm-test-remote-bg-probe)))
@@ -1213,7 +906,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
             (claude-manager-resume id))
         (advice-remove 'claude-manager-host-start 'cm-test-remote-bg-probe))
       (should (equal '(nil) listed-at-start))
-      (should (equal '(("stop" "51fa75a2"))
+      (should (equal (list (list "stop" claude-manager-test-bg-short-id))
                      (claude-manager-remote-core-test--stop-calls)))
       (should (= 1 (length (claude-manager-remote-core-test-wait-launches 1))))
       (should (claude-manager-remote-core-test-wait-ready))
@@ -1285,7 +978,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
           (should (equal claude-manager-remote-core-test--bg-question
                          (car prompts)))
           (should (string-match-p "activa" (cadr prompts)))))
-      (should-not (claude-manager-remote-test-agents-listed-p "51fa75a2"))
+      (should-not (claude-manager-remote-test-agents-listed-p claude-manager-test-bg-short-id))
       (should-not (claude-manager-remote-test-group-alive-p pgid))
       (should (= 1 (length (claude-manager-remote-core-test-wait-launches 1)))))))
 
@@ -1302,9 +995,9 @@ FIXTURE (default background-pretty) is what the fake remote lists."
           (should (string-match-p "testhost" msg))
           (should (string-match-p "activa" msg))
           (should-not (string-match-p "segundo plano" msg))))
-      (should (equal '(("stop" "51fa75a2"))
+      (should (equal (list (list "stop" claude-manager-test-bg-short-id))
                      (claude-manager-remote-core-test--stop-calls)))
-      (should-not (claude-manager-remote-test-agents-listed-p "51fa75a2"))
+      (should-not (claude-manager-remote-test-agents-listed-p claude-manager-test-bg-short-id))
       (should (claude-manager-remote-test-group-alive-p pgid))
       (should-not (claude-manager-remote-test-launch-calls))
       (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
@@ -1346,7 +1039,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
            (id (claude-manager-remote-core-test--bg-seed "background-pretty"))
            (listed-at-start nil)
            (probe (lambda (&rest _)
-                    (push (claude-manager-remote-test-agents-listed-p "51fa75a2")
+                    (push (claude-manager-remote-test-agents-listed-p claude-manager-test-bg-short-id)
                           listed-at-start))))
       (advice-add 'claude-manager-host-start :before probe
                   '((name . cm-test-remote-always-probe)))
@@ -1356,7 +1049,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
             (should-not claude-manager-remote-core-test--confirm-prompts))
         (advice-remove 'claude-manager-host-start 'cm-test-remote-always-probe))
       (should (equal '(nil) listed-at-start))
-      (should (equal '(("stop" "51fa75a2"))
+      (should (equal (list (list "stop" claude-manager-test-bg-short-id))
                      (claude-manager-remote-core-test--stop-calls)))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (= 2 (length (claude-manager-remote-test-preflight-calls))))
@@ -1377,7 +1070,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
       (should-not (claude-manager-remote-core-test--stop-calls))
       (should-not (claude-manager-remote-test-launch-calls))
       (should (= 1 (length (claude-manager-remote-test-preflight-calls))))
-      (should (claude-manager-remote-test-agents-listed-p "51fa75a2"))
+      (should (claude-manager-remote-test-agents-listed-p claude-manager-test-bg-short-id))
       (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
 
 (ert-deftest claude-manager-resume-with-stop-running-t-still-fails-when-the-remote-background-session-does-not-stop ()
@@ -1491,7 +1184,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
       (claude-manager-remote-core-test-ui nil nil
         (claude-manager-resume id)
         (should-not claude-manager-remote-core-test--confirm-prompts))
-      (should-not (claude-manager-remote-test-agents-listed-p "51fa75a2"))
+      (should-not (claude-manager-remote-test-agents-listed-p claude-manager-test-bg-short-id))
       (should-not (claude-manager-remote-test-group-alive-p pgid))
       (should (= 1 (length (claude-manager-remote-core-test-wait-launches 1)))))))
 
@@ -1510,5 +1203,4 @@ FIXTURE (default background-pretty) is what the fake remote lists."
       (should (claude-manager-remote-test-group-alive-p pgid))
       (should-not (claude-manager-remote-test-launch-calls)))))
 
-(provide 'claude-manager-remote-core-test)
 ;;; claude-manager-remote-core-test.el ends here

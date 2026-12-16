@@ -363,10 +363,10 @@ VAR must be bound by the caller; it is set to the messages, oldest first."
      (setq ,var (nreverse ,var))))
 
 (ert-deftest claude-manager-remote-background-id-returns-the-short-id-of-the-conversation ()
-  (should (equal "51fa75a2"
+  (should (equal claude-manager-test-bg-short-id
                  (claude-manager-remote-test--bg-id
                   (claude-manager-test-agents-list
-                   (claude-manager-remote-test--bg-entry "51fa75a2"))))))
+                   (claude-manager-remote-test--bg-entry claude-manager-test-bg-short-id))))))
 
 (ert-deftest claude-manager-remote-background-id-ignores-background-sessions-of-other-conversations ()
   (should-not (claude-manager-remote-test--bg-id
@@ -378,14 +378,14 @@ VAR must be bound by the caller; it is set to the messages, oldest first."
                       claude-manager-test-bg-claude-id "idle" 4242)))
     (should-not (claude-manager-remote-test--bg-id
                  (claude-manager-test-agents-list interactive)))
-    (should (equal "51fa75a2"
+    (should (equal claude-manager-test-bg-short-id
                    (claude-manager-remote-test--bg-id
                     (claude-manager-test-agents-list
                      interactive
-                     (claude-manager-remote-test--bg-entry "51fa75a2")))))))
+                     (claude-manager-remote-test--bg-entry claude-manager-test-bg-short-id)))))))
 
 (ert-deftest claude-manager-remote-background-id-counts-a-blocked-session-without-pid ()
-  (should (equal "51fa75a2"
+  (should (equal claude-manager-test-bg-short-id
                  (claude-manager-remote-test--bg-id
                   (claude-manager-test-agents-fixture "blocked-null-pid")))))
 
@@ -395,7 +395,7 @@ VAR must be bound by the caller; it is set to the messages, oldest first."
     (should-not (claude-manager-remote-test--bg-id json))))
 
 (ert-deftest claude-manager-remote-background-id-gives-nil-when-the-json-is-not-an-array ()
-  (let ((entry (claude-manager-remote-test--bg-entry "51fa75a2")))
+  (let ((entry (claude-manager-remote-test--bg-entry claude-manager-test-bg-short-id)))
     (dolist (json (list entry
                         (format "{\"agents\":[%s]}" entry)
                         "\"background\"" "42" "null" "true"))
@@ -429,11 +429,11 @@ VAR must be bound by the caller; it is set to the messages, oldest first."
   (let ((json (format "[42,null,\"x\",[],{},{\"kind\":\"background\"},{\"sessionId\":\"%s\"},{\"kind\":7,\"sessionId\":\"%s\"},%s]"
                       claude-manager-test-bg-claude-id
                       claude-manager-test-bg-claude-id
-                      (claude-manager-remote-test--bg-entry "51fa75a2"))))
-    (should (equal "51fa75a2" (claude-manager-remote-test--bg-id json)))))
+                      (claude-manager-remote-test--bg-entry claude-manager-test-bg-short-id))))
+    (should (equal claude-manager-test-bg-short-id (claude-manager-remote-test--bg-id json)))))
 
 (ert-deftest claude-manager-remote-background-id-reads-pretty-printed-output-with-unknown-fields ()
-  (should (equal "51fa75a2"
+  (should (equal claude-manager-test-bg-short-id
                  (claude-manager-remote-test--bg-id
                   (claude-manager-test-agents-fixture "background-pretty")))))
 

@@ -11,7 +11,7 @@
 (require 'subr-x)
 (require 'transient)
 (require 'claude-manager-test-helper)
-(require 'claude-manager-core-test)
+(require 'claude-manager-core-test-helper)
 (require 'claude-manager-worktrees-test-helper)
 (require 'claude-manager-commands nil t)
 

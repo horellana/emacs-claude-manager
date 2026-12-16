@@ -9,7 +9,7 @@
 ;; no real ssh and no network are involved.
 ;;
 ;; The helpers (environment, stub control, panel and stub log readers) are in
-;; claude-manager-remote-core-test.el.
+;; claude-manager-remote-core-test-helper.el.
 
 ;;; Code:
 
@@ -19,9 +19,9 @@
 (require 'json)
 (require 'password-cache)
 (require 'claude-manager-test-helper)
-(require 'claude-manager-core-test)
+(require 'claude-manager-core-test-helper)
 (require 'claude-manager-remote-test-helper)
-(require 'claude-manager-remote-core-test)
+(require 'claude-manager-remote-core-test-helper)
 (require 'claude-manager-remote nil t)
 (require 'claude-manager-commands nil t)
 

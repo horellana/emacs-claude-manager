@@ -3,14 +3,7 @@
 ;; T86-T92 and T100-T106 at the level of `claude-manager-core': create, kill,
 ;; forget, resume, rename, tags, startup, the title updater and the server.
 ;; They run against the fake host backend (a real subprocess, never `claude').
-;;
-;; This file also holds the harness shared with the commands and pipeline
-;; tests (`claude-manager-core-test-with' and its helpers).
-;;
-;; Contract the harness relies on (see the report of the red phase):
-;;   `claude-manager-backend'       the host backend object, bound by the tests.
-;;   `claude-manager-core--started' non-nil once `claude-manager-startup' ran;
-;;                                  the tests rebind it to nil per test.
+;; The harness is in claude-manager-core-test-helper.el.
 
 ;;; Code:
 
@@ -30,198 +23,7 @@
 (require 'claude-manager-hooks nil t)
 (require 'claude-manager-panel nil t)
 (require 'claude-manager-core nil t)
-
-(defvar claude-manager-backend nil)
-(defvar claude-manager-core--started nil)
-(defvar claude-manager-registry-file)
-(defvar claude-manager-registry--top-extras)
-(defvar claude-manager-registry--entry-extras)
-(defvar claude-manager-events--redraw-timer)
-(defvar claude-manager-panel--tick-timer)
-(defvar claude-manager-panel-name-function)
-(defvar claude-manager-redraw-functions)
-(defvar claude-manager-session-event-functions)
-(defvar claude-manager--registry)
-
-;;; Spy backend: the fake backend that remembers what it was asked to start.
-
-(cl-defstruct (claude-manager-core-test-backend
-               (:include claude-manager-host-fake)
-               (:constructor claude-manager-core-test-backend-create))
-  "Fake backend recording its starts; FAIL makes starting signal an error."
-  (starts nil) (handles nil) (fail nil))
-
-(cl-defmethod claude-manager-host-start
-  ((b claude-manager-core-test-backend) id dir args)
-  (when (claude-manager-core-test-backend-fail b)
-    (error "The backend refused to start"))
-  (push (list :id id :dir dir :args args)
-        (claude-manager-core-test-backend-starts b))
-  (let ((handle (cl-call-next-method)))
-    (push handle (claude-manager-core-test-backend-handles b))
-    handle))
-
-(defun claude-manager-core-test--starts ()
-  "Return the starts of the current backend, oldest first."
-  (reverse (claude-manager-core-test-backend-starts claude-manager-backend)))
-
-(defun claude-manager-core-test--live-count ()
-  "Return how many processes started by the current backend are alive."
-  (cl-count-if #'claude-manager-host-live-p
-               (claude-manager-core-test-backend-handles claude-manager-backend)))
-
-;;; Harness
-
-(defun claude-manager-core-test--cleanup (timers-before)
-  "Stop everything a test started; TIMERS-BEFORE are timers to keep."
-  (let ((handles (copy-sequence
-                  (and (claude-manager-core-test-backend-p claude-manager-backend)
-                       (claude-manager-core-test-backend-handles
-                        claude-manager-backend)))))
-    (dolist (s (claude-manager-sessions))
-      (when-let* ((h (claude-manager-session-handle s))) (push h handles)))
-    (dolist (h handles)
-      (ignore-errors (claude-manager-host-kill h))
-      (when (claude-manager-host-fake-handle-p h)
-        (ignore-errors
-          (delete-directory (claude-manager-host-fake-handle-record-dir h) t)))))
-  (dolist (tm (append timer-list timer-idle-list))
-    (unless (memq tm timers-before) (cancel-timer tm)))
-  (when (processp server-process)
-    (ignore-errors (delete-process server-process)))
-  (when-let* ((b (get-buffer "*claude-manager*"))) (kill-buffer b)))
-
-(defmacro claude-manager-core-test-with (&rest body)
-  "Run BODY in a temp HOME with an empty registry, the spy backend and a clock at 1000.0.
-Every global the production code may touch is rebound, so tests do not leak."
-  (declare (indent 0))
-  `(claude-manager-test-with-env
-     (let* ((timers-before (append timer-list timer-idle-list))
-            (claude-manager--registry (make-hash-table :test 'equal))
-            (claude-manager-registry-file
-             (expand-file-name "claude-manager/sessions.eld" user-emacs-directory))
-            (claude-manager-registry--top-extras nil)
-            (claude-manager-registry--entry-extras (make-hash-table :test 'equal))
-            (claude-manager-backend (claude-manager-core-test-backend-create))
-            (claude-manager-core--started nil)
-            (claude-manager-redraw-functions nil)
-            (claude-manager-session-event-functions nil)
-            (claude-manager-panel-name-function claude-manager-panel-name-function)
-            (window-buffer-change-functions window-buffer-change-functions)
-            (window-selection-change-functions window-selection-change-functions)
-            (claude-manager-events--redraw-timer nil)
-            (claude-manager-panel--tick-timer nil)
-            (server-socket-dir (claude-manager-test-make-socket-dir))
-            (server-name "cmcore")
-            (server-use-tcp nil)
-            (server-process nil)
-            (kill-buffer-query-functions nil))
-       (unwind-protect
-           (save-window-excursion
-             (claude-manager-test-with-clock 1000.0 ,@body))
-         (claude-manager-core-test--cleanup timers-before)))))
-
-(defmacro claude-manager-core-test-capturing-messages (var &rest body)
-  "Run BODY collecting every `message' text into VAR (newest first)."
-  (declare (indent 1))
-  (let ((adv (make-symbol "adv")))
-    `(let* ((,var nil)
-            (,adv (lambda (fmt &rest args)
-                    (when (stringp fmt)
-                      (push (apply #'format-message fmt args) ,var)))))
-       (advice-add 'message :before ,adv)
-       (unwind-protect (progn ,@body)
-         (advice-remove 'message ,adv)))))
-
-(defun claude-manager-core-test-flush (&optional rounds)
-  "Run due timers (also idle ones) and process output, ROUNDS times (default 3)."
-  (dotimes (_ (or rounds 3))
-    (claude-manager-test-run-timers)
-    (dolist (tm (copy-sequence timer-idle-list))
-      (when (memq tm timer-idle-list) (timer-event-handler tm)))
-    (accept-process-output nil 0.01)))
-
-(defun claude-manager-core-test-mkdir (name)
-  "Create directory NAME inside the temp HOME and return its path."
-  (let ((d (expand-file-name name (getenv "HOME"))))
-    (make-directory d t)
-    d))
-
-(defun claude-manager-core-test-hook (session fixture &optional claude-id)
-  "Send hook FIXTURE for SESSION through the receiver, as the script would."
-  (claude-manager-hook-receive
-   (claude-manager-session-id session)
-   (claude-manager-test-fixture-encoded
-    fixture (or claude-id (claude-manager-session-id session)))))
-
-(defun claude-manager-core-test-die (session)
-  "Kill SESSION's process and wait until the manager sees it dead."
-  (claude-manager-host-kill (claude-manager-session-handle session))
-  (should (claude-manager-test-wait-until
-           (lambda () (eq (claude-manager-session-state session) 'dead)))))
-
-(defun claude-manager-core-test-wait-state (session state &optional timeout)
-  "Wait until SESSION is in STATE; non-nil if it got there."
-  (claude-manager-test-wait-until
-   (lambda () (eq (claude-manager-session-state session) state)) timeout))
-
-(defun claude-manager-core-test-saved ()
-  "Return the :sessions entries of the registry file, or nil if there is none."
-  (when (file-exists-p claude-manager-registry-file)
-    (with-temp-buffer
-      (insert-file-contents claude-manager-registry-file)
-      (plist-get (read (current-buffer)) :sessions))))
-
-(defun claude-manager-core-test-saved-entry (id)
-  "Return the registry file entry of session ID, or nil."
-  (cl-find id (claude-manager-core-test-saved)
-           :key (lambda (e) (plist-get e :id)) :test #'equal))
-
-(defun claude-manager-core-test-file-signature ()
-  "Return (BYTES MTIME) of the registry file, or nil if it does not exist."
-  (when (file-exists-p claude-manager-registry-file)
-    (list (with-temp-buffer
-            (set-buffer-multibyte nil)
-            (insert-file-contents-literally claude-manager-registry-file)
-            (buffer-string))
-          (file-attribute-modification-time
-           (file-attributes claude-manager-registry-file)))))
-
-(defun claude-manager-core-test-rows ()
-  "Return the panel rows as a list of (ID . COLUMN-LIST)."
-  (with-current-buffer (claude-manager-panel-buffer)
-    (save-excursion
-      (goto-char (point-min))
-      (let (rows)
-        (while (not (eobp))
-          (when-let* ((id (tabulated-list-get-id)))
-            (push (cons id (append (tabulated-list-get-entry) nil)) rows))
-          (forward-line 1))
-        (nreverse rows)))))
-
-(defun claude-manager-core-test-row (id)
-  "Return the column list of the panel row of session ID, or nil."
-  (cdr (assoc id (claude-manager-core-test-rows))))
-
-(defun claude-manager-core-test-create (name)
-  "Create a session in a new directory NAME inside the temp HOME."
-  (claude-manager-create (claude-manager-core-test-mkdir name)))
-
-(defconst claude-manager-core-test-uuid-regexp
-  "\\`[0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-4[0-9a-f]\\{3\\}-[89ab][0-9a-f]\\{3\\}-[0-9a-f]\\{12\\}\\'")
-
-(defconst claude-manager-core-test-transcript
-  (expand-file-name "fixtures/transcripts/single-title.jsonl"
-                    claude-manager-test-dir)
-  "A transcript whose title is \"Unico titulo\".")
-
-;; The commands and pipeline tests `require' this file for the harness above
-;; while the Makefile also `-l'-loads it.  The harness may be evaluated twice;
-;; the tests below must not be (ERT refuses to define a test twice).
-(defvar claude-manager-core-test--tests-defined nil)
-
-(unless claude-manager-core-test--tests-defined
-(setq claude-manager-core-test--tests-defined t)
+(require 'claude-manager-core-test-helper)
 
 ;;; T86 create
 
@@ -476,9 +278,6 @@ Every global the production code may touch is rebound, so tests do not leak."
 
 ;; Context usage
 
-(defconst claude-manager-core-test-usage-transcript
-  (expand-file-name "fixtures/transcripts/usage-main.jsonl" claude-manager-test-dir)
-  "A transcript whose last main usage is 50000 tokens (25% of 200k), title \"Titulo con uso\".")
 
 (defconst claude-manager-core-test-synthetic-transcript
   (expand-file-name "fixtures/transcripts/usage-synthetic-last.jsonl"
@@ -1192,11 +991,11 @@ Every global the production code may touch is rebound, so tests do not leak."
 (declare-function claude-manager-core--stop-local-background "claude-manager-core")
 
 (defconst claude-manager-core-test--bg-question
-  "La conversación sigue en segundo plano (51fa75a2). ¿Detenerla y retomarla aquí? ")
+  (concat "La conversación sigue en segundo plano (" claude-manager-test-bg-short-id "). ¿Detenerla y retomarla aquí? "))
 (defconst claude-manager-core-test--bg-refusal
-  "La conversación sigue en segundo plano: ábrela con «claude attach 51fa75a2»")
+  (concat "La conversación sigue en segundo plano: ábrela con «claude attach " claude-manager-test-bg-short-id "»"))
 (defconst claude-manager-core-test--bg-failure
-  "No se pudo detener la sesión en segundo plano 51fa75a2")
+  (concat "No se pudo detener la sesión en segundo plano " claude-manager-test-bg-short-id))
 
 (defun claude-manager-core-test--local-claude ()
   "The `claude' the code under test finds first (the agents stub inside the macro)."
@@ -1245,7 +1044,7 @@ Needs the agents stub installed by the caller."
           (should (equal (string-trim out)
                          (string-trim (claude-manager-test-agents-fixture
                                        "background-pretty"))))
-          (should (equal "51fa75a2"
+          (should (equal claude-manager-test-bg-short-id
                          (claude-manager-core--local-background
                           (claude-manager-core-test--local-claude)
                           claude-manager-test-bg-claude-id))))
@@ -1300,7 +1099,7 @@ Needs the agents stub installed by the caller."
         (let ((out (claude-manager-core--local-agents
                     (claude-manager-core-test--local-claude))))
           (should-not (string-match-p "noisy" out))
-          (should (equal "51fa75a2"
+          (should (equal claude-manager-test-bg-short-id
                          (claude-manager-core--local-background
                           (claude-manager-core-test--local-claude)
                           claude-manager-test-bg-claude-id))))))))
@@ -1319,10 +1118,10 @@ Needs the agents stub installed by the caller."
         (claude-manager-test-agents-install home "background-pretty")
         (claude-manager-core--stop-local-background
          (claude-manager-core-test--local-claude)
-         "51fa75a2" claude-manager-test-bg-claude-id)
-        (should (member '("stop" "51fa75a2")
+         claude-manager-test-bg-short-id claude-manager-test-bg-claude-id)
+        (should (member (list "stop" claude-manager-test-bg-short-id)
                         (claude-manager-test-agents-log home)))
-        (should-not (claude-manager-test-agents-listed-p home "51fa75a2"))))))
+        (should-not (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id))))))
 
 (ert-deftest claude-manager-core-stopping-a-local-background-session-that-stays-gives-the-failure-error-after-ten-seconds ()
   "T33: stop ignored: the exact failure user-error after about 10 s."
@@ -1336,7 +1135,7 @@ Needs the agents stub installed by the caller."
                (err (should-error
                      (claude-manager-core--stop-local-background
                       (claude-manager-core-test--local-claude)
-                      "51fa75a2" claude-manager-test-bg-claude-id)
+                      claude-manager-test-bg-short-id claude-manager-test-bg-claude-id)
                      :type 'user-error))
                (elapsed (- (float-time) start)))
           (should (equal claude-manager-core-test--bg-failure (cadr err)))
@@ -1357,7 +1156,7 @@ Needs the agents stub installed by the caller."
                      (err (should-error
                            (claude-manager-core--stop-local-background
                             (claude-manager-core-test--local-claude)
-                            "51fa75a2" claude-manager-test-bg-claude-id)
+                            claude-manager-test-bg-short-id claude-manager-test-bg-claude-id)
                            :type 'user-error)))
                 (should (equal claude-manager-core-test--bg-failure (cadr err)))
                 (should (< (- (float-time) start) 17))))
@@ -1376,7 +1175,7 @@ Needs the agents stub installed by the caller."
         (let ((err (should-error
                     (claude-manager-core--stop-local-background
                      (claude-manager-core-test--local-claude)
-                     "51fa75a2" claude-manager-test-bg-claude-id)
+                     claude-manager-test-bg-short-id claude-manager-test-bg-claude-id)
                     :type 'user-error)))
           (should (equal claude-manager-core-test--bg-failure (cadr err))))))))
 
@@ -1405,7 +1204,7 @@ Needs the agents stub installed by the caller."
             (should (equal claude-manager-core-test--bg-refusal (cadr err)))))
         (should (= 1 (length (claude-manager-core-test--starts))))
         (should-not (claude-manager-test-agents-calls-of home "stop"))
-        (should (claude-manager-test-agents-listed-p home "51fa75a2"))
+        (should (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id))
         (should (eq 'dead (claude-manager-session-state s)))))))
 
 (ert-deftest claude-manager-resume-accepted-stops-the-background-session-before-launching ()
@@ -1417,7 +1216,7 @@ Needs the agents stub installed by the caller."
              (home (getenv "HOME"))
              (listed-at-start nil)
              (probe (lambda (&rest _)
-                      (push (claude-manager-test-agents-listed-p home "51fa75a2")
+                      (push (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id)
                             listed-at-start))))
         (advice-add 'claude-manager-host-start :before probe
                     '((name . cm-test-bg-probe)))
@@ -1524,7 +1323,7 @@ Needs the agents stub installed by the caller."
              (home (getenv "HOME"))
              (listed-at-start nil)
              (probe (lambda (&rest _)
-                      (push (claude-manager-test-agents-listed-p home "51fa75a2")
+                      (push (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id)
                             listed-at-start))))
         (advice-add 'claude-manager-host-start :before probe
                     '((name . cm-test-bg-always-probe)))
@@ -1533,7 +1332,7 @@ Needs the agents stub installed by the caller."
               (claude-manager-resume (claude-manager-session-id s)))
           (advice-remove 'claude-manager-host-start 'cm-test-bg-always-probe))
         (should-not claude-manager-core-test--prompts)
-        (should (member '("stop" "51fa75a2")
+        (should (member (list "stop" claude-manager-test-bg-short-id)
                         (claude-manager-test-agents-log home)))
         (should (equal '(nil) listed-at-start))
         (should (equal claude-manager-test-bg-claude-id
@@ -1557,7 +1356,7 @@ Needs the agents stub installed by the caller."
             (should (equal claude-manager-core-test--bg-refusal (cadr err)))))
         (should-not claude-manager-core-test--prompts)
         (should-not (claude-manager-test-agents-calls-of home "stop"))
-        (should (claude-manager-test-agents-listed-p home "51fa75a2"))
+        (should (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id))
         (should (= 1 (length (claude-manager-core-test--starts))))
         (should (eq 'dead (claude-manager-session-state s)))))))
 
@@ -1609,7 +1408,4 @@ Needs the agents stub installed by the caller."
         (should (equal decline (cadr err)))))
     (should-not claude-manager-core-test--prompts)))
 
-) ; unless claude-manager-core-test--tests-defined
-
-(provide 'claude-manager-core-test)
 ;;; claude-manager-core-test.el ends here

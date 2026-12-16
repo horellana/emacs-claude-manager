@@ -18,8 +18,8 @@
 (require 'subr-x)
 (require 'json)
 (require 'claude-manager-test-helper)
-(require 'claude-manager-core-test)
-(require 'claude-manager-remote-core-test)
+(require 'claude-manager-core-test-helper)
+(require 'claude-manager-remote-core-test-helper)
 (require 'claude-manager-remote nil t)
 
 (defconst claude-manager-remote-ssh-test--real-ssh

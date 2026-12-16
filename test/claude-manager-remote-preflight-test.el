@@ -795,10 +795,10 @@ Either may be nil.  The body is attachment lines, generated here."
     (let ((baseline (claude-manager-remote-preflight-test--bg t)))
       (claude-manager-remote-test-agents-write
        (claude-manager-test-agents-list
-        (claude-manager-test-agents-entry "background" "51fa75a2"
+        (claude-manager-test-agents-entry "background" claude-manager-test-bg-short-id
                                           claude-manager-test-bg-claude-id)))
       (let ((r (claude-manager-remote-preflight-test--bg t)))
-        (should (equal "51fa75a2" (plist-get r :background)))
+        (should (equal claude-manager-test-bg-short-id (plist-get r :background)))
         (should (equal (claude-manager-remote-preflight-test--without-background
                         baseline)
                        (claude-manager-remote-preflight-test--without-background
@@ -835,7 +835,7 @@ Either may be nil.  The body is attachment lines, generated here."
   :tags '(:integration)
   (claude-manager-remote-test-with
     (claude-manager-remote-test-agents-install "background-pretty")
-    (should (equal "51fa75a2"
+    (should (equal claude-manager-test-bg-short-id
                    (plist-get (claude-manager-remote-preflight-test--bg t)
                               :background)))))
 

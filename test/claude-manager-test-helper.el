@@ -100,19 +100,47 @@ Outside one, delete it when Emacs exits."
 (defconst claude-manager-test-agents-fixtures-dir
   (expand-file-name "fixtures/agents/" claude-manager-test-dir))
 
-(defconst claude-manager-test-bg-claude-id "51fa75a2-6b1c-4c0e-9d3a-7f2e8a1b0c55"
-  "Conversation id (sessionId) that the agents fixtures run in background.")
+(defconst claude-manager-test--fixture-claude-id
+  "51fa75a2-6b1c-4c0e-9d3a-7f2e8a1b0c55"
+  "Conversation id written in the agents fixture files.
+`claude-manager-test-agents-install' replaces it by the per-process id.")
 
-(defconst claude-manager-test-bg-short-id "51fa75a2"
+(defconst claude-manager-test--fixture-short-id "51fa75a2"
+  "Short id written in the agents fixture files.")
+
+(defun claude-manager-test-bg-ids-for (pid)
+  "Return (CLAUDE-ID . SHORT-ID) of the background session of process PID.
+CLAUDE-ID is a v4-shaped UUID derived from PID, SHORT-ID its first 8 chars.
+The code looks these ids up in the host-wide process table, so test
+processes running in parallel must not share them."
+  (let ((h (md5 (format "claude-manager-test-bg-%d" pid))))
+    (cons (format "%s-%s-4%s-%c%s-%s"
+                  (substring h 0 8) (substring h 8 12) (substring h 13 16)
+                  (aref "89ab" (% (aref h 16) 4)) (substring h 17 20)
+                  (substring h 20 32))
+          (substring h 0 8))))
+
+(defconst claude-manager-test-bg-claude-id
+  (car (claude-manager-test-bg-ids-for (emacs-pid)))
+  "Conversation id (sessionId) that the agents fixtures run in background.
+Differs per Emacs process.")
+
+(defconst claude-manager-test-bg-short-id
+  (cdr (claude-manager-test-bg-ids-for (emacs-pid)))
   "Short id of the background session of `claude-manager-test-bg-claude-id'.")
 
 (defun claude-manager-test-agents-fixture (name)
-  "Return the text of agents fixture NAME (file name without extension)."
+  "Return the text of agents fixture NAME (file name without extension).
+The ids written in the file are replaced by the per-process ones."
   (with-temp-buffer
     (insert-file-contents
      (expand-file-name (concat name ".json")
                        claude-manager-test-agents-fixtures-dir))
-    (buffer-string)))
+    (thread-last (buffer-string)
+      (string-replace claude-manager-test--fixture-claude-id
+                      claude-manager-test-bg-claude-id)
+      (string-replace claude-manager-test--fixture-short-id
+                      claude-manager-test-bg-short-id))))
 
 (defun claude-manager-test-agents-entry (kind id session-id &optional state pid)
   "One compact JSON agents entry of KIND, short ID and SESSION-ID.

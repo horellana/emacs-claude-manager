@@ -92,9 +92,9 @@ Return (CLAUDE JQ TIMEOUT), their absolute paths."
                     shell (claude-manager-stop-background-test--script paths))))
       (should (eql 0 (car result)))
       (should (< (cdr result) 2))
-      (should (member '("stop" "51fa75a2")
+      (should (member (list "stop" claude-manager-test-bg-short-id)
                       (claude-manager-test-agents-log home)))
-      (should-not (claude-manager-test-agents-listed-p home "51fa75a2")))))
+      (should-not (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id)))))
 
 (ert-deftest claude-manager-stop-background-script-fails-after-ten-seconds-when-the-session-ignores-the-stop ()
   "T22: stop ignored: exit 1 after the 10 s wait."
@@ -108,7 +108,7 @@ Return (CLAUDE JQ TIMEOUT), their absolute paths."
       (should (eql 1 (car result)))
       (should (>= (cdr result) 8))
       (should (< (cdr result) 15))
-      (should (claude-manager-test-agents-listed-p home "51fa75a2")))))
+      (should (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id)))))
 
 (ert-deftest claude-manager-stop-background-script-ignores-other-background-sessions-still-listed ()
   "T23: another conversation keeps running in background: still exit 0."
@@ -141,7 +141,7 @@ Return (CLAUDE JQ TIMEOUT), their absolute paths."
       (should (eql 0 (car result)))
       (should (< (cdr result) 2))
       (should (claude-manager-test-agents-listed-p home "0c3d9e11"))
-      (should-not (claude-manager-test-agents-listed-p home "51fa75a2")))))
+      (should-not (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id)))))
 
 (ert-deftest claude-manager-stop-background-script-counts-a-failing-agents-query-as-still-running ()
   "T25: the session is gone from the list but `agents' fails: exit 1 after 10 s."
@@ -180,9 +180,9 @@ Return (CLAUDE JQ TIMEOUT), their absolute paths."
       (should (string-match-p "'" (nth 0 paths)))
       (should (string-match-p "'" (nth 2 paths)))
       (should (eql 0 (car result)))
-      (should (member '("stop" "51fa75a2")
+      (should (member (list "stop" claude-manager-test-bg-short-id)
                       (claude-manager-test-agents-log home)))
-      (should-not (claude-manager-test-agents-listed-p home "51fa75a2")))))
+      (should-not (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id)))))
 
 ;; Hung claude: the script must bound itself.
 

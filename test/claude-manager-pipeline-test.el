@@ -11,7 +11,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'claude-manager-test-helper)
-(require 'claude-manager-core-test)
+(require 'claude-manager-core-test-helper)
 (require 'claude-manager-host-eat nil t)
 (require 'claude-manager-commands nil t)
 
