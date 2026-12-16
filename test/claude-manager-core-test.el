@@ -1066,12 +1066,13 @@ Needs the agents stub installed by the caller."
                      (claude-manager-core-test--local-claude)
                      claude-manager-test-bg-claude-id))))))
 
-(ert-deftest claude-manager-core-local-agents-query-gives-up-on-a-hung-claude-after-five-seconds ()
-  "T29: a hanging `claude agents' gives nil in about 5 s and leaves no process."
-  :tags '(:integration :slow)
+(ert-deftest claude-manager-core-local-agents-query-gives-up-on-a-hung-claude-at-the-agents-timeout ()
+  "T29 (timeout 1 s): a hanging `claude agents' gives nil in [0.9, 3) s and leaves no process."
+  :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-test-with-agents-stub
-      (let ((home (getenv "HOME")))
+      (let ((home (getenv "HOME"))
+            (claude-manager-core--agents-timeout 1))
         (unwind-protect
             (progn
               (claude-manager-test-agents-flag home "agents-hang")
@@ -1080,8 +1081,8 @@ Needs the agents stub installed by the caller."
                            (claude-manager-core-test--local-claude)))
                      (elapsed (- (float-time) start)))
                 (should-not out)
-                (should (>= elapsed 4.5))
-                (should (< elapsed 7))
+                (should (>= elapsed 0.9))
+                (should (< elapsed 3))
                 (claude-manager-test-settle 0.5)
                 (should-not (cl-remove-if-not
                              #'claude-manager-remote-test-process-alive-p
@@ -1123,12 +1124,14 @@ Needs the agents stub installed by the caller."
                         (claude-manager-test-agents-log home)))
         (should-not (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id))))))
 
-(ert-deftest claude-manager-core-stopping-a-local-background-session-that-stays-gives-the-failure-error-after-ten-seconds ()
-  "T33: stop ignored: the exact failure user-error after about 10 s."
-  :tags '(:integration :slow)
+(ert-deftest claude-manager-core-stopping-a-local-background-session-that-stays-gives-the-failure-error-after-the-stop-wait ()
+  "T33 (wait 1 s, poll 0.1 s): stop ignored: the exact failure user-error in [0.9, 3) s."
+  :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-test-with-agents-stub
-      (let ((home (getenv "HOME")))
+      (let ((home (getenv "HOME"))
+            (claude-manager-core--background-stop-wait 1)
+            (claude-manager-core--background-poll 0.1))
         (claude-manager-test-agents-install home "background-pretty")
         (claude-manager-test-agents-flag home "stop-ignored")
         (let* ((start (float-time))
@@ -1139,15 +1142,18 @@ Needs the agents stub installed by the caller."
                      :type 'user-error))
                (elapsed (- (float-time) start)))
           (should (equal claude-manager-core-test--bg-failure (cadr err)))
-          (should (>= elapsed 9))
-          (should (< elapsed 12)))))))
+          (should (>= elapsed 0.9))
+          (should (< elapsed 3)))))))
 
 (ert-deftest claude-manager-core-stopping-a-local-background-session-is-capped-when-stop-hangs ()
-  "T34: `claude stop' hangs and the session stays: a user-error in under 17 s."
-  :tags '(:integration :slow)
+  "T34 (agents timeout 1 s, wait 1 s): `claude stop' hangs and the session stays: the failure user-error in under 3 s and no process left."
+  :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-test-with-agents-stub
-      (let ((home (getenv "HOME")))
+      (let ((home (getenv "HOME"))
+            (claude-manager-core--agents-timeout 1)
+            (claude-manager-core--background-stop-wait 1)
+            (claude-manager-core--background-poll 0.1))
         (unwind-protect
             (progn
               (claude-manager-test-agents-install home "background-pretty")
@@ -1159,7 +1165,11 @@ Needs the agents stub installed by the caller."
                             claude-manager-test-bg-short-id claude-manager-test-bg-claude-id)
                            :type 'user-error)))
                 (should (equal claude-manager-core-test--bg-failure (cadr err)))
-                (should (< (- (float-time) start) 17))))
+                (should (< (- (float-time) start) 3))
+                (claude-manager-test-settle 0.5)
+                (should-not (cl-remove-if-not
+                             #'claude-manager-remote-test-process-alive-p
+                             (claude-manager-remote-test--home-pids home)))))
           (claude-manager-remote-test--cleanup home))))))
 
 (ert-deftest claude-manager-core-a-failing-agents-query-while-waiting-for-the-stop-counts-as-still-running ()

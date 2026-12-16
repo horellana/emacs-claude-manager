@@ -27,6 +27,21 @@
 
 ;;; Helpers
 
+;; Timing knobs of the watcher in the remote script (see core.el).
+(defvar claude-manager-core--watcher-poll)
+(defvar claude-manager-core--watcher-grace)
+
+(defmacro claude-manager-remote-pipeline-test-with-short-watcher (&rest body)
+  "Run BODY with a watcher that polls and waits 1 s before KILL.
+The remote script is generated at create time, so BODY must contain the creates."
+  (declare (indent 0))
+  `(let ((claude-manager-core--watcher-poll 1)
+         (claude-manager-core--watcher-grace 1))
+     ,@body))
+
+(defconst claude-manager-remote-pipeline-test--watcher-bound 4
+  "Seconds in which a watcher with poll 1 and grace 1 must have ended a group.")
+
 (defun claude-manager-remote-pipeline-test--step (n &optional sid)
   "Release step N of the fake claude and wait for its hook command to return."
   (claude-manager-remote-core-test-touch (format "go-%d" n) sid)
@@ -337,7 +352,7 @@
 ;;; T116-T118 nothing is left running on the remote
 
 (ert-deftest claude-manager-killing-a-remote-session-with-k-leaves-no-process-or-socket-on-the-host ()
-  "T116: k and a yes: within 15 s no process of the remote group and no socket remain."
+  "T116 (real values): k and a yes: within 15 s no process of the remote group and no socket remain."
   :tags '(:integration :slow)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -359,10 +374,11 @@
                    15)))))))
 
 (ert-deftest claude-manager-a-local-ssh-killed-by-any-signal-leaves-no-remote-process-or-socket ()
-  "T117: three sessions whose ssh gets HUP, TERM and KILL: each remote group and socket are gone within 15 s."
-  :tags '(:integration :slow)
+  "T117 (watcher 1 s + 1 s): three sessions whose ssh gets HUP, TERM and KILL: each remote group and socket are gone within 4 s."
+  :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
+    (claude-manager-remote-pipeline-test-with-short-watcher
     (write-region "" nil (claude-manager-remote-test-file "pipe-per-session")
                   nil 'silent)
     (let* ((path (claude-manager-remote-core-test-tramp
@@ -384,11 +400,11 @@
                (lambda ()
                  (and (cl-notany #'claude-manager-remote-test-group-alive-p pgids)
                       (null (claude-manager-remote-core-test-sockets))))
-               15)))))
+               claude-manager-remote-pipeline-test--watcher-bound))))))
 
 (ert-deftest claude-manager-a-remote-claude-that-exits-normally-leaves-no-process-or-socket-on-the-host ()
   "T118: after a normal exit, within 6 s no process of the remote group and no socket remain."
-  :tags '(:integration :slow)
+  :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (let* ((s (claude-manager-remote-core-test-create "proj")))
@@ -406,11 +422,12 @@
 ;;; A login shell that does not exec sh (fish, nushell)
 
 (ert-deftest claude-manager-a-local-ssh-killed-leaves-nothing-on-the-host-even-if-the-login-shell-does-not-exec ()
-  "The login shell stays as the parent of sh: killing the ssh (the stub) still ends the remote session and removes its socket within 15 s."
-  :tags '(:integration :slow)
+  "The login shell stays as the parent of sh: killing the ssh (the stub) still ends the remote session and removes its socket within 4 s with a watcher of 1 s + 1 s."
+  :tags '(:integration)
   (claude-manager-remote-core-test-with
     :env '("SSH_STUB_LOGIN_NO_EXEC=1")
     (claude-manager-remote-core-test-boot)
+    (claude-manager-remote-pipeline-test-with-short-watcher
     (write-region "" nil (claude-manager-remote-test-file "pipe-per-session")
                   nil 'silent)
     (let* ((path (claude-manager-remote-core-test-tramp
@@ -431,15 +448,16 @@
                (lambda ()
                  (and (cl-notany #'claude-manager-remote-test-group-alive-p pgids)
                       (null (claude-manager-remote-core-test-sockets))))
-               15)))))
+               claude-manager-remote-pipeline-test--watcher-bound))))))
 
 (ert-deftest claude-manager-killing-with-k-leaves-nothing-on-the-host-even-if-the-login-shell-does-not-exec ()
-  "Same login shell: k and a yes ends the remote session and removes its socket within 15 s."
-  :tags '(:integration :slow)
+  "Same login shell: k and a yes ends the remote session and removes its socket within 4 s with a watcher of 1 s + 1 s."
+  :tags '(:integration)
   (claude-manager-remote-core-test-with
     :env '("SSH_STUB_LOGIN_NO_EXEC=1")
     (claude-manager-remote-core-test-boot)
     (claude-manager-remote-core-test-ui nil t
+     (claude-manager-remote-pipeline-test-with-short-watcher
       (let* ((s (claude-manager-remote-core-test-create "proj"))
              (id (claude-manager-session-id s)))
         (should (claude-manager-remote-core-test-wait-ready))
@@ -452,7 +470,7 @@
                    (lambda ()
                      (and (not (claude-manager-remote-test-group-alive-p pgid))
                           (null (claude-manager-remote-core-test-sockets))))
-                   15)))))))
+                   claude-manager-remote-pipeline-test--watcher-bound))))))))
 
 ;;; Conversation id different from the Emacs id
 

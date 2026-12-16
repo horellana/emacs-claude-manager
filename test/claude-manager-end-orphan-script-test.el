@@ -16,6 +16,8 @@
 
 (declare-function claude-manager-core--end-orphan-script "claude-manager-core")
 
+(defvar claude-manager-core--end-orphan-wait)
+
 (defconst claude-manager-end-orphan-test-cap 20
   "Seconds after which a shell running the script is killed.")
 
@@ -101,16 +103,18 @@ Every group is killed with SIGKILL afterwards."
         (should (claude-manager-remote-test-group-alive-p bystander))))))
 
 (defun claude-manager-end-orphan-test--fails-when-term-is-ignored (shell-name)
-  "Check the script run by SHELL-NAME exits 1 for a group ignoring TERM."
+  "Check the script run by SHELL-NAME exits 1 for a group ignoring TERM.
+The wait is 1 s, so it must fail in [0.8, 3) s."
   (let* ((shell (claude-manager-end-orphan-test--shell shell-name)))
     (claude-manager-end-orphan-test-with-groups
         ((target (concat "trap '' TERM; "
                          claude-manager-end-orphan-test--loop)))
-      (let ((result (claude-manager-end-orphan-test--run
-                     shell (claude-manager-core--end-orphan-script target))))
+      (let ((result (let ((claude-manager-core--end-orphan-wait 1))
+                      (claude-manager-end-orphan-test--run
+                       shell (claude-manager-core--end-orphan-script target)))))
         (should (eql 1 (car result)))
-        (should (>= (cdr result) 8))
-        (should (< (cdr result) 15))
+        (should (>= (cdr result) 0.8))
+        (should (< (cdr result) 3))
         (should (claude-manager-remote-test-group-alive-p target))))))
 
 (defun claude-manager-end-orphan-test--succeeds-when-group-is-gone (shell-name)
@@ -136,14 +140,14 @@ Every group is killed with SIGKILL afterwards."
   :tags '(:integration)
   (claude-manager-end-orphan-test--ends-a-live-group "bash"))
 
-(ert-deftest claude-manager-end-orphan-script-fails-after-ten-seconds-when-term-is-ignored-under-dash ()
-  "T149: dash exits 1 after the wait and the group is still alive."
-  :tags '(:integration :slow)
+(ert-deftest claude-manager-end-orphan-script-fails-after-the-wait-when-term-is-ignored-under-dash ()
+  "T149 (wait 1 s): dash exits 1 after the wait and the group is still alive."
+  :tags '(:integration)
   (claude-manager-end-orphan-test--fails-when-term-is-ignored "dash"))
 
-(ert-deftest claude-manager-end-orphan-script-fails-after-ten-seconds-when-term-is-ignored-under-bash ()
-  "T150: bash exits 1 after the wait and the group is still alive."
-  :tags '(:integration :slow)
+(ert-deftest claude-manager-end-orphan-script-fails-after-the-wait-when-term-is-ignored-under-bash ()
+  "T150 (wait 1 s): bash exits 1 after the wait and the group is still alive."
+  :tags '(:integration)
   (claude-manager-end-orphan-test--fails-when-term-is-ignored "bash"))
 
 (ert-deftest claude-manager-end-orphan-script-succeeds-at-once-for-a-vanished-group-under-dash ()

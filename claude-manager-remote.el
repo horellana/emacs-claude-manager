@@ -31,16 +31,16 @@ The remote host does not have the terminfo entry of the local terminal."
   :type 'string
   :group 'claude-manager)
 
-(defconst claude-manager-remote--connect-timeout 5
+(defvar claude-manager-remote--connect-timeout 5
   "Seconds ssh waits for the connection (`ConnectTimeout').")
 
-(defconst claude-manager-remote--preflight-timeout 10
+(defvar claude-manager-remote--preflight-timeout 10
   "Seconds a synchronous remote call may take in total.")
 
-(defconst claude-manager-remote--title-timeout 15
+(defvar claude-manager-remote--title-timeout 15
   "Seconds after which an asynchronous transcript read is killed.")
 
-(defconst claude-manager-remote--password-lifetime 120
+(defvar claude-manager-remote--password-lifetime 120
   "Seconds a registered password waits to be collected before it is dropped.")
 
 (defconst claude-manager-remote--id-regexp
