@@ -342,6 +342,18 @@ Each is a plist (:pid PID :argv (STRING...) :exit CODE-or-nil)."
   "Non-nil if the fake remote still lists background id SHORT-ID."
   (claude-manager-test-agents-listed-p claude-manager-remote-test-home short-id))
 
+;;; Delay of the stub
+
+(defun claude-manager-remote-test-set-delay (secs)
+  "Make every call of the ssh stub wait SECS seconds before it answers.
+Nil removes the delay.  The stub reads the file $HOME/.ssh-stub-delay of the
+fake remote at each call (see the header of test/bin/ssh-stub); it dies with
+its process group while it waits."
+  (let ((file (claude-manager-remote-test-file ".ssh-stub-delay")))
+    (if secs
+        (write-region (format "%s\n" secs) nil file nil 'silent)
+      (ignore-errors (delete-file file)))))
+
 ;;; Remote files
 
 (defun claude-manager-remote-test-file (name)

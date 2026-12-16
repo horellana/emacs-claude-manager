@@ -73,7 +73,11 @@
       (claude-manager-remote-test-agents-install "only-others")
       (let ((pgid (claude-manager-remote-test-spawn-orphan other)))
         (claude-manager-remote-core-test-ui nil t
-          (claude-manager-resume id)
+          (let ((result (claude-manager-core-test-await-answering
+                          (claude-manager-resume id))))
+            (should (eq 'ok (nth 0 result)))
+            ;; Another test process's orphan does not pause the resume.
+            (should (= 0 (nth 3 result))))
           (should-not claude-manager-remote-core-test--confirm-prompts))
         (should (claude-manager-remote-core-test-wait-ready))
         (should (= 1 (length (claude-manager-remote-test-launch-calls))))
@@ -88,7 +92,10 @@
              :dir (claude-manager-remote-core-test-dir "proj") :name "api"))
       (claude-manager-remote-test-agents-install "only-others")
       (claude-manager-remote-core-test-ui nil t
-        (claude-manager-resume id)
+        (let ((result (claude-manager-core-test-await-answering
+                        (claude-manager-resume id))))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 0 (nth 3 result))))
         (should-not claude-manager-remote-core-test--confirm-prompts))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (= 1 (length (claude-manager-remote-test-launch-calls)))))))

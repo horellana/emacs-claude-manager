@@ -191,7 +191,8 @@ The remote script is generated at create time, so BODY must contain the creates.
     (let* ((root (claude-manager-remote-test-make-repo "pro yecto's $x" '("lisp")))
            (dir (expand-file-name "lisp" root))
            (local (claude-manager-core-test-create "local"))
-           (s (claude-manager-create (claude-manager-remote-core-test-tramp dir)))
+           (s (claude-manager-remote-core-test-create-at
+               (claude-manager-remote-core-test-tramp dir)))
            (id (claude-manager-session-id s)))
       (should (equal '("pro yecto's $x" "lisp") (claude-manager-session-tags s)))
       (should (claude-manager-remote-core-test-wait-ready))
@@ -508,7 +509,10 @@ The remote script is generated at create time, so BODY must contain the creates.
        (list :id id :claude-id claude-id :dir dir))
       (let ((pgid (claude-manager-remote-test-spawn-orphan claude-id)))
         (claude-manager-remote-core-test-ui nil nil
-          (should-error (claude-manager-resume id) :type 'user-error)
+          (should (string-match-p
+                   "activa"
+                   (claude-manager-core-test-late-error
+                     (claude-manager-resume id) 'declined)))
           (should (= 1 (length claude-manager-remote-core-test--confirm-prompts))))
         (should (claude-manager-remote-test-group-alive-p pgid))
         (should (null (claude-manager-remote-test-launch-calls)))))))

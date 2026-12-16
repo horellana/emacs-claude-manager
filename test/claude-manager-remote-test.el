@@ -24,9 +24,12 @@
 ;;     are skipped.  Keys are strings, looked up with
 ;;     (alist-get KEY ALIST nil nil #\\='equal).
 ;;
-;;   (claude-manager-remote--preflight REMOTE EMACS-ID &optional RESUME)
-;;     One synchronous ssh call (BatchMode=yes, ConnectTimeout=N, no -tt).
-;;     Returns a plist:
+;;   (claude-manager-remote--preflight REMOTE EMACS-ID RESUME SOCK-ID CALLBACK)
+;;     One asynchronous ssh call (BatchMode=yes, ConnectTimeout=N, no -tt):
+;;     returns the process at once; CALLBACK is called once with (PLIST ERR),
+;;     ERR being the text of the `user-error' the call used to signal (and
+;;     PLIST nil).  An invalid id or host is still a synchronous `user-error'.
+;;     PLIST is:
 ;;       :os :claude :jq :base64 :timeout :nc   strings (absolute paths for
 ;;                                              the programs)
 ;;       :security   absolute path (Darwin only; nil otherwise)
@@ -36,8 +39,8 @@
 ;;       :orphan     pgid (integer) of a live remote claude of conversation
 ;;                   EMACS-ID (argv has --resume ID or --session-id ID), or
 ;;                   nil; only looked for when RESUME is non-nil.
-;;     Signals `user-error' naming the host (and the missing program, the
-;;     directory...) otherwise.  Auth none signals exactly
+;;     Otherwise the error names the host (and the missing program, the
+;;     directory...).  Auth none gives exactly
 ;;     "Claude Code no tiene la sesión iniciada en HOST".  Side effects on the
 ;;     remote: ~/.cache/claude-manager created 0700 (or chmod 0700), and
 ;;     `<ID>-*.sock' removed when no live process belongs to ID.

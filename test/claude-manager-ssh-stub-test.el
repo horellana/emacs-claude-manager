@@ -642,5 +642,60 @@ Everything its clients send accumulates in the property `got' of the server."
                                   "pipe" "conv-1" "args"))
                                 "\n" t))))))))
 
+;;; T39 the delay option (non-blocking-session-ops)
+
+(ert-deftest claude-manager-ssh-stub-delay-answers-normally-after-the-delay-and-dies-with-its-group ()
+  "T39: $HOME/.ssh-stub-delay holds N seconds: the stub waits, then answers as usual; TERM ends it at once and a KILL to its group leaves nothing running."
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (claude-manager-remote-test-set-delay 1)
+    (let* ((t0 (float-time))
+           (proc (claude-manager-ssh-stub-test--start
+                  (append claude-manager-ssh-stub-test--ssh-args
+                          '("echo hi")))))
+      (claude-manager-test-settle 0.4)
+      (should (process-live-p proc))
+      (should-not (process-get proc 'out))
+      (let ((r (claude-manager-ssh-stub-test--finish proc)))
+        (should (= 0 (plist-get r :code)))
+        (should (equal "hi\n" (plist-get r :out)))
+        (should (>= (- (float-time) t0) 0.9))))
+    ;; Without the file the stub answers at once again.
+    (claude-manager-remote-test-set-delay nil)
+    (let ((t0 (float-time)))
+      (should (= 0 (plist-get (claude-manager-ssh-stub-test--run "true") :code)))
+      (should (< (- (float-time) t0) 0.9)))
+    ;; A long delay: KILL to the group leaves neither the stub nor its sleep.
+    (claude-manager-remote-test-set-delay 30)
+    (let* ((proc (claude-manager-ssh-stub-test--start
+                  (append claude-manager-ssh-stub-test--ssh-args
+                          '("touch ran"))))
+           (pid (process-id proc)))
+      (should (claude-manager-test-wait-until
+               (lambda () (claude-manager-remote-test-calls)) 5))
+      (claude-manager-test-settle 0.2)
+      (should (claude-manager-remote-test-group-alive-p pid))
+      (signal-process (- pid) 'SIGKILL)
+      (should (claude-manager-test-wait-until
+               (lambda () (not (claude-manager-remote-test-group-alive-p pid)))
+               3))
+      (should-not (process-live-p proc)))
+    ;; TERM ends the stub at once, with 255, whatever the delay.
+    (let* ((proc (claude-manager-ssh-stub-test--start
+                  (append claude-manager-ssh-stub-test--ssh-args
+                          '("touch ran"))))
+           (pid (process-id proc))
+           (t0 (float-time)))
+      (claude-manager-test-settle 0.3)
+      (should (process-live-p proc))
+      (signal-process pid 'SIGTERM)
+      (should (claude-manager-test-wait-for-process proc 3))
+      (should (< (- (float-time) t0) 3))
+      (should (= 255 (process-exit-status proc)))
+      (should (claude-manager-test-wait-until
+               (lambda () (not (claude-manager-remote-test-group-alive-p pid)))
+               3)))
+    (should-not (file-exists-p (claude-manager-remote-test-file "ran")))))
+
 (provide 'claude-manager-ssh-stub-test)
 ;;; claude-manager-ssh-stub-test.el ends here

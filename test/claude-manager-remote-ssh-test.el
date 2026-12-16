@@ -73,8 +73,14 @@ Emacs keeps serving its sockets meanwhile.  Return (EXIT . OUTPUT)."
              (id (claude-manager-session-id s))
              (local-socket (claude-manager-hooks-socket))
              ;; (1) The real preflight passes.
-             (pre (claude-manager-remote--preflight
-                   (list :user nil :host host :port nil :path "~") id nil))
+             (pre (let ((calls nil))
+                    (claude-manager-remote--preflight
+                     (list :user nil :host host :port nil :path "~") id nil nil
+                     (lambda (&rest args) (push args calls)))
+                    (should (claude-manager-test-wait-until (lambda () calls) 30))
+                    ;; The callback gets (PLIST ERR).
+                    (should (null (cadr (car calls))))
+                    (car (car calls))))
              (cache (concat (plist-get pre :home) "/.cache/claude-manager"))
              (sock1 (format "%s/%s-%s.sock" cache id "c0ffee01"))
              (sock2 (format "%s/%s-%s.sock" cache id "c0ffee02")))

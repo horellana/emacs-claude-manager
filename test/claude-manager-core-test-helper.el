@@ -201,9 +201,78 @@ Every global the production code may touch is rebound, so tests do not leak."
   "Return the column list of the panel row of session ID, or nil."
   (cdr (assoc id (claude-manager-core-test-rows))))
 
+;;; Operations that end in a callback (non-blocking-session-ops)
+
 (defun claude-manager-core-test-create (name)
-  "Create a session in a new directory NAME inside the temp HOME."
-  (claude-manager-create (claude-manager-core-test-mkdir name)))
+  "Create a session in a new directory NAME inside the temp HOME; return it.
+Await the operation and fail unless it ended `ok'.  While
+`claude-manager-create' does not take a CALLBACK yet, it is called as it was."
+  (let ((dir (claude-manager-core-test-mkdir name)))
+    (if (let ((arity (func-arity 'claude-manager-create)))
+          (and (numberp (cdr arity)) (< (cdr arity) 2)))
+        (claude-manager-create dir)
+      (let ((result (claude-manager-test-await (claude-manager-create dir))))
+        (should (eq 'ok (nth 0 result)))
+        (nth 1 result)))))
+
+(defun claude-manager-core-test-command-on-row (id command)
+  "Call panel COMMAND with point on the row of session ID, in the panel buffer.
+The panel is opened if needed and drawn from the registry as it is."
+  (unless (claude-manager-panel-buffer) (claude-manager-panel-open))
+  (claude-manager-panel-refresh)
+  (with-current-buffer (claude-manager-panel-buffer)
+    (goto-char (point-min))
+    (while (and (not (eobp)) (not (equal id (tabulated-list-get-id))))
+      (forward-line 1))
+    (should (equal id (tabulated-list-get-id)))
+    (funcall command)))
+
+(defun claude-manager-core-test--await-answering (handle)
+  "Drive HANDLE as `claude-manager-test-await-handle' does, answering the pauses.
+Each time the step of the session in `:value' is `confirm', press R on its
+row, which asks the question.  Return (STATUS SESSION ERR PAUSES)."
+  (require 'claude-manager-commands)
+  (let ((pauses 0))
+    (append
+     (claude-manager-test-await-handle
+      handle
+      :on-step (lambda (h)
+                 (let ((session (plist-get h :value)))
+                   (when (and (claude-manager-session-p session)
+                              (eq 'confirm (claude-manager-operation-step
+                                            (claude-manager-session-id session))))
+                     (cl-incf pauses)
+                     (claude-manager-core-test-command-on-row
+                      (claude-manager-session-id session)
+                      #'claude-manager-resume-session)))))
+     (list pauses))))
+
+(defmacro claude-manager-core-test-await-answering (form)
+  "Run FORM, a call (FUNCTION ARG...) with a callback appended, to its end.
+Whenever the operation pauses in CONFIRMAR, answer by pressing R on its row
+\(the questions are answered by whatever stubs `y-or-n-p' and the like).
+Return (STATUS SESSION ERR PAUSES), PAUSES being how many times it paused."
+  (declare (indent 0))
+  `(claude-manager-core-test--await-answering (claude-manager-test-start ,form)))
+
+(defun claude-manager-core-test--late-error (starter status)
+  "Call STARTER for a handle, answer its pauses and check how it ended.
+See `claude-manager-core-test-late-error'."
+  (claude-manager-core-test-capturing-messages messages
+    (pcase-let ((`(,got ,_session ,err ,_pauses)
+                 (claude-manager-core-test--await-answering (funcall starter))))
+      (should (eq got (or status 'error)))
+      (should (stringp err))
+      (should (member err messages))
+      err)))
+
+(defmacro claude-manager-core-test-late-error (form &optional status)
+  "Run FORM as `claude-manager-core-test-await-answering' does; check its end.
+It must end with STATUS (default `error') and its error text must have been
+shown with `message', exactly.  Return the text."
+  (declare (indent 0))
+  `(claude-manager-core-test--late-error
+    (lambda () (claude-manager-test-start ,form)) ,status))
 
 (defconst claude-manager-core-test-uuid-regexp
   "\\`[0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-4[0-9a-f]\\{3\\}-[89ab][0-9a-f]\\{3\\}-[0-9a-f]\\{12\\}\\'")

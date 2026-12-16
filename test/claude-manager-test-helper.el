@@ -497,5 +497,122 @@ that the window starts inside the pad, OFFSET bytes past a character boundary
     (write-region text nil file nil 'silent))
   file)
 
+;;; Operations that end in a callback (non-blocking-session-ops)
+;;
+;; `claude-manager-create', `-resume' and `-kill' take a CALLBACK as last
+;; argument and return at once.  `claude-manager-test-start' runs such a call
+;; and records what the callback receives; `claude-manager-test-await' also
+;; drives the operation to its end.  Neither knows the operations: they only
+;; append the callback to the call FORM, a list (FUNCTION ARG...).
+
+(defmacro claude-manager-test-with-fake-timers (&rest body)
+  "Run BODY scheduling fake timers: the inverse of `-with-real-timers'.
+It must run inside `claude-manager-test-with-clock', whose queue it uses."
+  (declare (indent 0))
+  `(let ((claude-manager-run-at-time-function
+          #'claude-manager-test--fake-run-at-time))
+     ,@body))
+
+(defun claude-manager-test-live-helper-processes ()
+  "Live processes the manager started to run external programs.
+Their name matches `\\`claude-manager-'; terminals of sessions do not."
+  (cl-remove-if-not
+   (lambda (p) (and (process-live-p p)
+                    (string-match-p "\\`claude-manager-" (process-name p))))
+   (process-list)))
+
+(defmacro claude-manager-test-start (form)
+  "Run FORM, a call (FUNCTION ARG...), with a recording callback appended.
+Return a handle, a plist: `:value' is what FORM returned and `:calls' the
+list, oldest first, of the argument lists the callback received.  The handle
+is updated in place as the callback runs.  A signal from FORM propagates."
+  (declare (indent 0))
+  (let ((handle (make-symbol "handle")) (args (make-symbol "args")))
+    `(let ((,handle (list :value nil :calls nil
+                          :processes (process-list)
+                          :timers (append timer-list timer-idle-list))))
+       (plist-put ,handle :value
+                  (,@form (lambda (&rest ,args)
+                            (plist-put ,handle :calls
+                                       (append (plist-get ,handle :calls)
+                                               (list ,args))))))
+       ,handle)))
+
+(defun claude-manager-test--new-live-helper-p (handle)
+  "Non-nil if a helper process started after HANDLE was made is alive."
+  (cl-some (lambda (p) (and (not (memq p (plist-get handle :processes)))
+                            (process-live-p p)
+                            (string-match-p "\\`claude-manager-" (process-name p))))
+           (process-list)))
+
+(defun claude-manager-test--real-timer-pending-p (handle)
+  "Non-nil if real timers scheduled after HANDLE was made may still fire."
+  (and (eq claude-manager-run-at-time-function #'run-at-time)
+       (cl-set-difference (append timer-list timer-idle-list)
+                          (plist-get handle :timers))))
+
+(cl-defun claude-manager-test-await-handle (handle &key max-steps real-cap on-step)
+  "Drive the operation of HANDLE until its callback ran; return its arguments.
+HANDLE comes from `claude-manager-test-start'.  Each step runs the fake timers
+that are due, calls ON-STEP (a function of HANDLE) if given, and then:
+- if a helper process started since HANDLE is alive, waits for its output
+  for 20 ms without moving the fake clock (at most REAL-CAP real seconds in
+  all, default 10);
+- else moves the fake clock to the next fake timer and fires it;
+- else, with real timers, waits for the real timers scheduled since.
+After the callback, one more settle must not call it again.  Fail at
+MAX-STEPS steps (default 1000), at REAL-CAP, when nothing is pending and no
+callback came, and when the callback ran twice."
+  (let ((max-steps (or max-steps 1000))
+        (real-cap (or real-cap 10))
+        (steps 0)
+        (pumped 0.0))
+    (while (null (plist-get handle :calls))
+      (when (>= (cl-incf steps) max-steps)
+        (ert-fail (format "claude-manager-test-await: no callback after %d steps (max-steps)"
+                          max-steps)))
+      (claude-manager-test--run-due-fake-timers)
+      (when on-step (funcall on-step handle))
+      (unless (plist-get handle :calls)
+        (cond
+         ((claude-manager-test--new-live-helper-p handle)
+          (let ((t0 (float-time)))
+            (accept-process-output nil 0.02)
+            (cl-incf pumped (- (float-time) t0))
+            (when (> pumped real-cap)
+              (ert-fail (format "claude-manager-test-await: no callback after %.1f real seconds with a helper process alive (real-cap)"
+                                pumped)))))
+         ((claude-manager-test-fake-timers)
+          (accept-process-output nil 0)
+          (unless (plist-get handle :calls)
+            (let ((due (car (car (claude-manager-test-fake-timers)))))
+              (claude-manager-test-advance-clock
+               (max 0 (- due claude-manager-test--now))))))
+         ((claude-manager-test--real-timer-pending-p handle)
+          (let ((t0 (float-time)))
+            (accept-process-output nil 0.02)
+            (cl-incf pumped (- (float-time) t0))
+            (when (> pumped real-cap)
+              (ert-fail "claude-manager-test-await: no callback while real timers were pending (real-cap)"))))
+         (t
+          (accept-process-output nil 0.05)
+          (claude-manager-test--run-due-fake-timers)
+          (unless (plist-get handle :calls)
+            (ert-fail "claude-manager-test-await: nothing is pending and the callback never came"))))))
+    (claude-manager-test-settle 0.02)
+    (let ((calls (plist-get handle :calls)))
+      (when (cdr calls)
+        (ert-fail (format "claude-manager-test-await: the callback ran %d times: %S"
+                          (length calls) calls)))
+      (car calls))))
+
+(defmacro claude-manager-test-await (form &rest keys)
+  "Run FORM, a call (FUNCTION ARG...), with a callback appended and drive it.
+Return the arguments of the callback, such as (STATUS SESSION ERR).  KEYS are
+`:max-steps' and `:real-cap', see `claude-manager-test-await-handle'.  A
+synchronous signal from FORM propagates unchanged."
+  (declare (indent 0))
+  `(claude-manager-test-await-handle (claude-manager-test-start ,form) ,@keys))
+
 (provide 'claude-manager-test-helper)
 ;;; claude-manager-test-helper.el ends here
