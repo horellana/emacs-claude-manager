@@ -220,8 +220,10 @@ La opción `claude-manager-resume-stop-running` (grupo `claude-manager`, con
 que sigue vivo en el host remoto:
 
 - `ask` (por defecto): pregunta, como se describe arriba.
-- `t`: detiene sin preguntar. Si no se detiene, el error es el mismo y no se
-  lanza nada.
+- `t`: detiene sin preguntar. Si no se detiene, no se lanza nada y sale el
+  mismo error que al aceptar la pregunta: `No se pudo detener la sesión en
+  segundo plano ID[ en HOST]` para la sesión en segundo plano, o `No se pudo
+  terminar la conversación activa en HOST` para el proceso del host remoto.
 - `nil`: nunca detiene y muestra el mensaje de rechazo.
 
 ```elisp
