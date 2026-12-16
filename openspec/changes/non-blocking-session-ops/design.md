@@ -83,10 +83,13 @@ Un error que hoy es `user-error` a mitad de camino se convierte en `(error TEXTO
 - `await-remote-end`: un timer re-arma el preflight asíncrono cada 1 s mientras siga el huérfano y no se acabe la gracia. En el mismo cambio, `killed-at` pasa de `float-time` a `claude-manager-now`, para que la gracia y el plazo usen el reloj inyectado.
 - `--stop-local-background`: `claude stop` asíncrono y después `claude agents` asíncrono re-armado con un timer cada `--background-poll` s hasta `--background-stop-wait`. Un `claude agents` en vuelo nunca se superpone con el siguiente.
 - Todos los timers pasan por `claude-manager-run-at` (un solo disparo; no hace falta REPEAT).
+- Para saber si un timer sigue programado se usa `claude-manager-timer-pending-p` (de `speed-up-ci-tests`), nunca `timer-list`: un timer falso no está en `timer-list`.
 
 ### D8. Tests sin esperas reales
 
-Un helper `claude-manager-test-await (FORM)` ejecuta la operación con un CALLBACK que guarda el resultado y avanza la cola de timers falsa hasta que llega, con un tope de pasos. Las ~182 llamadas a `claude-manager-create` y `claude-manager-resume` cambian solo en la llamada, no en sus aserciones. Para los procesos reales (stubs de ssh y `claude`), el helper bombea `accept-process-output` con un tope corto, como los tests de `--run-async`.
+Un helper `claude-manager-test-await (FORM)` ejecuta la operación con un CALLBACK que guarda el resultado y avanza la cola de timers falsa hasta que llega, con un tope de pasos. Se construye sobre los helpers de `speed-up-ci-tests`: `claude-manager-test-advance-clock` para mover el reloj y disparar en orden los timers vencidos, y `claude-manager-test-settle` para la ronda de timers ya vencidos. No define su propia forma de avanzar la cola. Las ~182 llamadas a `claude-manager-create` y `claude-manager-resume` cambian solo en la llamada, no en sus aserciones. Para los procesos reales (stubs de ssh y `claude`), el helper bombea `accept-process-output` con un tope corto, como los tests de `--run-async`.
+
+`claude-manager-remote-core-test-with` corre hoy sobre timers reales, porque el `remote--run` síncrono esperaría para siempre un timeout falso. Esa excepción se quita en el slice 4, junto con `remote--run`.
 
 Un test de "Emacs sigue respondiendo" programa un timer real de 0,1 s, retoma una sesión cuyo stub tarda 1 s y comprueba que el timer se disparó antes de que terminara la operación.
 
