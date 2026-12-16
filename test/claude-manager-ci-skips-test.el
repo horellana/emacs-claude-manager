@@ -452,5 +452,76 @@ required (each test file must run alone)."
       (ert-info (entry)
         (should (claude-manager-ci-skips--defined-in-test-files-p entry))))))
 
+;;; T42 - T46: duplicate test names in the joined log (speed-up-ci-tests, D6)
+
+;; `make test' joins the per-file ERT outputs into one log.  A name that has a
+;; progress line (`passed|skipped|FAILED  N/M  NAME') in two blocks means the
+;; same test ran twice; the script must fail and name it on stderr.
+
+(defun claude-manager-ci-skips--run-joined (fixture &rest allowlist-names)
+  "Run the script on the joined-log FIXTURE with ALLOWLIST-NAMES allowed."
+  (claude-manager-ci-skips--run
+   (claude-manager-ci-skips--fixture fixture)
+   (claude-manager-ci-skips--file
+    (apply #'claude-manager-ci-skips--lines allowlist-names))))
+
+(ert-deftest claude-manager-ci-skips-accepts-a-joined-log-of-two-blocks-with-distinct-names ()
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (should (claude-manager-ci-skips--passes-p
+             (claude-manager-ci-skips--run-joined
+              "joined-distinct.txt"
+              claude-manager-ci-skips-name-a claude-manager-ci-skips-name-b)))))
+
+(ert-deftest claude-manager-ci-skips-rejects-a-test-name-repeated-across-blocks-and-names-it ()
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((result (claude-manager-ci-skips--run-joined
+                   "joined-duplicate-name.txt")))
+      (claude-manager-ci-skips--should-fail result)
+      (claude-manager-ci-skips--should-name
+       result "claude-manager-shared-name-in-two-files")
+      (should-not (string-search "claude-manager-alpha-works"
+                                 (plist-get result :err)))
+      (should-not (string-search "claude-manager-beta-works"
+                                 (plist-get result :err))))))
+
+(ert-deftest claude-manager-ci-skips-does-not-count-a-skipped-summary-line-as-a-duplicate ()
+  "A skipped test has a progress line and a SKIPPED summary line, in one block."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (should (claude-manager-ci-skips--passes-p
+             (claude-manager-ci-skips--run-joined
+              "joined-skip-in-progress-and-summary.txt"
+              claude-manager-ci-skips-name-a)))))
+
+(ert-deftest claude-manager-ci-skips-still-rejects-a-disallowed-skip-in-the-second-block ()
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((result (claude-manager-ci-skips--run-joined
+                   "joined-disallowed-in-second.txt"
+                   claude-manager-ci-skips-name-a)))
+      (claude-manager-ci-skips--should-fail result)
+      (claude-manager-ci-skips--should-name
+       result claude-manager-ci-skips-unlisted))))
+
+(ert-deftest claude-manager-ci-skips-does-not-count-failed-summary-lines-or-prefix-names-as-duplicates ()
+  "A FAILED test appears in the progress and in the summary; `a' prefixes `a-b'."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (should (claude-manager-ci-skips--passes-p
+             (claude-manager-ci-skips--run-joined
+              "joined-failed-and-prefix-names.txt")))))
+
+(ert-deftest claude-manager-ci-skips-reports-a-duplicate-and-a-disallowed-skip-in-the-same-run ()
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((result (claude-manager-ci-skips--run-joined
+                   "joined-duplicate-and-disallowed.txt")))
+      (claude-manager-ci-skips--should-fail result)
+      (claude-manager-ci-skips--should-name
+       result "claude-manager-shared-name-in-two-files"
+       claude-manager-ci-skips-unlisted))))
+
 (provide 'claude-manager-ci-skips-test)
 ;;; claude-manager-ci-skips-test.el ends here
