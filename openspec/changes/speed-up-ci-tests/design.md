@@ -85,4 +85,4 @@ Solo afecta a tests, Makefile y CI. Se revierte con `git revert` del merge. `mak
 
 ## Open Questions
 
-- ¿Qué valor de `-j` conviene en CI (4, o `$(nproc)`)? Se decide con la medición de 5 ejecuciones y no cambia las tareas.
+- (Resuelta en 7.1.) En CI se usa `-j4`, igual a los vCPU del runner; ver baseline.md.

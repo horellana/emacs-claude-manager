@@ -64,4 +64,21 @@ Prueba exploratoria con 4 procesos, uno por archivo: 299 s, pero ejecutó 1264 t
 
 ## Después
 
-(Se completa en la tarea 7.1.)
+5 ejecuciones verdes de CI de `perf/speed-up-ci-tests` (PR #43, rama con `dev` mergeado en `7693445`), el 16-12, con `make -j4 test`:
+
+| Ejecución | Evento | Job (s) | Paso `Test` (s) |
+|---|---|---|---|
+| 49839538113 | pull_request | 155 | 102 |
+| 49840256725 | workflow_dispatch | 151 | 111 |
+| 49841038077 | workflow_dispatch | 167 | 127 |
+| 49841818134 | workflow_dispatch | 171 | 123 |
+| 49842595566 | workflow_dispatch | 178 | 119 |
+
+En cada una: 868 tests, 0 fallos y los 2 skips permitidos (`check-skips` en verde), sin nombres repetidos.
+
+| | Antes: mediana / peor caso | Después: mediana / peor caso | Cambio (mediana) |
+|---|---|---|---|
+| Job | 608 s / 640 s | 167 s / 178 s | −73 % |
+| Paso `Test` | 567 s / 597 s | 119 s / 127 s | −79 % |
+
+Se ejecutan todos los tests de la línea base (764) más los nuevos del cambio y de `add-panel-faces`. La pregunta abierta del diseño sobre `-j` se resuelve con `-j4`: el runner tiene 4 vCPU.

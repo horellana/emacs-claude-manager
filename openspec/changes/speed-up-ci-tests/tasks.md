@@ -75,7 +75,7 @@ Excepciones aceptadas al objetivo de 3 s de 3.2 y 3.4 (decisión del usuario, 16
 
 ## 7. Integración y medición
 
-- [ ] 7.1 Abrir el PR hacia `dev` y conseguir 5 ejecuciones verdes de CI (con `workflow_dispatch` para repetir). Registrar en `baseline.md` la mediana y el peor caso del job y del paso `Test`, frente a la línea base, con el mismo número de tests y los mismos 2 skips permitidos. Fijar `-j` según esos números (pregunta abierta del diseño). Se verifica con la tabla antes/después en `baseline.md` y en la descripción del PR.
+- [x] 7.1 Abrir el PR hacia `dev` y conseguir 5 ejecuciones verdes de CI (con `workflow_dispatch` para repetir). Registrar en `baseline.md` la mediana y el peor caso del job y del paso `Test`, frente a la línea base, con el mismo número de tests y los mismos 2 skips permitidos. Fijar `-j` según esos números (pregunta abierta del diseño). Se verifica con la tabla antes/después en `baseline.md` y en la descripción del PR.
 
 ## Workflow follow-up
 
