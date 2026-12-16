@@ -26,8 +26,8 @@
 
 ## 5. Opción para detener sin preguntar
 
-- [ ] 5.1 Añadir la `defcustom` `claude-manager-resume-stop-running` (decisión 8) y usarla en la confirmación del segundo plano (local y remoto) y del huérfano remoto. Verificar con tests de core sobre el host fake y el remoto fake, para cada caso (segundo plano local, segundo plano remoto, huérfano remoto): con `t` no hay pregunta, se detiene y se lanza; con `nil` no hay pregunta, sale el `user-error` de rechazo, no se detiene ni se lanza nada; con `ask` se conserva lo actual; con `t` y una parada que falla, `user-error` de fallo sin lanzar; un valor desconocido pregunta; y que el valor por defecto es `ask` y la opción está en el grupo `claude-manager`.
-- [ ] 5.2 Documentar la opción en `README.md`, en la sección de retomar sesiones, con sus tres valores. Verificar que los nombres y valores coinciden con la decisión 8.
+- [x] 5.1 Añadir la `defcustom` `claude-manager-resume-stop-running` (decisión 8) y usarla en la confirmación del segundo plano (local y remoto) y del huérfano remoto. Verificar con tests de core sobre el host fake y el remoto fake, para cada caso (segundo plano local, segundo plano remoto, huérfano remoto): con `t` no hay pregunta, se detiene y se lanza; con `nil` no hay pregunta, sale el `user-error` de rechazo, no se detiene ni se lanza nada; con `ask` se conserva lo actual; con `t` y una parada que falla, `user-error` de fallo sin lanzar; un valor desconocido pregunta; y que el valor por defecto es `ask` y la opción está en el grupo `claude-manager`.
+- [x] 5.2 Documentar la opción en `README.md`, en la sección de retomar sesiones, con sus tres valores. Verificar que los nombres y valores coinciden con la decisión 8.
 
 ## Workflow follow-up
 
