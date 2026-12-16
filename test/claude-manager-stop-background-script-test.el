@@ -6,7 +6,10 @@
 ;; a symlink named `claude') and the real `jq'.  The script runs `claude stop
 ;; ID' and then waits up to 10 s until `claude agents --json' no longer lists a
 ;; background session of the conversation; a failed or unreadable list counts
-;; as "still there".  Exit 0: gone; exit 1: still there.  A missing shell fails
+;; as "still there".  Exit 0: gone; exit 1: still there.  The script takes the
+;; absolute paths of claude, jq and timeout, and bounds itself: `timeout 14'
+;; for the whole script, `timeout 5' for `claude stop' and `timeout 3' for each
+;; `claude agents', so a hung claude cannot outlive the 15 s ssh cap.  A missing shell fails
 ;; the test (it never skips): add it to manifest.scm.
 
 ;;; Code:
@@ -15,6 +18,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'claude-manager-test-helper)
+(require 'claude-manager-remote-test-helper)
 (require 'claude-manager-core nil t)
 
 (declare-function claude-manager-core--stop-background-script "claude-manager-core")
@@ -28,15 +32,19 @@
       (ert-fail (format "%s not found: add it to manifest.scm" name))))
 
 (defun claude-manager-stop-background-test--link-dir (dir-name)
-  "Make a directory named DIR-NAME with `claude' (the stub) and `jq' symlinks.
-Return (CLAUDE . JQ), their absolute paths."
+  "Make a directory DIR-NAME with symlinks `claude' (the stub), `jq', `timeout'.
+Return (CLAUDE JQ TIMEOUT), their absolute paths."
   (let* ((dir (expand-file-name dir-name (claude-manager-test-make-socket-dir)))
          (claude (expand-file-name "claude" dir))
-         (jq (expand-file-name "jq" dir)))
+         (jq (expand-file-name "jq" dir))
+         (timeout (expand-file-name "timeout" dir)))
     (make-directory dir t)
     (make-symbolic-link claude-manager-test-agents-stub claude)
     (make-symbolic-link (or (executable-find "jq") (ert-fail "jq not found")) jq)
-    (cons claude jq)))
+    (make-symbolic-link (or (executable-find "timeout")
+                            (ert-fail "timeout not found"))
+                        timeout)
+    (list claude jq timeout)))
 
 (defun claude-manager-stop-background-test--run (shell script)
   "Run SCRIPT with SHELL -c, capped; return (EXIT-CODE . SECONDS)."
@@ -54,7 +62,7 @@ Return (CLAUDE . JQ), their absolute paths."
 
 (defun claude-manager-stop-background-test--script (paths &optional short-id)
   (claude-manager-core--stop-background-script
-   (car paths) (cdr paths)
+   (nth 0 paths) (nth 1 paths) (nth 2 paths)
    (or short-id claude-manager-test-bg-short-id)
    claude-manager-test-bg-claude-id))
 
@@ -169,11 +177,50 @@ Return (CLAUDE . JQ), their absolute paths."
                    "dir with 'quotes' and $x"))
            (result (claude-manager-stop-background-test--run
                     shell (claude-manager-stop-background-test--script paths))))
-      (should (string-match-p "'" (car paths)))
+      (should (string-match-p "'" (nth 0 paths)))
+      (should (string-match-p "'" (nth 2 paths)))
       (should (eql 0 (car result)))
       (should (member '("stop" "51fa75a2")
                       (claude-manager-test-agents-log home)))
       (should-not (claude-manager-test-agents-listed-p home "51fa75a2")))))
+
+;; Hung claude: the script must bound itself.
+
+(defun claude-manager-stop-background-test--stub-alive (home)
+  "Live processes (the stub, its children, sleeps) that carry HOME in their env."
+  (cl-remove-if-not #'claude-manager-remote-test-process-alive-p
+                    (claude-manager-remote-test--home-pids home)))
+
+(defun claude-manager-stop-background-test--check-bounded (shell home)
+  "Run the script under SHELL against a stub in HOME: it must give up in time.
+Expect a non-zero exit in under 15 s and no process of the stub left."
+  (unwind-protect
+      (let* ((paths (claude-manager-stop-background-test--link-dir "bin"))
+             (result (claude-manager-stop-background-test--run
+                      shell (claude-manager-stop-background-test--script paths))))
+        (should (integerp (car result)))
+        (should-not (eql 0 (car result)))
+        (should (< (cdr result) 15))
+        (claude-manager-test-settle 0.5)
+        (should-not (claude-manager-stop-background-test--stub-alive home)))
+    (claude-manager-remote-test--cleanup home)))
+
+(ert-deftest claude-manager-stop-background-script-gives-up-in-time-and-leaves-nothing-when-claude-stop-hangs ()
+  "3.5: `claude stop' hangs: non-zero exit in under 15 s, no stub process alive."
+  :tags '(:integration :slow)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-test-agents-install home "background-pretty")
+    (claude-manager-test-agents-flag home "stop-hang")
+    (claude-manager-stop-background-test--check-bounded shell home)))
+
+(ert-deftest claude-manager-stop-background-script-gives-up-in-time-and-leaves-nothing-when-claude-agents-hangs ()
+  "3.5: the stop does not remove the entry and `agents' hangs: bounded, nothing alive."
+  :tags '(:integration :slow)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-test-agents-install home "background-pretty")
+    (claude-manager-test-agents-flag home "stop-ignored")
+    (claude-manager-test-agents-flag home "agents-hang")
+    (claude-manager-stop-background-test--check-bounded shell home)))
 
 (provide 'claude-manager-stop-background-script-test)
 ;;; claude-manager-stop-background-script-test.el ends here
