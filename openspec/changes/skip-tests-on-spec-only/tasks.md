@@ -19,7 +19,7 @@
 
 ## 3. Integración
 
-- [ ] 3.1 Comprobar con un PR de prueba que solo toca `openspec/` (rama desechable, sin mergear) que `test (31.1)` termina en verde en menos de 1 min sin correr la suite, que `openspec` corre, y que el PR queda mergeable. Se verifica con el run enlazado en el PR.
+- [x] 3.1 Comprobar con un PR de prueba que solo toca `openspec/` (rama desechable, sin mergear) que `test (31.1)` termina en verde en menos de 1 min sin correr la suite, que `openspec` corre, y que el PR queda mergeable. Se verifica con el run enlazado en el PR.
 
 ## Workflow follow-up
 
