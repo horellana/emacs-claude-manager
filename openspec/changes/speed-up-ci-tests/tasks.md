@@ -9,16 +9,22 @@
 
   Se verifica con el archivo en el diff y con los IDs de las ejecuciones citadas.
 
-## 2. Reloj y espera inyectables (D1)
+## 2. Planificador inyectable (D1)
 
-- [ ] 2.1 Añadir `claude-manager-sleep-function` (por defecto `#'sleep-for`) junto a `claude-manager-clock-function`, y una espera falsa en `test/claude-manager-test-helper.el` que haga avanzar el reloj falso. Se verifica con un test del helper: esperar 10 s en el reloj falso tarda menos de 0.1 s reales y el reloj avanza 10.
-- [ ] 2.2 Pasar `core--stop-local-background` y `core--await-remote-end` a `claude-manager-now` y `claude-manager-sleep-function`. Convertir sus tests de deadline al reloj falso:
-  - local-background-that-stays;
-  - capped-when-stop-hangs, en la parte de polling;
-  - failing-agents-query;
-  - await-remote-end con huérfano que no se va.
+- [ ] 2.1 Añadir `claude-manager-run-at-time-function` (por defecto `#'run-at-time`) junto a `claude-manager-clock-function` en `claude-manager-model.el`, con los envoltorios `claude-manager-run-at` (SECS FN &rest ARGS → timer) y `claude-manager-cancel-timer`. Añadir a `test/claude-manager-test-helper.el` una cola de timers falsa que se instala sola con `claude-manager-test-with-clock`: avanzar el reloj N s dispara en orden los timers vencidos, sin esperas reales, y cancelar quita el timer de la cola. Se verifica con tests del helper:
+  - un timer a 10 s se dispara al avanzar 10 s y no antes (no se dispara al avanzar 9.9 s);
+  - el avance tarda menos de 0.1 s reales;
+  - varios timers se disparan en orden de vencimiento;
+  - un timer cancelado no se dispara;
+  - fuera del helper, la función es `run-at-time`.
+- [ ] 2.2 Pasar por `claude-manager-run-at` y `claude-manager-cancel-timer` los timers de una sola vez:
+  - remote.el: el timeout de `--run-async`, la vida de la contraseña y el timeout de `--read-remote-transcript`;
+  - core.el: el guardado diferido;
+  - events.el: el redibujado diferido;
+  - host-eat.el: la resincronización;
+  - worktrees.el: los timers de cálculo, y su cancelación.
 
-  Se verifica con esos tests en verde, cada uno por debajo de 1 s, y con el mismo error de usuario que hoy.
+  Quedan afuera el timer idle del título y el tick repetido del panel (D1). Convertir al reloj falso los tests de timeout de esos timers: el ssh asíncrono que no responde, el título con ssh colgado (salvo el test `:slow` de contrato de 4.2) y el cálculo de worktrees que no bloquea. Se verifica con esos tests en verde, cada uno por debajo de 1 s, con los mismos resultados que hoy (callback una sola vez, valor nil, proceso muerto), y con la suite completa en verde.
 
 ## 3. Timeouts let-bindables y scripts parametrizados (D2, D3)
 

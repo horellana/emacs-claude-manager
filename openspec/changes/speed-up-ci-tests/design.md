@@ -21,14 +21,27 @@ Ver proposal.md (Why) para la medición. Estado actual relevante:
 
 **Non-Goals:**
 - Un reloj virtual para procesos externos: `timeout`, `sleep` de shell y las señales usan el reloj del kernel y no se pueden simular desde Emacs.
-- Simular el disparo de timers del C de Emacs: se sigue usando `claude-manager-test-run-timers`.
+- Reescribir los bucles de polling (`core--stop-local-background`, `core--await-remote-end`): el change siguiente de operaciones asíncronas los convierte en cadenas de timers sobre el planificador de D1. Aquí conservan `float-time` y `sleep-for`, y sus tests usan valores cortos vía `let` (D2).
+- Llevar al planificador los timers idle (`run-with-idle-timer` del título) y los repetidos (el tick del panel, `run-with-timer 1 1`): siguen con timers reales.
 - Cambiar el runner de CI, la matriz o el número de jobs.
 
 ## Decisions
 
-**D1. Reloj y espera inyectables solo en los bucles de polling (tipo 1).** Los dos bucles de polling leen la hora con `claude-manager-now` y duermen con una función nueva, `claude-manager-sleep-function` (por defecto `#'sleep-for`), junto al reloj en `claude-manager-model.el`. El helper de tests ofrece una espera falsa que hace avanzar el reloj falso la cantidad pedida, así que "esperar 10 s" tarda lo que tardan las consultas stub.
-- Alternativa descartada: `cl-letf` sobre `float-time` y `sleep-for` en cada test. Es frágil (afecta a todo lo que llame esas funciones, como ERT o los timers) y oculta la dependencia.
-- Alternativa descartada: inyectar también en los bucles de tipo 2. Ahí el deadline se mide contra un proceso real. Con un reloj falso, Emacs se rendiría antes de que el proceso llegue al estado que el test quiere probar, y el test dejaría de verificar la interacción con el proceso. Para esos bucles se usa D2.
+**D1. Planificador inyectable para los timers de una sola vez.** Junto a `claude-manager-clock-function`, `claude-manager-model.el` define `claude-manager-run-at-time-function` (por defecto `#'run-at-time`) y dos envoltorios internos: `claude-manager-run-at` (SECS FN &rest ARGS), que devuelve un timer, y `claude-manager-cancel-timer`. El helper de tests mantiene una cola de timers falsa que avanza con `claude-manager-test-with-clock`. Mover el reloj N s dispara en orden los timers vencidos, sin esperas reales, y ninguno se dispara antes de tiempo. Pasan al envoltorio los timers con deadline o retardo que hoy usan `run-at-time` o `run-with-timer` de una sola vez:
+- el timeout de `--run-async` (remote.el);
+- la vida de la contraseña recordada (remote.el);
+- el timeout de `--read-remote-transcript` (remote.el);
+- el guardado diferido (core.el);
+- el redibujado diferido (events.el);
+- la resincronización de eat (host-eat.el);
+- los timers de worktrees.
+
+Así sus tests de timeout corren con el reloj falso.
+
+Esta es la base de las operaciones asíncronas del change siguiente. Se elige en lugar de una `sleep-function` inyectable porque los timers de Emacs usan tiempo real y no avanzan con el reloj falso.
+- Alternativa descartada: `claude-manager-sleep-function`, una espera inyectable en los bucles de polling. Solo sirve para los bucles con `sleep-for`, que el change siguiente reemplaza por timers, así que ese trabajo se borraría después. Además no ayuda a los timers.
+- Alternativa descartada: `cl-letf` sobre `run-at-time` o `float-time` en cada test. Es frágil (afecta a ERT y a todo lo demás) y oculta la dependencia.
+- Los bucles que esperan a un proceso vivo (`core--local-agents`, `remote--run`) siguen midiendo contra el reloj real; se acortan con D2.
 
 **D2. Timeouts `defconst` → `defvar` internos, y tests de integración con valores cortos.** El cambio deja explícito que se pueden rebajar con `let` y evita el aviso del compilador por enlazar una constante. Los tests de tipo 2, de scripts y de host remoto se corren con topes de 1 a 2 s. El valor de producción no cambia.
 - Alternativa descartada: `defcustom`. Los topes son parte del contrato con los specs y con el tope de ssh, no una preferencia del usuario. Exponerlos invitaría a romper las relaciones de D4.
@@ -49,7 +62,7 @@ Por cada contrato con tiempo visible queda un solo test que lo mide con el valor
 - Alternativa descartada: varios jobs de CI. Cada job vuelve a pagar unos 40 s de setup y suma YAML, y el runner ya tiene 4 vCPU, casi todas ociosas mientras los tests esperan.
 
 **D7. Decisiones tomadas al planificar los tests (16-12).**
-- La espera falsa se instala sola dentro de `claude-manager-test-with-clock`, junto al reloj falso. Así ningún bucle de polling puede quedar colgado con el reloj congelado. `claude-manager-kill` registra `killed-at` con `claude-manager-now`. Los tests de kill→resume remoto esperan en tiempo real, con tiempos cortos del watcher, a que el grupo remoto termine antes de retomar. Un test nuevo cubre el caso en que el huérfano termina durante la espera.
+- (Reemplazada por D1 el 16-12.) La espera falsa ya no existe. La cola de timers falsa se instala sola dentro de `claude-manager-test-with-clock`, junto al reloj falso. `killed-at` sigue registrándose con `float-time` mientras `core--await-remote-end` compare contra `float-time`; el change siguiente lo pasa al reloj inyectado al reescribir ese bucle.
 - `:slow` queda reservado para los 5 tests de contrato con valores reales (resume, script de parada, limpieza remota, preflight, título remoto). Se quita de los demás tests que lo llevan hoy. Todos ellos son también `:integration`, así que `make test` y `make test-unit` eligen los mismos tests que antes.
 - El test de relaciones del script de parada comprueba ambas relaciones: `stop + agents < tope` (al menos una consulta después de un stop colgado) y `stop + 3×agents ≤ tope`.
 - Si un archivo de test falla, `make test` igual corre los demás, deja el log unido completo y termina con error.
