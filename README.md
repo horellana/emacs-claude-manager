@@ -55,6 +55,8 @@ Además de estado, nombre, tags y tiempo, el panel muestra:
 Las herramientas de los subagentes también aparecen en `Herr.`, porque es lo
 que la sesión está haciendo en ese momento.
 
+Los colores de las columnas se explican en [Colores](#colores).
+
 `Ctx` es de mejor esfuerzo: se lee del transcript de Claude Code al terminar un
 turno (`Stop`), a partir del último uso de tokens del hilo principal (entrada,
 caché creada y caché leída; las entradas sintéticas que Claude escribe tras un
@@ -104,6 +106,81 @@ que se configura:
 ```
 
 Si la ventana configurada no es la real, el porcentaje engaña.
+
+### Colores
+
+Los colores del panel codifican **cuánta atención necesita cada sesión**, no el
+tipo de dato:
+
+- `PERMISO` va como error y en negrita; `TERMINÓ`, como éxito y en negrita. En
+  esas dos filas el nombre también va en negrita.
+- `TRABAJANDO` queda sin color, `ESPERA` atenuada y las filas `MUERTA`, atenuadas
+  enteras. `MUERTA (conexión)` va como advertencia, porque hay que actuar.
+- Los datos secundarios van atenuados y solo destacan al cruzar un umbral:
+  - `Ctx` en advertencia desde 70 % y en error desde 90 %.
+  - `Tiempo` en advertencia cuando una sesión en `PERMISO` o `TERMINÓ` lleva 5
+    minutos o más sin atender.
+  - `?` (en `WT` y en `Host`) en advertencia; `—`, `…` y `local` atenuados; la
+    marca `*` de `WT` en negrita.
+
+Los faces heredan de faces estándar de Emacs (`error`, `warning`, `success`,
+`shadow`, `bold`, `font-lock-*`) y no fijan ningún color, así que siguen al tema
+activo. El texto de las celdas no cambia: el estado, los valores y las marcas se
+leen igual sin color, por ejemplo en `emacs -nw` sin colores.
+
+Para personalizarlos: `M-x customize-group RET claude-manager-faces`,
+`M-x customize-face` o `set-face-attribute`. Por ejemplo, para que `PERMISO`
+se vea como advertencia en vez de error, sin fijar un color concreto:
+
+```elisp
+(set-face-attribute 'claude-manager-state-needs-permission nil
+                    :inherit '(warning bold))
+```
+
+Los faces, todos del grupo `claude-manager-faces`:
+
+| Face                                    | Hereda de                  | Colorea                          |
+|-----------------------------------------|----------------------------|----------------------------------|
+| `claude-manager-state-needs-permission` | `error`, `bold`            | estado `PERMISO`                 |
+| `claude-manager-state-done`             | `success`, `bold`          | estado `TERMINÓ`                 |
+| `claude-manager-state-working`          | `default`                  | estado `TRABAJANDO`              |
+| `claude-manager-state-idle`             | `shadow`                   | estado `ESPERA`                  |
+| `claude-manager-state-dead`             | `shadow`                   | estado `MUERTA`                  |
+| `claude-manager-state-lost-connection`  | `warning`                  | estado `MUERTA (conexión)`       |
+| `claude-manager-name-attention`         | `bold`                     | nombre en `PERMISO` y `TERMINÓ`  |
+| `claude-manager-dead-row`               | `shadow`                   | todas las celdas de una `MUERTA` |
+| `claude-manager-tags`                   | `font-lock-doc-face`       | `Tags`                           |
+| `claude-manager-elapsed`                | `shadow`                   | `Tiempo`                         |
+| `claude-manager-elapsed-overdue`        | `warning`                  | `Tiempo` en espera prolongada    |
+| `claude-manager-tool`                   | `font-lock-function-name-face` | `Herr.`                      |
+| `claude-manager-tool-permission`        | `error`                    | `Herr.` en `PERMISO`             |
+| `claude-manager-context-high`           | `warning`                  | `Ctx` desde el umbral bajo       |
+| `claude-manager-context-critical`       | `error`                    | `Ctx` desde el umbral alto       |
+| `claude-manager-host-local`             | `shadow`                   | `local`                          |
+| `claude-manager-host-remote`            | `font-lock-constant-face`  | host remoto                      |
+| `claude-manager-worktree-inside`        | `bold`                     | la marca `*` de `WT`             |
+| `claude-manager-unknown`                | `warning`                  | `?` de `WT` y de `Host`          |
+| `claude-manager-empty`                  | `shadow`                   | `—`, `…` y celdas vacías         |
+
+`Sub` y el valor de `WT` van sin face.
+
+Dos opciones fijan cuándo algo destaca. Se leen en cada refresco, así que un
+cambio con `setopt` se ve en el siguiente tick:
+
+- `claude-manager-panel-context-thresholds`: par `(BAJO . ALTO)` de enteros, el
+  porcentaje de `Ctx` desde el que pasa a advertencia y a error. Por defecto
+  `(70 . 90)`.
+- `claude-manager-panel-attention-delay`: segundos que una sesión en `PERMISO` o
+  `TERMINÓ` espera antes de que `Tiempo` pase a advertencia. Por defecto `300`.
+
+```elisp
+(setopt claude-manager-panel-context-thresholds '(50 . 80))
+(setopt claude-manager-panel-attention-delay 600)
+```
+
+Al pasar el puntero sobre las celdas `Estado`, `Ctx` y `WT` aparece un tooltip
+que explica su valor (por ejemplo, el porcentaje de contexto usado, o que el
+último cálculo de `WT` falló).
 
 ## Requisitos
 

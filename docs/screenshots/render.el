@@ -6,7 +6,7 @@
 ;;      SHOT_OUT=docs/screenshots emacs -Q -L . -l docs/screenshots/render.el'
 ;; The sessions below are fake: no claude process is started.
 (require 'claude-manager)
-(load-theme 'modus-operandi t)
+(load-theme 'modus-vivendi t)
 (set-face-attribute 'default nil :family "DejaVu Sans Mono" :height 130)
 (setq inhibit-startup-screen t)
 (menu-bar-mode -1) (tool-bar-mode -1) (scroll-bar-mode -1)
@@ -32,14 +32,15 @@
     nil))
 (setq claude-manager-worktrees-runner-function #'shot-worktrees)
 (let ((n 0))
-  ;; (STATE TITLE DIR TAGS AGE TOOL SUBAGENTS CONTEXT)
+  ;; (STATE TITLE DIR TAGS AGE TOOL SUBAGENTS CONTEXT [LOST])
   (dolist (s '((needs-permission "Migrar la tabla de pedidos a UUID" "~/proj/tienda/api" ("tienda" "api") 42 "Bash" nil 38)
                (needs-permission "Rotar credenciales del bucket" "/ssh:build:/srv/infra" ("infra") 310 "Edit" nil 61)
                (done "Arreglar test intermitente de login" "~/proj/tienda/web" ("tienda" "web") 95 nil nil 24)
                (working "Agregar paginación al listado" "~/proj/tienda/api/.claude/worktrees/paginacion" ("tienda" "api") 18 "Agent" ("a1" "a2") 47)
-               (working "Documentar el flujo de despliegue" "/ssh:build:/srv/infra" ("infra") 260 "Read" nil 12)
+               (working "Documentar el flujo de despliegue" "/ssh:build:/srv/infra" ("infra") 260 "Read" nil 93)
                (idle "Explorar el parser de facturas" "~/proj/facturas" ("facturas") 1500 nil nil 83)
-               (dead "Revisar dependencias vulnerables" "~/proj/tienda/web" ("tienda" "web") 7200 nil nil nil)))
+               (dead "Revisar dependencias vulnerables" "~/proj/tienda/web" ("tienda" "web") 7200 nil nil nil)
+               (dead "Actualizar certificados TLS" "/ssh:build:/srv/infra" ("infra") 900 nil nil 55 lost)))
     (setq n (1+ n))
     (claude-manager-session-register
      (make-claude-manager-session
@@ -47,7 +48,8 @@
       :dir (if (string-prefix-p "/ssh:" (nth 2 s)) (nth 2 s) (expand-file-name (nth 2 s)))
       :title (nth 1 s) :tags (nth 3 s)
       :state (nth 0 s) :changed-at (- shot-now (nth 4 s)) :created (- shot-now 9000 n)
-      :tool (nth 5 s) :subagents (nth 6 s) :context (nth 7 s)))))
+      :tool (nth 5 s) :subagents (nth 6 s) :context (nth 7 s)
+      :lost-connection (and (nth 8 s) t)))))
 (claude-manager-worktrees-refresh)
 (defun shot-export (name)
   (redisplay t)
@@ -56,7 +58,7 @@
     (insert (x-export-frames nil 'png))))
 (run-at-time 1 nil
   (lambda ()
-    (set-frame-size nil 112 13)
+    (set-frame-size nil 112 14)
     (switch-to-buffer (claude-manager-panel-open))
     (delete-other-windows)
     (goto-char (point-min))

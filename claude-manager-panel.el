@@ -12,6 +12,7 @@
 (require 'subr-x)
 (require 'tabulated-list)
 (require 'claude-manager-model)
+(require 'claude-manager-faces)
 (require 'claude-manager-worktrees)
 
 (defconst claude-manager-panel-buffer-name "*claude-manager*"
@@ -81,34 +82,128 @@ Parsed by hand, so it works without `tramp-mode'."
         ((string-match-p "\\`/[A-Za-z0-9_-]+:" dir) "?")
         (t "local")))
 
+(defcustom claude-manager-panel-context-thresholds '(70 . 90)
+  "Context percentages (LOW . HIGH) from which the Ctx column is highlighted.
+From LOW it uses `claude-manager-context-high', from HIGH
+`claude-manager-context-critical'."
+  :type '(cons (integer :tag "Low") (integer :tag "High"))
+  :group 'claude-manager)
+
+(defcustom claude-manager-panel-attention-delay 300
+  "Seconds after which the Tiempo column of a waiting session is highlighted.
+It applies to the PERMISO and TERMINÓ states."
+  :type 'natnum
+  :group 'claude-manager)
+
+(defun claude-manager-panel--cell-face (column session text now)
+  "Return the face of the cell of COLUMN for SESSION showing TEXT at NOW.
+COLUMN is one of `state', `name', `tags', `elapsed', `tool', `subagents',
+`context', `wt' and `host'.  The result is a face, a list of faces or nil.
+A dead row is dimmed everywhere; then the special values `—', `…', blank and
+`?' win over the rule of the column."
+  (let ((state (claude-manager-session-state session)))
+    (cond
+     ((eq state 'dead)
+      (cond ((not (eq column 'state)) 'claude-manager-dead-row)
+            ((claude-manager-session-lost-connection session)
+             'claude-manager-state-lost-connection)
+            (t '(claude-manager-state-dead claude-manager-dead-row))))
+     ((member text '("" "—" "…")) 'claude-manager-empty)
+     ((equal text "?") 'claude-manager-unknown)
+     (t
+      (let ((waiting (memq state '(needs-permission done))))
+        (pcase column
+          ('state (pcase state
+                    ('needs-permission 'claude-manager-state-needs-permission)
+                    ('done 'claude-manager-state-done)
+                    ('working 'claude-manager-state-working)
+                    ('idle 'claude-manager-state-idle)))
+          ('name (and waiting 'claude-manager-name-attention))
+          ('tags 'claude-manager-tags)
+          ('elapsed
+           (if (and waiting
+                    (>= (- now (or (claude-manager-session-changed-at session)
+                                   now))
+                        claude-manager-panel-attention-delay))
+               'claude-manager-elapsed-overdue
+             'claude-manager-elapsed))
+          ('tool (if (eq state 'needs-permission)
+                     'claude-manager-tool-permission
+                   'claude-manager-tool))
+          ('context
+           (let ((pct (string-to-number text)))
+             (cond ((>= pct (cdr claude-manager-panel-context-thresholds))
+                    'claude-manager-context-critical)
+                   ((>= pct (car claude-manager-panel-context-thresholds))
+                    'claude-manager-context-high))))
+          ('host (if (equal text "local")
+                     'claude-manager-host-local
+                   'claude-manager-host-remote))))))))
+
+(defconst claude-manager-panel--state-help
+  '((needs-permission . "Espera tu permiso para usar una herramienta")
+    (done . "Terminó su turno y espera tu siguiente instrucción")
+    (working . "Está trabajando")
+    (idle . "En espera, sin turno en curso")
+    (dead . "La sesión terminó"))
+  "Tooltip of the Estado column for each state.")
+
+(defun claude-manager-panel--state-help (session)
+  "Return the tooltip of the Estado cell of SESSION."
+  (if (and (eq (claude-manager-session-state session) 'dead)
+           (claude-manager-session-lost-connection session))
+      "La sesión terminó porque se perdió la conexión con el host"
+    (cdr (assq (claude-manager-session-state session)
+               claude-manager-panel--state-help))))
+
+(defun claude-manager-panel--cell (column session text now)
+  "Return TEXT as the cell of COLUMN for SESSION at NOW, with face and tooltip.
+TEXT is not modified.  The WT cell of a live session already carries the faces
+and the tooltip of its parts, so it is returned as is."
+  (let ((dead (eq (claude-manager-session-state session) 'dead)))
+    (if (and (eq column 'wt) (not dead))
+        text
+      (let ((face (claude-manager-panel--cell-face column session text now))
+            (help (pcase column
+                    ('state (claude-manager-panel--state-help session))
+                    ('context (if (string-suffix-p "%" text)
+                                  (format "Contexto usado: %s" text)
+                                "Contexto usado: sin dato todavía")))))
+        (propertize (if (eq column 'wt) (substring-no-properties text) text)
+                    'face face 'help-echo help)))))
+
 (defun claude-manager-panel--entries ()
   "Return the `tabulated-list-entries' for the current registry."
   (let ((now (claude-manager-now)))
     (mapcar
      (lambda (s)
        (list (claude-manager-session-id s)
-             (vector (if (and (eq (claude-manager-session-state s) 'dead)
-                              (claude-manager-session-lost-connection s))
-                         "MUERTA (conexión)"
-                       (claude-manager-panel-state-label
-                        (claude-manager-session-state s)))
-                     (or (funcall claude-manager-panel-name-function s) "")
-                     (string-join (claude-manager-session-tags s) " ")
-                     (claude-manager-panel-format-elapsed
-                      (- now (or (claude-manager-session-changed-at s) now)))
-                     (or (and (memq (claude-manager-session-state s)
-                                    '(working needs-permission))
-                              (claude-manager-session-tool s))
-                         "")
-                     (if-let* ((n (claude-manager-session-subagents s)))
-                         (number-to-string (length n))
-                       "")
-                     (if-let* ((c (claude-manager-session-context s)))
-                         (format "%d%%" c)
-                       "—")
-                     (claude-manager-worktrees-cell s)
-                     (claude-manager-panel--host
-                      (claude-manager-session-dir s)))))
+             (vconcat
+              (cl-mapcar
+               (lambda (column text) (claude-manager-panel--cell column s text now))
+              '(state name tags elapsed tool subagents context wt host)
+              (list (if (and (eq (claude-manager-session-state s) 'dead)
+                             (claude-manager-session-lost-connection s))
+                        "MUERTA (conexión)"
+                      (claude-manager-panel-state-label
+                       (claude-manager-session-state s)))
+                    (or (funcall claude-manager-panel-name-function s) "")
+                    (string-join (claude-manager-session-tags s) " ")
+                    (claude-manager-panel-format-elapsed
+                     (- now (or (claude-manager-session-changed-at s) now)))
+                    (or (and (memq (claude-manager-session-state s)
+                                   '(working needs-permission))
+                             (claude-manager-session-tool s))
+                        "")
+                    (if-let* ((n (claude-manager-session-subagents s)))
+                        (number-to-string (length n))
+                      "")
+                    (if-let* ((c (claude-manager-session-context s)))
+                        (format "%d%%" c)
+                      "—")
+                    (claude-manager-worktrees-cell s)
+                    (claude-manager-panel--host
+                     (claude-manager-session-dir s)))))))
      (claude-manager-panel-sort (claude-manager-sessions)))))
 
 (defun claude-manager-panel--cancel-timer ()

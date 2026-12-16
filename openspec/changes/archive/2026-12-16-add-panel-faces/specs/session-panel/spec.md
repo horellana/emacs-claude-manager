@@ -27,7 +27,7 @@ La celda de estado SHALL mostrarse con un face propio por estado: PERMISO como e
 - **THEN** la celda `MUERTA (conexión)` usa el face de advertencia
 
 ### Requirement: Filas de sesiones muertas atenuadas
-Todas las celdas de una sesión MUERTA SHALL ir atenuadas, salvo la celda de estado de una MUERTA (conexión), que conserva su advertencia.
+Todas las celdas de una sesión MUERTA SHALL ir atenuadas, incluida la de estado, salvo la celda de estado de una MUERTA (conexión), que conserva su advertencia.
 
 #### Scenario: Sesión muerta
 - **GIVEN** una sesión MUERTA con tags, contexto y host remoto
@@ -55,7 +55,7 @@ En sesiones no muertas, las columnas secundarias SHALL mostrarse así: Tags y He
 #### Scenario: Cálculo de worktrees fallido
 - **GIVEN** una sesión cuyo cálculo de worktrees falló y muestra `2 625M?`
 - **WHEN** el usuario mira el panel
-- **THEN** la celda WT usa el face de advertencia
+- **THEN** la marca `?` usa el face de advertencia y el valor `2 625M` no lleva color propio
 
 #### Scenario: Sesión dentro de un worktree
 - **GIVEN** una sesión cuya celda WT es `2 625M*`
