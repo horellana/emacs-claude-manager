@@ -1,0 +1,33 @@
+# Proposal
+
+## Why
+
+El job de CI pasó de ~370 s (15-12) a ~620 s (mediana de 8 ejecuciones verdes del 16-12, peor caso 640 s), y el paso `Test` es el 93 % de eso. En la ejecución 49707407242, 39 tests suman 423 s de 595 (71 %) porque esperan el timeout real de producción (10, 14, 15, 17 s) contra procesos o relojes reales; cada feature nueva con un tope suma más de 10 s por shell. El setup (Emacs, apt, ELPA) son solo ~40 s, así que cachear no resuelve el problema.
+
+## What Changes
+
+- **Reloj y espera inyectables en `core` y `remote`**: los bucles con deadline que hoy llaman a `float-time` directamente (9 sitios) pasan a leer el reloj por `claude-manager-clock-function` (que ya existe y usan el modelo y el panel) y a esperar por una función inyectable. Los tests de la lógica de deadline corren con el reloj falso de `claude-manager-test-with-clock`, en milisegundos.
+- **Timeouts let-bindables**: los `defconst` de tiempo (`core--kill-grace`, `--agents-timeout`, `--background-stop-wait`, `remote--preflight-timeout`, `--title-timeout`, `--connect-timeout`, …) pasan a `defvar` internos, y los scripts generados (`stop-background`, limpiador del host remoto, `end-orphan`) reciben sus tiempos (`timeout 14/5/3`, la espera de 10 s, los `sleep 5`) desde esas variables en vez de números literales. Los tests de integración los corren con valores cortos.
+- **Contrato real preservado**: un test instantáneo verifica las relaciones entre los topes (p. ej. tope del script < tope de ssh; tope del resume ≤ 17 s; cotas de los specs: 10 s preflight, 15 s limpieza remota, 60 s a MUERTA). Se conserva un solo test `:slow` por contrato con los valores reales.
+- **Tests aislados para correr en paralelo**: los archivos de test dejan de cargar tests de otros archivos (los helpers compartidos se separan en módulos `*-helper.el`), y los identificadores fijos de conversación que el código busca en la tabla de procesos (`claude-manager-test-bg-claude-id` y similares) pasan a ser únicos por proceso.
+- **`make test` en paralelo**: un proceso Emacs por archivo con `make -j`, con el log unido para `check-skips`. CI sigue siendo un único job.
+- **Medición antes/después**: la línea base es la de arriba; el cambio se acepta con la mediana y el peor caso de 5 ejecuciones de CI, con el mismo número de tests (668) y los mismos 2 skips permitidos.
+
+Fuera de alcance: cachear apt o ELPA (ahorro medido ≤ 20 s), repartir en varios jobs, y correr `:slow` solo hacia `main` o en un cron.
+
+## Capabilities
+
+### New Capabilities
+
+Ninguna.
+
+### Modified Capabilities
+
+Ninguna. Los topes visibles al usuario que fijan los specs (`remote-sessions`: 10 s, 15 s, 60 s) no cambian de valor; el cambio solo los hace inyectables para los tests. El cambio declara `skip_specs: true`.
+
+## Impact
+
+- `claude-manager-core.el`, `claude-manager-remote.el`: reloj/espera inyectables, `defconst` → `defvar`, scripts parametrizados.
+- `test/`: helpers separados de los tests, IDs únicos, tests de deadline con reloj falso, tests de relaciones entre topes, retiro de esperas reales redundantes.
+- `Makefile`: objetivo de test en paralelo y log unido; `.github/workflows/ci.yml` y, si hace falta, `.github/scripts/check-skips`.
+- Sin dependencias nuevas, sin `claude` real ni claves de API.
