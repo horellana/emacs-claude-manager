@@ -4,7 +4,7 @@ Requisito previo: `speed-up-ci-tests` fusionado en `dev` (planificador inyectabl
 
 ## 1. Línea base
 
-- [ ] 1.1 Medir cuánto bloquea hoy cada operación y guardarlo en `openspec/changes/non-blocking-session-ops/baseline.md`. Operaciones: crear remoto, retomar remoto (sin nada vivo, con segundo plano, con huérfano y dentro del periodo de gracia), verificar contraseña, retomar local (con y sin segundo plano) y leer un transcript local de 2 MiB. Carga: stubs de ssh y `claude` de los tests con retrasos de 0, 2 y 5 s. Método: el tiempo que tarda en volver la llamada al comando (lo que el usuario espera sin poder escribir; un timer real no sirve porque corre durante `accept-process-output` y `sleep-for`), 5 repeticiones, mediana y peor caso, con la máquina y la versión de Emacs. Se verifica con la tabla en `baseline.md`.
+- [x] 1.1 Medir cuánto bloquea hoy cada operación y guardarlo en `openspec/changes/non-blocking-session-ops/baseline.md`. Operaciones: crear remoto, retomar remoto (sin nada vivo, con segundo plano, con huérfano y dentro del periodo de gracia), verificar contraseña, retomar local (con y sin segundo plano) y leer un transcript local de 2 MiB. Carga: stubs de ssh y `claude` de los tests con retrasos de 0, 2 y 5 s. Método: el tiempo que tarda en volver la llamada al comando (lo que el usuario espera sin poder escribir; un timer real no sirve porque corre durante `accept-process-output` y `sleep-for`), 5 repeticiones, mediana y peor caso, con la máquina y la versión de Emacs. Se verifica con la tabla en `baseline.md`.
 
 ## 2. Núcleo de operaciones (slice 1)
 
