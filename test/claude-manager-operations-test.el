@@ -157,6 +157,13 @@ FIXTURE (default background-pretty) is what the fake remote lists."
                 (lambda (&rest _) (push 'completing-read claude-manager-operations-test--prompted) nil)))
        ,@body)))
 
+(defun claude-manager-operations-test--should-one-launch ()
+  "Wait for the launch record of the stub, then check that it stays one.
+The stub writes its record some tens of ms after it starts."
+  (claude-manager-remote-core-test-wait-launches 1 5)
+  (claude-manager-test-settle 0.15)
+  (should (= 1 (length (claude-manager-remote-test-launch-calls)))))
+
 (defun claude-manager-operations-test--press (key id)
   "Press KEY (R, k, x, r or t) on the panel row of session ID."
   (claude-manager-remote-core-test-command-on-row
@@ -230,7 +237,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
       (should (claude-manager-test-wait-until
                (lambda () (null (claude-manager-test-live-helper-processes))) 5))
       (claude-manager-test-settle 0.2)
-      (should (= 1 (length (claude-manager-remote-test-launch-calls)))))))
+      (claude-manager-operations-test--should-one-launch))))
 
 ;;; T10-T11 one operation per session
 
@@ -251,7 +258,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
         (claude-manager-test-settle 0.2)
         (should (null second))
         (should (= 1 (length (claude-manager-operations-test--preflights))))
-        (should (= 1 (length (claude-manager-remote-test-launch-calls))))))))
+        (claude-manager-operations-test--should-one-launch)))))
 
 (ert-deftest claude-manager-pressing-r-on-a-row-that-is-resuming-is-refused-without-a-second-preflight ()
   "T11: R on a RETOMANDO row (not paused) is refused; one preflight in all."
@@ -270,7 +277,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
                       (member claude-manager-operations-test--busy messages))))
         (should (eq 'ok (car (claude-manager-test-await-handle h))))
         (should (= 1 (length (claude-manager-operations-test--preflights))))
-        (should (= 1 (length (claude-manager-remote-test-launch-calls))))))))
+        (claude-manager-operations-test--should-one-launch)))))
 
 ;;; T12-T14, T29, T31 cancelling
 
@@ -338,7 +345,7 @@ Asserts what T12 asserts about the key itself: no question was asked."
       (should (equal '(cancelled) (claude-manager-operations-test--status h1)))
       (should (= 1 (length (claude-manager-remote-core-test-wait-launches 1))))
       (claude-manager-test-settle 0.2)
-      (should (= 1 (length (claude-manager-remote-test-launch-calls)))))))
+      (claude-manager-operations-test--should-one-launch))))
 
 (ert-deftest claude-manager-cancelling-one-resume-leaves-another-session-to-finish ()
   "T29: two sessions resume together; k on A; B ends ok; one launch."
@@ -360,7 +367,7 @@ Asserts what T12 asserts about the key itself: no question was asked."
         (should (equal '(ok) (progn (claude-manager-test-await-handle hb)
                                     (claude-manager-operations-test--status hb))))
         (claude-manager-test-settle 0.3)
-        (should (= 1 (length (claude-manager-remote-test-launch-calls))))
+        (claude-manager-operations-test--should-one-launch)
         (should (eq 'dead (claude-manager-operations-test--state a)))
         (should (equal "MUERTA" (claude-manager-operations-test--label a)))
         (should (equal "ESPERA" (claude-manager-operations-test--label b)))))))
@@ -502,6 +509,8 @@ a form giving the error text, with DIR and HOST bound."
           :claude-session-id (and (nth 2 spec) (nth 0 spec))
           :state 'dead :changed-at 900.0)))
       (claude-manager-panel-refresh)
+      (claude-manager-remote-core-test-wait-launches 1 5)
+      (claude-manager-test-settle 0.15)
       (let ((calls (length (claude-manager-remote-test-calls)))
             (processes (process-list)))
         (cl-flet ((early (type text-regexp thunk)
@@ -588,7 +597,7 @@ a form giving the error text, with DIR and HOST bound."
         (should (equal (list (list "stop" claude-manager-test-bg-short-id))
                        (claude-manager-operations-test--stop-calls)))
         (should (= 1 (length (claude-manager-operations-test--preflights))))
-        (should (= 1 (length (claude-manager-remote-test-launch-calls))))
+        (claude-manager-operations-test--should-one-launch)
         (should (equal "ESPERA" (claude-manager-operations-test--label id)))))))
 
 (ert-deftest claude-manager-r-and-no-ends-the-resume-with-the-old-refusal-text ()
@@ -690,7 +699,7 @@ a form giving the error text, with DIR and HOST bound."
           (claude-manager-operations-test--press "R" id))
         (should (equal '(ok) (progn (claude-manager-test-await-handle h)
                                     (claude-manager-operations-test--status h))))
-        (should (= 1 (length (claude-manager-remote-test-launch-calls))))))))
+        (claude-manager-operations-test--should-one-launch)))))
 
 (ert-deftest claude-manager-c-g-in-the-question-keeps-the-pause-with-a-fresh-expiry ()
   "T25: after a quit the row is still CONFIRMAR, its expiry counts from the quit, and a second R answers."
@@ -731,7 +740,7 @@ a form giving the error text, with DIR and HOST bound."
         (should (null claude-manager-remote-core-test--confirm-prompts)))
       (should (equal (list (list "stop" claude-manager-test-bg-short-id))
                      (claude-manager-operations-test--stop-calls)))
-      (should (= 1 (length (claude-manager-remote-test-launch-calls)))))))
+      (claude-manager-operations-test--should-one-launch))))
 
 (ert-deftest claude-manager-the-option-nil-refuses-without-pausing-or-asking ()
   "T26: option nil: no pause, no prompt, declined with the refusal text, nothing stopped."
@@ -800,6 +809,7 @@ a form giving the error text, with DIR and HOST bound."
   "T30: ok at once; the session dies."
   :tags '(:integration)
   (claude-manager-operations-test-with
+    (claude-manager-remote-core-test-boot)
     (let* ((s (claude-manager-remote-core-test-create "proj"))
            (id (claude-manager-session-id s))
            (calls nil))
