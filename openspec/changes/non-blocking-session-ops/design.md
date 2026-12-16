@@ -91,7 +91,7 @@ Un helper `claude-manager-test-await (FORM)` ejecuta la operación con un CALLBA
 
 `claude-manager-remote-core-test-with` corre hoy sobre timers reales, porque el `remote--run` síncrono esperaría para siempre un timeout falso. Esa excepción se quita en el slice 4, junto con `remote--run`.
 
-Un test de "Emacs sigue respondiendo" programa un timer real de 0,1 s, retoma una sesión cuyo stub tarda 1 s y comprueba que el timer se disparó antes de que terminara la operación.
+Un test de "Emacs sigue respondiendo" retoma una sesión cuyo stub tarda 1 s y comprueba que la llamada vuelve en menos de 50 ms y que la operación termina después, por el CALLBACK. No sirve comprobar que un timer real se dispara durante la operación: Emacs ejecuta timers dentro de `accept-process-output` y de `sleep-for` (comprobado en Emacs 31.1), así que ese test también pasaría con el código síncrono, que no lee el teclado mientras espera. Lo que bloquea al usuario es el tiempo que el comando tarda en devolver el control al bucle de comandos, y eso es lo que se mide.
 
 ### D9. Specs
 
