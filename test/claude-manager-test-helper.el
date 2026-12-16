@@ -251,22 +251,112 @@ The targets are what `executable-find' returns now.  Return DIR."
       (make-symbolic-link found (expand-file-name name dir))))
   dir)
 
-(defmacro claude-manager-test-with-clock (time &rest body)
-  "Run BODY with `claude-manager-clock-function' fixed at TIME (a float).
-Inside BODY, (claude-manager-test-set-clock X) moves the clock."
-  (declare (indent 1))
-  `(let* ((claude-manager-test--now ,time)
-          (claude-manager-clock-function (lambda () claude-manager-test--now)))
-     ,@body))
+;;; Fake clock and fake timer queue
+;;
+;; `claude-manager-test-with-clock' installs a queue of fake timers as
+;; `claude-manager-run-at-time-function'.  A fake timer is a closure answering
+;; `pending' and `cancel' (the protocol of `claude-manager-timer-pending-p' and
+;; `claude-manager-cancel-timer').  The queue is only touched from the test's
+;; own thread, so it needs no locking.
 
 (defvar claude-manager-test--now 0.0)
 
+(cl-defstruct (claude-manager-test--queue (:constructor claude-manager-test--make-queue))
+  "Fake timers of one `claude-manager-test-with-clock' scope."
+  (entries nil) (seq 0) (live t))
+
+(defvar claude-manager-test--queue nil
+  "The fake timer queue of the enclosing `claude-manager-test-with-clock'.")
+
+(defun claude-manager-test--fake-run-at-time (secs _repeat fn &rest args)
+  "Schedule FN with ARGS on the fake queue, SECS after the fake clock."
+  (let* ((queue claude-manager-test--queue)
+         (entry (list (+ claude-manager-test--now (max 0 secs))
+                      (cl-incf (claude-manager-test--queue-seq queue))
+                      fn args)))
+    (setf (claude-manager-test--queue-entries queue)
+          (append (claude-manager-test--queue-entries queue) (list entry)))
+    (lambda (op)
+      (let ((present (and (claude-manager-test--queue-live queue)
+                          (memq entry (claude-manager-test--queue-entries queue)))))
+        (pcase op
+          ('pending (and present t))
+          ('cancel (when present
+                     (setf (claude-manager-test--queue-entries queue)
+                           (delq entry (claude-manager-test--queue-entries queue))))))))))
+
+(defmacro claude-manager-test-with-clock (time &rest body)
+  "Run BODY with `claude-manager-clock-function' fixed at TIME (a float).
+Inside BODY, (claude-manager-test-set-clock X) moves the clock and
+`claude-manager-run-at' schedules on a fake timer queue, discarded on exit;
+`claude-manager-test-advance-clock' fires the due timers."
+  (declare (indent 1))
+  `(let* ((claude-manager-test--now ,time)
+          (claude-manager-clock-function (lambda () claude-manager-test--now))
+          (claude-manager-test--queue (claude-manager-test--make-queue))
+          (claude-manager-run-at-time-function
+           #'claude-manager-test--fake-run-at-time))
+     (unwind-protect (progn ,@body)
+       (setf (claude-manager-test--queue-live claude-manager-test--queue) nil
+             (claude-manager-test--queue-entries claude-manager-test--queue) nil))))
+
+(defmacro claude-manager-test-with-real-timers (&rest body)
+  "Run BODY, inside `claude-manager-test-with-clock', scheduling real timers.
+The fake clock is unchanged."
+  (declare (indent 0))
+  `(let ((claude-manager-run-at-time-function #'run-at-time))
+     ,@body))
+
 (defun claude-manager-test-set-clock (time)
-  "Set the fixed test clock to TIME."
+  "Set the fixed test clock to TIME.  Fires no timer."
   (setq claude-manager-test--now time))
 
+(defun claude-manager-test--fire (entry)
+  "Remove fake timer ENTRY from the queue and run it, reporting errors."
+  (let ((queue claude-manager-test--queue))
+    (setf (claude-manager-test--queue-entries queue)
+          (delq entry (claude-manager-test--queue-entries queue)))
+    (condition-case err
+        (apply (nth 2 entry) (nth 3 entry))
+      (error (message "Error running fake timer: %S" err)))))
+
+(defun claude-manager-test--sorted-entries ()
+  "Pending fake timers ordered by due time, then by scheduling order."
+  (and claude-manager-test--queue
+       (sort (copy-sequence (claude-manager-test--queue-entries
+                             claude-manager-test--queue))
+             (lambda (a b) (or (< (car a) (car b))
+                               (and (= (car a) (car b)) (< (cadr a) (cadr b))))))))
+
+(defun claude-manager-test-fake-timers ()
+  "Pending fake timers as a list of (DUE FN . ARGS), in firing order."
+  (mapcar (lambda (e) (cons (car e) (cons (nth 2 e) (nth 3 e))))
+          (claude-manager-test--sorted-entries)))
+
+(defun claude-manager-test-advance-clock (secs)
+  "Move the fake clock SECS forward, firing the fake timers due on the way.
+Timers fire in due order; inside one, `claude-manager-now' is its due time."
+  (when (< secs 0) (error "Cannot move the fake clock back: %s" secs))
+  (let ((target (+ claude-manager-test--now secs))
+        entry)
+    (while (and (setq entry (car (claude-manager-test--sorted-entries)))
+                (<= (car entry) target))
+      (setq claude-manager-test--now (max claude-manager-test--now (car entry)))
+      (claude-manager-test--fire entry))
+    (setq claude-manager-test--now target)))
+
+(defun claude-manager-test--run-due-fake-timers ()
+  "Fire one round of the fake timers due now, without moving the clock."
+  (dolist (entry (cl-remove-if (lambda (e) (> (car e) claude-manager-test--now))
+                               (claude-manager-test--sorted-entries)))
+    (when (memq entry (claude-manager-test--queue-entries
+                       claude-manager-test--queue))
+      (claude-manager-test--fire entry))))
+
 (defun claude-manager-test-run-timers ()
-  "Run every pending timer that is due (batch never fires them by itself)."
+  "Run every pending timer that is due (batch never fires them by itself).
+Includes one round of the due fake timers; the clock does not move."
+  (claude-manager-test--run-due-fake-timers)
   (dolist (tm (copy-sequence timer-list))
     (when (and (memq tm timer-list)
                (not (time-less-p nil (timer--time tm))))
@@ -289,6 +379,7 @@ Return PRED's last value."
   (let ((deadline (+ (float-time) (or timeout 5)))
         (val (funcall pred)))
     (while (and (not val) (< (float-time) deadline))
+      (claude-manager-test--run-due-fake-timers)
       (accept-process-output nil 0.02)
       (setq val (funcall pred)))
     val))
@@ -302,6 +393,7 @@ Return PRED's last value."
   "Let process output and sentinels run for SECONDS (default 0.3)."
   (let ((deadline (+ (float-time) (or seconds 0.3))))
     (while (< (float-time) deadline)
+      (claude-manager-test--run-due-fake-timers)
       (accept-process-output nil 0.02))))
 
 (defun claude-manager-test-fixture (name &optional session-id)
