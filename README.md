@@ -32,6 +32,52 @@ El panel ordena las filas de más a menos urgente:
 En una sesión remota, `MUERTA (conexión)` indica que murió por una conexión
 SSH perdida y no porque Claude saliera (ver [Sesiones remotas](#sesiones-remotas)).
 
+### Operaciones en curso
+
+Crear, retomar y terminar una sesión remota no bloquean Emacs: el comando
+vuelve al instante y la fila muestra el paso de la operación en lugar del
+estado.
+
+| Paso         | Significado                                                              |
+|--------------|--------------------------------------------------------------------------|
+| `INICIANDO`  | Se está creando la sesión.                                               |
+| `RETOMANDO`  | Se está retomando la conversación.                                       |
+| `DETENIENDO` | Al retomar, se detiene la sesión en segundo plano o el proceso huérfano, ya confirmado. |
+| `CONFIRMAR`  | La operación está en pausa esperando tu respuesta (ver abajo).           |
+
+El paso no es un estado y no se guarda en el registro: si Emacs se cierra a
+mitad de una operación, la sesión sigue `MUERTA` y se puede retomar. Al crear,
+la fila aparece al instante y desaparece si la creación falla.
+
+Una operación en pausa se muestra en `CONFIRMAR` y su fila sube junto a
+`PERMISO`. Se pausa cuando hace falta tu decisión: una conversación viva en una
+sesión en segundo plano, un proceso huérfano en el host remoto o el llavero de
+macOS bloqueado sin contraseña recordada. El minibuffer nunca se abre solo, para
+no quitarte el foco mientras escribes en otro buffer: un mensaje en el área de
+eco dice qué se pregunta (`«NOMBRE»: PREGUNTA Pulsa R en el panel para responder
+o k para cancelar.`).
+
+- `R` sobre la fila hace la pregunta y la operación sigue con tu respuesta.
+- `k` la cancela con el mismo mensaje de rechazo que si respondieras que no.
+- Si no respondes, la pausa caduca a los 300 s y la operación se cancela con
+  `La confirmación caducó; no se retomó la sesión`. El plazo es interno
+  (`claude-manager-core--confirm-timeout`), no una opción de usuario.
+- Con `claude-manager-resume-stop-running` en `t` o `nil` no hay pausa: se decide
+  sin preguntar (ver [Persistencia y retomar](#persistencia-y-retomar)).
+
+Solo hay una operación por sesión. Con una en curso, `R`, `x`, `r` y `t` sobre
+la fila se rechazan con `Ya hay una operación en curso en esta sesión`
+(`R` sobre una fila en `CONFIRMAR` es la excepción: responde la pausa). `k`
+cancela la operación sin pedir confirmación (`Operación cancelada`); sobre una
+sesión viva sin operación sigue pidiéndola. `RET` abre el buffer como siempre.
+
+Un error que llega después de que el comando volvió se muestra en el área de eco
+y queda en el tooltip del estado de la fila hasta la siguiente operación sobre
+ella.
+
+Por ahora solo las operaciones remotas son asíncronas; retomar una sesión local
+sigue esperando a `claude agents`.
+
 Cada fila muestra estado, nombre, tags, el tiempo desde el último cambio de
 estado (`10s`, `5m`, `2h`, `3d`) y las columnas de [Columnas](#columnas). Pasar
 a ver el buffer de una sesión en `TERMINÓ` la deja en `ESPERA`.
@@ -278,9 +324,9 @@ además de `:program`.
 | `c`   | Crear una sesión en un directorio que eliges                            |
 | `r`   | Renombrar (texto vacío borra el nombre manual)                          |
 | `t`   | Editar los tags                                                         |
-| `k`   | Terminar el proceso (pide confirmación)                                 |
+| `k`   | Terminar el proceso (pide confirmación) o cancelar la operación en curso |
 | `x`   | Olvidar una sesión muerta (pide confirmación)                           |
-| `R`   | Retomar una sesión muerta                                               |
+| `R`   | Retomar una sesión muerta, o responder una fila en `CONFIRMAR`          |
 | `g`   | Refrescar                                                               |
 | `n` / `p` | Fila siguiente / anterior                                           |
 | `?`   | Menú con todos los comandos                                             |
@@ -398,18 +444,21 @@ terminfo de `eat`. Se cambia con `claude-manager-remote-term`.
 ### Comprobación previa
 
 Antes de crear o retomar una sesión remota se hace una sola llamada `ssh`
-síncrona, con un tope de 10 s, que comprueba que el host responde, que el
+asíncrona, con un tope de 10 s, que comprueba que el host responde, que el
 directorio existe, que están los programas de arriba y que `claude` tiene la
 sesión iniciada. Si algo falla, el error nombra el host y lo que falta, y no se
-lanza nada ni se añade ninguna fila. Mientras dura, Emacs espera; abrir el
-panel, cargar el registro y recibir eventos nunca tocan la red.
+lanza nada y no queda ninguna fila nueva. Mientras dura, Emacs sigue libre y la
+fila muestra el paso de la operación (ver
+[Operaciones en curso](#operaciones-en-curso)); abrir el panel, cargar el
+registro y recibir eventos nunca tocan la red.
 
 ### Llavero de macOS
 
 En macOS, `claude` guarda sus credenciales en el llavero, que por SSH puede
 estar bloqueado. Si el Mac tiene una sesión gráfica abierta, el llavero ya está
 desbloqueado y no se pide nada. Si no (por ejemplo, tras reiniciar sin entrar
-en el escritorio), Emacs pide en el minibuffer la contraseña de inicio de
+en el escritorio), la operación se pausa en `CONFIRMAR`; con `R` sobre la fila
+Emacs pide en el minibuffer la contraseña de inicio de
 sesión del Mac, sin mostrarla, y la comprueba antes de lanzar nada: si es
 incorrecta, hay un error que nombra el host y no se crea la sesión. Solo se
 guarda en memoria si `password-cache` no es nil, y entonces durante
@@ -434,7 +483,7 @@ Con `k` se termina la sesión; el proceso remoto y su socket desaparecen en unos
 segundos. Si retomas con `R` justo después de `k`, el proceso remoto puede
 tardar en terminar: durante unos 12 s tras la `k`, `R` vuelve a comprobar el
 host una vez por segundo antes de preguntar si terminar la conversación que
-siga activa, y Emacs espera mientras tanto.
+siga activa; mientras tanto la fila muestra `RETOMANDO` y Emacs sigue libre.
 
 ### Seguridad
 
