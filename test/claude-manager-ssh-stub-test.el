@@ -644,6 +644,15 @@ Everything its clients send accumulates in the property `got' of the server."
 
 ;;; T39 the delay option (non-blocking-session-ops)
 
+(defun claude-manager-ssh-stub-test--catches-term-p (pid)
+  "Non-nil if process PID has a handler for SIGTERM (Linux: SigCgt of /proc)."
+  (let ((status (claude-manager-remote-test--read-file
+                 (format "/proc/%d/status" pid))))
+    (and status
+         (string-match "^SigCgt:[ \t]*\\([0-9a-fA-F]+\\)" status)
+         ;; SIGTERM is signal 15: bit 14 of the mask.
+         (/= 0 (logand #x4000 (string-to-number (match-string 1 status) 16))))))
+
 (ert-deftest claude-manager-ssh-stub-delay-answers-normally-after-the-delay-and-dies-with-its-group ()
   "T39: $HOME/.ssh-stub-delay holds N seconds: the stub waits, then answers as usual; TERM ends it at once and a KILL to its group leaves nothing running."
   :tags '(:integration)
@@ -686,7 +695,11 @@ Everything its clients send accumulates in the property `got' of the server."
                           '("touch ran"))))
            (pid (process-id proc))
            (t0 (float-time)))
-      (claude-manager-test-settle 0.3)
+      ;; TERM before the stub installs its trap kills it with the signal (exit
+      ;; 15, not 255): wait until the kernel lists TERM as caught.
+      (should (claude-manager-test-wait-until
+               (lambda () (claude-manager-ssh-stub-test--catches-term-p pid))
+               10))
       (should (process-live-p proc))
       (signal-process pid 'SIGTERM)
       (should (claude-manager-test-wait-for-process proc 3))
