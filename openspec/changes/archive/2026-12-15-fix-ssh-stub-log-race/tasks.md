@@ -13,7 +13,7 @@
 
 ## 2. Integración
 
-- [ ] 2.1 PR hacia `dev` con `test (31.1)` en verde; después, PR de `dev` a `main`.
+- [x] 2.1 PR hacia `dev` con `test (31.1)` en verde; después, PR de `dev` a `main`.
 
 ## Workflow follow-up
 
