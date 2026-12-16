@@ -43,7 +43,7 @@ jobs:
       - name: Check required tools
         run: |
           missing=()
-          for tool in emacs emacsclient jq nc ssh script perl base64 timeout make grep sed ps; do
+          for tool in emacs emacsclient jq nc ssh script perl base64 timeout make grep sed ps git du dash bash; do
             command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
           done
           if [ "${#missing[@]}" -gt 0 ]; then

@@ -12,6 +12,7 @@
 (require 'subr-x)
 (require 'tabulated-list)
 (require 'claude-manager-model)
+(require 'claude-manager-worktrees)
 
 (defconst claude-manager-panel-buffer-name "*claude-manager*"
   "Name of the panel buffer.")
@@ -105,6 +106,7 @@ Parsed by hand, so it works without `tramp-mode'."
                      (if-let* ((c (claude-manager-session-context s)))
                          (format "%d%%" c)
                        "—")
+                     (claude-manager-worktrees-cell s)
                      (claude-manager-panel--host
                       (claude-manager-session-dir s)))))
      (claude-manager-panel-sort (claude-manager-sessions)))))
@@ -145,7 +147,7 @@ Parsed by hand, so it works without `tramp-mode'."
   (setq tabulated-list-format [("Estado" 12 nil) ("Nombre" 30 nil)
                                ("Tags" 20 nil) ("Tiempo" 6 nil)
                                ("Herr." 10 nil) ("Sub" 3 nil) ("Ctx" 4 nil)
-                               ("Host" 10 nil)]
+                               ("WT" 8 nil) ("Host" 10 nil)]
         tabulated-list-padding 1
         tabulated-list-sort-key nil
         tabulated-list-entries #'claude-manager-panel--entries)

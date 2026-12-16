@@ -16,6 +16,7 @@
 (require 'claude-manager-host)
 (require 'claude-manager-naming)
 (require 'claude-manager-panel)
+(require 'claude-manager-worktrees)
 (require 'claude-manager-core)
 
 (defun claude-manager--read-directory ()
@@ -58,8 +59,9 @@ by `claude-manager-create' (locally, or by the remote preflight)."
   (pop-to-buffer-same-window (claude-manager-panel-open)))
 
 (defun claude-manager-refresh ()
-  "Redraw the panel."
+  "Redraw the panel and recompute the worktrees of the live sessions."
   (interactive)
+  (claude-manager-worktrees-refresh)
   (claude-manager-panel-refresh))
 
 (defun claude-manager-visit ()
