@@ -945,14 +945,133 @@ error or nil.  Whatever can be detected at once signals a `user-error'."
       (claude-manager-events-schedule-redraw)
       session)))
 
-(defun claude-manager-core--end-local-background (claude-id)
-  "Stop the local background session of CLAUDE-ID, if the user agrees.
-Do nothing when the conversation does not run in background."
+(defun claude-manager-core--run-local-async (argv timeout callback)
+  "Run the program ARGV in the background, with no stdin and stderr dropped.
+Return the process at once; it is the only one started.  CALLBACK is called
+exactly once with (EXIT STDOUT), EXIT being nil when the call took more than
+TIMEOUT seconds and was killed, with its children.  Calling the function in the
+process property `claude-manager-abort' ends the call at once, as a timeout
+does."
+  (let* ((out (generate-new-buffer " *claude-manager-local*"))
+         (done nil) (timer nil) (proc nil))
+    (cl-labels
+        ((finish (exit)
+           (unless done
+             (setq done t)
+             (claude-manager-cancel-timer timer)
+             (let ((stdout (with-current-buffer out (buffer-string))))
+               (claude-manager-remote--kill-group proc)
+               (kill-buffer out)
+               (funcall callback exit stdout)))))
+      (condition-case failure
+          (setq proc (make-process
+                      :name "claude-manager-local"
+                      :buffer out
+                      :command (append (list "sh" "-c" "exec \"$@\" 2>/dev/null </dev/null" "sh")
+                              argv)
+                      :connection-type 'pipe :noquery t
+                      :coding 'utf-8
+                      :sentinel (lambda (p _event)
+                                  (unless (process-live-p p)
+                                    (finish (process-exit-status p))))))
+        (error (kill-buffer out) (signal (car failure) (cdr failure))))
+      (process-put proc 'claude-manager-abort (lambda () (finish nil)))
+      (setq timer (claude-manager-run-at timeout (lambda () (finish nil))))
+      proc)))
+
+(defun claude-manager-core--op-local-call (op claude args then)
+  "Run CLAUDE with ARGS in the background as a step of OP, capped.
+The call ends at `claude-manager-core--agents-timeout' seconds.  THEN is called
+with the exit status (nil if it was killed at the cap) and the stdout, as a step
+of OP; it does nothing if OP is no longer current."
+  (setf (claude-manager-op-process op)
+        (claude-manager-core--run-local-async
+         (cons claude args) claude-manager-core--agents-timeout
+         (lambda (exit stdout)
+           (setf (claude-manager-op-process op) nil)
+           (claude-manager-core--op-run
+            op (lambda () (funcall then exit stdout)))))))
+
+(defun claude-manager-core--await-local-gone (op claude short-id claude-id deadline then)
+  "Poll `agents' of CLAUDE for OP until CLAUDE-ID is no longer in background.
+SHORT-ID is the one being stopped.
+Call THEN once it is gone.  One query at a time, a poll interval apart on the
+injected clock; a failed or unreadable query counts as still running.  OP ends
+with an error when DEADLINE passes, the short id being in the text."
+  (claude-manager-core--op-local-call
+   op claude '("agents" "--json")
+   (lambda (exit stdout)
+     (cond
+      ((and (eql exit 0)
+            (ignore-errors (vectorp (json-parse-string stdout)))
+            (not (claude-manager-remote--background-id stdout claude-id)))
+       (funcall then))
+      ((>= (claude-manager-now) deadline)
+       (claude-manager-core--op-finish
+        op 'error
+        (format "No se pudo detener la sesión en segundo plano %s"
+                short-id)))
+      (t (setf (claude-manager-op-timer op)
+               (claude-manager-run-at
+                claude-manager-core--background-poll
+                (lambda ()
+                  (setf (claude-manager-op-timer op) nil)
+                  (claude-manager-core--op-run
+                   op (lambda ()
+                        (claude-manager-core--await-local-gone
+                         op claude short-id claude-id deadline then)))))))))))
+
+(defun claude-manager-core--stop-local-async (op claude short-id claude-id then)
+  "Stop the background session SHORT-ID of CLAUDE-ID with CLAUDE for OP.
+Call THEN once it is gone."
+  (claude-manager-core--op-set-step op 'stopping)
+  (claude-manager-core--op-local-call
+   op claude (list "stop" short-id)
+   (lambda (_exit _stdout)
+     (claude-manager-core--await-local-gone
+      op claude short-id claude-id
+      (+ (claude-manager-now) claude-manager-core--background-stop-wait)
+      then))))
+
+(defun claude-manager-core--resume-local-launch (op claude-id)
+  "Relaunch the local session of OP, continuing conversation CLAUDE-ID."
+  (let ((session (claude-manager-op-session op)))
+    (claude-manager-core--op-set-step op 'resuming)
+    (claude-manager-core--launch
+     session (claude-manager-hooks-programs)
+     (list "--resume" claude-id)
+     (and (claude-manager-core--manual-name-p session)
+          (list "--name" (claude-manager-session-name session))))
+    (setf (claude-manager-session-lost-connection session) nil)
+    (claude-manager-events-apply session (list :name 'resume))
+    (claude-manager-core--op-finish op 'ok)))
+
+(defun claude-manager-core--resume-local (session claude-id callback)
+  "Relaunch the local SESSION, continuing conversation CLAUDE-ID; return at once.
+A background session of the conversation is stopped first, if the user agrees.
+CALLBACK is that of the caller."
   (let* ((claude (plist-get (claude-manager-hooks-programs) :claude))
-         (short-id (claude-manager-core--local-background claude claude-id)))
-    (when short-id
-      (claude-manager-core--confirm-background short-id nil)
-      (claude-manager-core--stop-local-background claude short-id claude-id))))
+         (op (claude-manager-core--op-begin session 'resume 'resuming callback)))
+    (claude-manager-core--op-start
+     op (lambda ()
+          (claude-manager-core--op-local-call
+           op claude '("agents" "--json")
+           (lambda (exit stdout)
+             (let ((short-id (and (eql exit 0)
+                                  (claude-manager-remote--background-id
+                                   stdout claude-id))))
+               (if (not short-id)
+                   (claude-manager-core--resume-local-launch op claude-id)
+                 (pcase-let ((`(,question . ,decline)
+                              (claude-manager-core--background-texts short-id nil)))
+                   (claude-manager-core--op-ask
+                    op question decline
+                    (lambda ()
+                      (claude-manager-core--stop-local-async
+                       op claude short-id claude-id
+                       (lambda ()
+                         (claude-manager-core--resume-local-launch
+                          op claude-id))))))))))))))
 
 (defun claude-manager-resume (id &optional callback)
   "Relaunch the dead session with ID, continuing its conversation.
@@ -971,15 +1090,7 @@ in `claude-manager-create'.  Whatever can be detected at once signals a
         (claude-manager-core--resume-remote session claude-id callback)
       (unless (file-directory-p (or (claude-manager-session-dir session) ""))
         (error "Directory no longer exists: %s" (claude-manager-session-dir session)))
-      (claude-manager-core--end-local-background claude-id)
-      (claude-manager-core--launch
-       session (claude-manager-hooks-programs)
-       (list "--resume" claude-id)
-       (and (claude-manager-core--manual-name-p session)
-            (list "--name" (claude-manager-session-name session))))
-      (setf (claude-manager-session-lost-connection session) nil)
-      (claude-manager-events-apply session (list :name 'resume))
-      (when callback (funcall callback 'ok session nil)))
+      (claude-manager-core--resume-local session claude-id callback))
     session))
 
 (defun claude-manager-kill (id &optional callback)
