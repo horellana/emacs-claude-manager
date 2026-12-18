@@ -136,6 +136,7 @@ Respuestas a las preguntas abiertas del plan de tests, aprobadas por el usuario 
    - Rechazo: "Ya hay una operación en curso en esta sesión".
    - Pausa: "«NOMBRE»: PREGUNTA Pulsa R en el panel para responder o k para cancelar.". NOMBRE es el nombre efectivo de la sesión y PREGUNTA el texto de la pregunta que se hará.
    - Cancelación y caducidad: los de la tabla del punto 3.
+   - `k` sobre la pausa del llavero: `declined` con "No se desbloqueó el llavero de HOST" (HOST es el host remoto). Esa pausa no tenía texto de rechazo previo; aprobado por el usuario el 2026-12-18.
 
 Los stubs de test ganan una opción de retraso (`test/bin/ssh-stub` y `claude-agents-stub`), y cada test existente se migra en el slice cuyo cambio lo rompe: cada slice deja la suite en verde.
 
