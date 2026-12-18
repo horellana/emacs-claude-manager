@@ -59,4 +59,55 @@ Medido el 2026-12-16 sobre `dev` (a157d9f), antes de cualquier cambio de este ch
 
 ## Resultados (después)
 
-Pendiente (tarea 5.3).
+Medido el 2026-12-18 sobre `feat/non-blocking-session-ops` (9a0cc84), con el mismo método y el mismo entorno, salvo que el bench corre con `nice -n 20` y ya no responde en línea: pasa un CALLBACK y, cuando la operación pausa en CONFIRMAR, cronometra también la pulsación de `R` (filas «, R»). Comando: el de la cabecera de `test/claude-manager-blocking-bench-test.el`.
+
+«Vuelta» es lo que bloquea Emacs (mediana y peor, en segundos). «Hasta el callback» es la mediana del tiempo hasta que la operación termina; Emacs responde durante todo ese tiempo y no se compara con el criterio.
+
+| Operación | Retraso | Vuelta, mediana (s) | Vuelta, peor (s) | Hasta el callback, mediana (s) |
+|---|---|---|---|---|
+| crear remoto | 0 | 0.002 | 0.007 | 0.21 |
+| crear remoto | 2 | 0.002 | 0.005 | 2.20 |
+| crear remoto | 5 | 0.002 | 0.005 | 5.21 |
+| crear remoto, llavero bloqueado | 0 | 0.001 | 0.002 | 0.35 |
+| crear remoto, llavero bloqueado, R | 0 | 0.001 | 0.001 | - |
+| crear remoto, llavero bloqueado | 2 | 0.002 | 0.002 | 4.45 |
+| crear remoto, llavero bloqueado, R | 2 | 0.001 | 0.001 | - |
+| crear remoto, llavero bloqueado | 5 | 0.002 | 0.002 | 10.47 |
+| crear remoto, llavero bloqueado, R | 5 | 0.001 | 0.001 | - |
+| retomar remoto, nada vivo | 0 | 0.001 | 0.003 | 0.19 |
+| retomar remoto, nada vivo | 2 | 0.001 | 0.001 | 2.21 |
+| retomar remoto, nada vivo | 5 | 0.002 | 0.003 | 5.22 |
+| retomar remoto, segundo plano | 0 | 0.001 | 0.002 | 0.39 |
+| retomar remoto, segundo plano, R | 0 | 0.001 | 0.001 | - |
+| retomar remoto, segundo plano | 2 | 0.001 | 0.002 | 4.46 |
+| retomar remoto, segundo plano, R | 2 | 0.001 | 0.002 | - |
+| retomar remoto, segundo plano | 5 | 0.002 | 0.002 | 10.46 |
+| retomar remoto, segundo plano, R | 5 | 0.001 | 0.001 | - |
+| retomar remoto, huérfano | 0 | 0.001 | 0.002 | 0.56 |
+| retomar remoto, huérfano, R | 0 | 0.001 | 0.001 | - |
+| retomar remoto, huérfano | 2 | 0.001 | 0.002 | 4.58 |
+| retomar remoto, huérfano, R | 2 | 0.001 | 0.001 | - |
+| retomar remoto, huérfano | 5 | 0.001 | 0.002 | 10.58 |
+| retomar remoto, huérfano, R | 5 | 0.001 | 0.001 | - |
+| retomar remoto, en la gracia | 0 | 0.002 | 0.004 | 12.82 |
+| retomar remoto, en la gracia, R | 0 | 0.001 | 0.006 | - |
+| retomar remoto, en la gracia | 2 | 0.002 | 0.006 | 17.54 |
+| retomar remoto, en la gracia, R | 2 | 0.001 | 0.001 | - |
+| retomar remoto, en la gracia | 5 | 0.001 | 0.002 | 23.06 |
+| retomar remoto, en la gracia, R | 5 | 0.001 | 0.001 | - |
+| retomar local, nada vivo | 0 | 0.001 | 0.001 | 0.03 |
+| retomar local, nada vivo | 2 | 0.001 | 0.002 | 2.03 |
+| retomar local, nada vivo | 5 | 0.002 | 0.002 | 5.00 |
+| retomar local, segundo plano | 0 | 0.001 | 0.001 | 0.09 |
+| retomar local, segundo plano, R | 0 | 0.001 | 0.001 | - |
+| retomar local, segundo plano | 2 | 0.001 | 0.002 | 6.11 |
+| retomar local, segundo plano, R | 2 | 0.002 | 0.003 | - |
+| retomar local, segundo plano | 5 | 0.001 | 0.002 | 5.00 |
+| leer transcript local 2 MiB | 0 | 0.003 | 0.004 | - |
+
+**Criterio de la tarea 5.3 (vuelta < 50 ms): se cumple.** La peor vuelta de todas las filas es 0.007 s (crear remoto, sin retraso). Antes, con retraso, las mismas operaciones bloqueaban entre 2.03 s y 23.07 s (mediana).
+
+Notas:
+- «Retomar local, segundo plano» con 5 s de retraso no pausa, igual que antes: `claude agents` alcanza su tope de 5 s y la consulta cuenta como fallida, así que no hay fila «, R».
+- Los tiempos hasta el callback reproducen los de bloqueo de antes, como se esperaba: el trabajo es el mismo, solo que ya no ocurre dentro de la llamada.
+- Una sola corrida (5 repeticiones por caso); `ert` informó 2 de 2 tests como esperados en 671 s.
