@@ -44,7 +44,7 @@ Al crear, la sesión se registra en memoria al instante con su operación para q
 
 ### D3. Las decisiones a mitad de camino pausan la operación
 
-Cuando el preflight o `claude agents` revelan una sesión en segundo plano, un huérfano o el llavero bloqueado sin contraseña recordada, la operación guarda su continuación, pasa a CONFIRMAR y avisa con `message` (qué se pide y "pulsa R para responder, k para cancelar"). `R` sobre esa fila hace la pregunta (`y-or-n-p` o `password-read`) desde el comando, es decir, por una acción del usuario, y reanuda la continuación. `k` cancela con el mismo mensaje de rechazo de hoy. Una pausa caduca a los `claude-manager-core--confirm-timeout` segundos y entonces se cancela.
+Cuando el preflight o `claude agents` revelan una sesión en segundo plano, un huérfano o el llavero bloqueado sin contraseña recordada, la operación guarda su continuación, pasa a CONFIRMAR y avisa con `message` (qué se pide y "pulsa R para responder, k para cancelar"). `R` sobre esa fila hace la pregunta (`y-or-n-p` o `password-read`) desde el comando, es decir, por una acción del usuario, y reanuda la continuación. `k` cancela con el mismo mensaje de rechazo de hoy (D11). Una pausa caduca a los `claude-manager-core--confirm-timeout` segundos y entonces se cancela.
 
 Con `claude-manager-resume-stop-running` en `t` o `nil` no hay pausa: se decide sin preguntar, como hoy. Si hay segundo plano y huérfano a la vez, son dos pausas sucesivas, en el mismo orden que hoy (primero el segundo plano).
 
@@ -91,7 +91,7 @@ Un helper `claude-manager-test-await (FORM)` ejecuta la operación con un CALLBA
 
 `claude-manager-remote-core-test-with` corre hoy sobre timers reales, porque el `remote--run` síncrono esperaría para siempre un timeout falso. Esa excepción se quita en el slice 4, junto con `remote--run`.
 
-Un test de "Emacs sigue respondiendo" programa un timer real de 0,1 s, retoma una sesión cuyo stub tarda 1 s y comprueba que el timer se disparó antes de que terminara la operación.
+Un test de "Emacs sigue respondiendo" retoma una sesión cuyo stub tarda 1 s y comprueba que la llamada vuelve en menos de 50 ms y que la operación termina después, por el CALLBACK. No sirve comprobar que un timer real se dispara durante la operación: Emacs ejecuta timers dentro de `accept-process-output` y de `sleep-for` (comprobado en Emacs 31.1), así que ese test también pasaría con el código síncrono, que no lee el teclado mientras espera. Lo que bloquea al usuario es el tiempo que el comando tarda en devolver el control al bucle de comandos, y eso es lo que se mide.
 
 ### D9. Specs
 
@@ -108,6 +108,38 @@ Un solo change en 4 slices secuenciales, porque comparten `core.el` y el contrat
 
 Antes del slice 1 se mide cuánto bloquea hoy cada operación (tarea 1), para tener línea base y validar después.
 
+### D11. Detalles fijados con el plan de tests
+
+Respuestas a las preguntas abiertas del plan de tests, aprobadas por el usuario el 2026-12-16:
+
+1. **Nombres internos.**
+   - El paso visible se lee con `claude-manager-operation-step` (ID) y se escribe con `claude-manager-operation-set-step` (ID STEP), en `claude-manager-model.el`. Los pasos son `starting`, `resuming`, `stopping` y `confirm`, o nil.
+   - `claude-manager-remote--preflight` y `claude-manager-remote--verify-password` pasan a ser asíncronos con un CALLBACK como último argumento: `(PLIST ERR)` y `(OK)`.
+   - Un id inválido o un host con un nombre no válido siguen siendo `user-error` síncronos.
+2. **`k` sobre una fila con operación no pide confirmación.** Cancelar no pierde nada. La confirmación de "Terminar y olvidar sesiones" sigue aplicándose a las sesiones vivas.
+3. **Finales que no son éxito:**
+
+   | Final | Estado del CALLBACK | Mensaje |
+   |---|---|---|
+   | `R` y la respuesta es no | `declined` | el texto de rechazo de hoy |
+   | opción `nil` | `declined` | el texto de rechazo de hoy |
+   | `k` sobre CONFIRMAR | `declined` | el texto de rechazo de hoy |
+   | `k` a mitad de un paso | `cancelled` | "Operación cancelada" |
+   | caducidad | `cancelled` | "La confirmación caducó; no se retomó la sesión" |
+
+   El CALLBACK propio de `claude-manager-kill` cuando cancela una operación recibe `ok`.
+4. **La pregunta sobre una pausa.** `R` cancela el timer de caducidad antes de preguntar. Un `C-g` en la pregunta deja la operación en pausa, con una caducidad nueva, para poder responder otra vez.
+5. **Fallos locales inmediatos siguen siendo síncronos.** Faltan `jq`, `emacsclient` o `timeout`, o el backend no arranca ("Cannot start claude"). `claude-manager-create` en local no espera nada y llama al CALLBACK antes de volver.
+6. **DETENIENDO** es el paso de un resume mientras se detiene la sesión en segundo plano o se termina el huérfano, tras confirmar. `claude-manager-kill` sobre una sesión viva sigue siendo inmediato.
+7. **`x`, `r` y `t` sobre una fila con operación se rechazan** con el mensaje de operación en curso, porque olvidar o guardar una fila provisional rompería D2. `RET` se comporta como hoy.
+8. **Textos nuevos, exactos:**
+   - Rechazo: "Ya hay una operación en curso en esta sesión".
+   - Pausa: "«NOMBRE»: PREGUNTA Pulsa R en el panel para responder o k para cancelar.". NOMBRE es el nombre efectivo de la sesión y PREGUNTA el texto de la pregunta que se hará.
+   - Cancelación y caducidad: los de la tabla del punto 3.
+   - `k` sobre la pausa del llavero: `declined` con "No se desbloqueó el llavero de HOST" (HOST es el host remoto). Esa pausa no tenía texto de rechazo previo; aprobado por el usuario el 2026-12-18.
+
+Los stubs de test ganan una opción de retraso (`test/bin/ssh-stub` y `claude-agents-stub`), y cada test existente se migra en el slice cuyo cambio lo rompe: cada slice deja la suite en verde.
+
 ## Risks / Trade-offs
 
 - [Un callback tardío actúa sobre una operación ya cancelada o sustituida] → Cada paso comprueba que su operación sigue siendo la actual (D1). Hay tests de cancelación a mitad de cada paso.
@@ -122,4 +154,4 @@ Sin migración de datos: el registro no cambia. El rollback es revertir el merge
 
 ## Open Questions
 
-- Valor por defecto de `claude-manager-core--confirm-timeout`. Se propone 5 minutos y se fija con la prueba manual.
+- Valor por defecto de `claude-manager-core--confirm-timeout`: resuelto, 300 s (5 minutos), confirmado por el usuario el 2026-12-18 tras la prueba manual.

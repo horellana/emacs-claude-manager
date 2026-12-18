@@ -78,6 +78,62 @@ Nil for nil, and for a fake timer whose scheduler no longer exists."
   "Return the list of registered sessions."
   (hash-table-values claude-manager--registry))
 
+;;; Operations in progress
+
+;; An operation (create, resume) is transient: it lives only here, never in the
+;; registry file.  Three tables keyed by the Emacs-side id of the session hold
+;; the operation record, the step the panel shows and the text of the last
+;; error.  The step and the error need no record to be read or set.
+
+(cl-defstruct (claude-manager-op (:constructor claude-manager-op--make))
+  "The operation in progress on one session.
+TYPE is `create' or `resume'.  PROCESS and TIMER are the process and the timer
+of the current step.  PAUSE is nil, or the plist (:prompt :decline :continue)
+of a paused operation.  CALLBACK is the one of the caller."
+  type session process timer pause callback)
+
+(defvar claude-manager--operations (make-hash-table :test 'equal)
+  "Hash table from session id to its `claude-manager-op'.")
+
+(defvar claude-manager--operation-steps (make-hash-table :test 'equal)
+  "Hash table from session id to the step the panel shows in place of the state.")
+
+(defvar claude-manager--operation-errors (make-hash-table :test 'equal)
+  "Hash table from session id to the error text of its last failed operation.")
+
+(defun claude-manager-operation-get (id)
+  "Return the operation in progress on session ID, or nil."
+  (gethash id claude-manager--operations))
+
+(defun claude-manager-operation-put (id op)
+  "Make OP the operation in progress on session ID."
+  (puthash id op claude-manager--operations))
+
+(defun claude-manager-operation-drop (id)
+  "Forget the operation record of session ID; its step and error stay."
+  (remhash id claude-manager--operations))
+
+(defun claude-manager-operation-step (id)
+  "Return the step of the operation of session ID, or nil.
+It is `starting', `resuming', `stopping' or `confirm'."
+  (gethash id claude-manager--operation-steps))
+
+(defun claude-manager-operation-set-step (id step)
+  "Set the visible STEP of session ID; nil clears it.  No record is needed."
+  (if step
+      (puthash id step claude-manager--operation-steps)
+    (remhash id claude-manager--operation-steps)))
+
+(defun claude-manager-operation-error (id)
+  "Return the error text of the last failed operation of session ID, or nil."
+  (gethash id claude-manager--operation-errors))
+
+(defun claude-manager-operation-set-error (id text)
+  "Keep TEXT as the error of session ID; nil forgets it."
+  (if text
+      (puthash id text claude-manager--operation-errors)
+    (remhash id claude-manager--operation-errors)))
+
 (defun claude-manager--random-bytes (n)
   "Return N random bytes as a list of integers.
 Read from /dev/urandom; if unavailable, fall back to `random' seeded

@@ -75,7 +75,7 @@
           (claude-manager-rename id "mio")
           (claude-manager-kill id)
           (should (claude-manager-core-test-wait-state s 'dead))
-          (claude-manager-resume id)
+          (claude-manager-test-await (claude-manager-resume id))
           (claude-manager-core-test-hook s "user-prompt-submit")
           (claude-manager-kill id)
           (should (claude-manager-core-test-wait-state s 'dead))

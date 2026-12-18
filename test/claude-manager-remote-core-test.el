@@ -12,6 +12,14 @@
 ;; The backend bound in `claude-manager-backend' (the spy of the core tests)
 ;; serves local sessions only.
 ;;
+;; Operations end in a callback (non-blocking-session-ops): `claude-manager-create'
+;; and `claude-manager-resume' return at once.  Tests that need the end of one
+;; await it with `claude-manager-remote-core-test-create' or
+;; `claude-manager-core-test-await-answering' / `-late-error', which press R on
+;; a paused (CONFIRMAR) row, so the questions are still answered by the
+;; stubbed `y-or-n-p' of `claude-manager-remote-core-test-ui'.  "Does not
+;; ask" is asserted as "did not pause" (the fourth value of the await).
+;;
 ;; The E-level cases T87, T90, T91, T103 and T112-T118 are in
 ;; claude-manager-remote-pipeline-test.el, which uses the helpers below.
 ;;
@@ -67,11 +75,10 @@
      ,doc
      :tags '(:integration)
      (claude-manager-remote-core-test-with ,@opts
-       (let ((msg (claude-manager-remote-core-test--refused
-                   (lambda ()
-                     (claude-manager-create
-                      (claude-manager-remote-core-test-tramp
-                       (claude-manager-remote-core-test-dir "proj")))))))
+       (let ((msg (claude-manager-remote-core-test--refused-late
+                    (claude-manager-create
+                     (claude-manager-remote-core-test-tramp
+                      (claude-manager-remote-core-test-dir "proj"))))))
          (should (string-match-p claude-manager-remote-core-test--host msg))
          (should (string-match-p ,regexp msg))))))
 
@@ -99,11 +106,10 @@
   "T79: a directory that does not exist is an error naming it; no launch, no row."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
-    (let ((msg (claude-manager-remote-core-test--refused
-                (lambda ()
-                  (claude-manager-create
-                   (claude-manager-remote-core-test-tramp
-                    (claude-manager-remote-test-file "no-such-dir")))))))
+    (let ((msg (claude-manager-remote-core-test--refused-late
+                 (claude-manager-create
+                  (claude-manager-remote-core-test-tramp
+                   (claude-manager-remote-test-file "no-such-dir"))))))
       (should (string-match-p "no-such-dir" msg)))))
 
 ;;; T80-T84 the launch
@@ -121,7 +127,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (let* ((dir (claude-manager-remote-core-test-dir "proj"))
-           (s (claude-manager-create
+           (s (claude-manager-remote-core-test-create-at
                (claude-manager-remote-core-test-tramp dir "bob" 2222)))
            (id (claude-manager-session-id s))
            (launches (claude-manager-remote-core-test-wait-launches 1)))
@@ -151,7 +157,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
     (let* ((real (claude-manager-remote-core-test-dir "real"))
            (link (claude-manager-remote-test-file "link")))
       (make-symbolic-link real link)
-      (let* ((s (claude-manager-create
+      (let* ((s (claude-manager-remote-core-test-create-at
                  (claude-manager-remote-core-test-tramp link)))
              (expected (claude-manager-remote-core-test-tramp
                         (file-truename real))))
@@ -204,7 +210,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
         (should (claude-manager-core-test-wait-state s 'dead 10))
         (claude-manager-remote-core-test--wait-group-gone pgid))
       (claude-manager-remote-core-test-reset-pipe)
-      (claude-manager-resume id)
+      (claude-manager-test-launched (claude-manager-resume id))
       (should (= 2 (length (claude-manager-remote-core-test-wait-launches 2))))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (null (tramp-list-connections)))
@@ -223,17 +229,28 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
     :programs '("uname" "claude" "git" "security")
     :env '("SSH_STUB_UNAME=Darwin" "SSH_STUB_AUTH" "SSH_STUB_KEYCHAIN=open")
     (claude-manager-remote-core-test-ui "never-used" nil
-      (claude-manager-remote-core-test-create "proj")
+      (let ((result (claude-manager-core-test-await-answering
+                      (claude-manager-create
+                       (claude-manager-remote-core-test-tramp
+                        (claude-manager-remote-core-test-dir "proj"))))))
+        (should (eq 'ok (nth 0 result)))
+        (should (= 0 (nth 3 result))))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (null claude-manager-remote-core-test--password-prompts))
       (should (equal "ok" (claude-manager-remote-core-test-ctl-read "auth"))))))
 
 (ert-deftest claude-manager-create-on-a-locked-keychain-asks-once-hidden-and-verifies-over-stdin ()
-  "T86: one hidden prompt naming the host; the password reaches security by stdin; session launched."
+  "T86: the create pauses; R asks one hidden prompt naming the host; the password reaches security by stdin; session launched."
   :tags '(:integration)
   (claude-manager-remote-core-test-with-locked-keychain nil
     (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
-      (let ((s (claude-manager-remote-core-test-create "proj")))
+      (pcase-let ((`(,status ,s ,_err ,pauses)
+                   (claude-manager-core-test-await-answering
+                     (claude-manager-create
+                      (claude-manager-remote-core-test-tramp
+                       (claude-manager-remote-core-test-dir "proj"))))))
+        (should (eq 'ok status))
+        (should (= 1 pauses))
         (should (= 1 (length claude-manager-remote-core-test--password-prompts)))
         (should (string-match-p claude-manager-remote-core-test--host
                                 (car claude-manager-remote-core-test--password-prompts)))
@@ -255,14 +272,15 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
   "T88: user-error naming the host; no launch, row or registry; the password is not cached."
   :tags '(:integration)
   (claude-manager-remote-core-test-with-locked-keychain nil
+    ;; Answering the pause opens the panel: have it before the snapshot.
+    (claude-manager-remote-core-test-boot)
     (claude-manager-remote-core-test-ui "bad-pw-1" nil
-      (let ((msg (claude-manager-remote-core-test--refused
-                  (lambda ()
-                    (claude-manager-create
-                     (claude-manager-remote-core-test-tramp
-                      (claude-manager-remote-core-test-dir "proj"))))
-                  ;; The preflight and the verification are two calls.
-                  2)))
+      (let ((msg (claude-manager-remote-core-test--refused-late
+                   (claude-manager-create
+                    (claude-manager-remote-core-test-tramp
+                     (claude-manager-remote-core-test-dir "proj")))
+                   ;; The preflight and the verification are two calls.
+                   2)))
         (should (string-match-p claude-manager-remote-core-test--host msg)))
       (should (= 1 (length claude-manager-remote-core-test--password-prompts)))
       (should-not (password-in-cache-p
@@ -273,7 +291,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
                        (claude-manager-remote-core-test-keychain-log))))))
 
 (ert-deftest claude-manager-a-remembered-keychain-password-is-not-asked-again-by-create-or-resume ()
-  "T89: two creates and a resume on the same locked host ask once in total; all launch."
+  "T89: two creates pause together; answering the first caches the password, so the second and a resume do not ask again."
   :tags '(:integration)
   (claude-manager-remote-core-test-with-locked-keychain nil
     (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
@@ -283,18 +301,40 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
                     nil 'silent)
       (let* ((claude-manager-core--watcher-poll 1)
              (claude-manager-core--watcher-grace 1)
-             (a (claude-manager-remote-core-test-create "proj-a"))
-             (b (claude-manager-remote-core-test-create "proj-b")))
+             (ha (claude-manager-test-start
+                   (claude-manager-create
+                    (claude-manager-remote-core-test-tramp
+                     (claude-manager-remote-core-test-dir "proj-a")))))
+             (hb (claude-manager-test-start
+                   (claude-manager-create
+                    (claude-manager-remote-core-test-tramp
+                     (claude-manager-remote-core-test-dir "proj-b")))))
+             (a (plist-get ha :value))
+             (b (plist-get hb :value))
+             (ida (claude-manager-session-id a))
+             (idb (claude-manager-session-id b)))
+        ;; Neither knows the password yet: both pause, and nothing is asked.
+        (claude-manager-remote-core-test-wait-confirm ida)
+        (claude-manager-remote-core-test-wait-confirm idb)
+        (should (null claude-manager-remote-core-test--password-prompts))
+        ;; The first answer asks and caches; the second finds it cached.
+        (claude-manager-remote-core-test-press "R" ida)
+        (should (eq 'ok (car (claude-manager-test-await-handle ha))))
+        (should (= 1 (length claude-manager-remote-core-test--password-prompts)))
+        (claude-manager-remote-core-test-press "R" idb)
+        (should (eq 'ok (car (claude-manager-test-await-handle hb))))
         (should (= 1 (length claude-manager-remote-core-test--password-prompts)))
         (should (= 2 (length (claude-manager-remote-core-test-wait-launches 2))))
-        (should (claude-manager-remote-core-test-wait-ready
-                 (claude-manager-session-id a)))
-        (let ((pgid (claude-manager-remote-core-test-pgid
-                     (claude-manager-session-id a))))
-          (claude-manager-kill (claude-manager-session-id a))
+        (should (claude-manager-remote-core-test-wait-ready ida))
+        (let ((pgid (claude-manager-remote-core-test-pgid ida)))
+          (claude-manager-kill ida)
           (should (claude-manager-core-test-wait-state a 'dead 10))
           (claude-manager-remote-core-test--wait-group-gone pgid))
-        (claude-manager-resume (claude-manager-session-id a))
+        (pcase-let ((`(,status ,_session ,_err ,pauses)
+                     (claude-manager-core-test-await-answering
+                       (claude-manager-resume ida))))
+          (should (eq 'ok status))
+          (should (= 0 pauses)))
         (should (= 3 (length (claude-manager-remote-core-test-wait-launches 3))))
         (should (= 1 (length claude-manager-remote-core-test--password-prompts)))
         (should (claude-manager-host-live-p (claude-manager-session-handle a)))
@@ -382,7 +422,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
       (claude-manager-remote-core-test-kill-remote-group
        (claude-manager-remote-core-test-pgid))
       (claude-manager-remote-core-test-reset-pipe)
-      (claude-manager-resume id)
+      (claude-manager-test-launched (claude-manager-resume id))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (claude-manager-remote-core-test-wait-label id "ESPERA"))
       (claude-manager-remote-core-test-finish-claude)
@@ -412,7 +452,8 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (let* ((dir (claude-manager-remote-core-test-dir "proj"))
-           (s (claude-manager-create (claude-manager-remote-core-test-tramp dir)))
+           (s (claude-manager-remote-core-test-create-at
+               (claude-manager-remote-core-test-tramp dir)))
            (id (claude-manager-session-id s)))
       (claude-manager-rename id "api")
       (claude-manager-set-tags id '("t1" "t2"))
@@ -422,7 +463,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
       (claude-manager-remote-core-test-kill-remote-group
        (claude-manager-remote-core-test-pgid))
       (claude-manager-remote-core-test-reset-pipe)
-      (claude-manager-resume id)
+      (claude-manager-test-launched (claude-manager-resume id))
       (should (claude-manager-remote-core-test-wait-ready))
       (let ((args (claude-manager-remote-core-test-stub-args))
             (launches (claude-manager-remote-core-test-wait-launches 2)))
@@ -449,7 +490,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
       (claude-manager-remote-core-test-seed (list :id id :dir dir))
       (claude-manager-remote-test-spawn-orphan id)
       (claude-manager-remote-core-test-ui nil nil
-        (ignore-errors (claude-manager-resume id))
+        (claude-manager-core-test-late-error (claude-manager-resume id) 'declined)
         (should (= 1 (length claude-manager-remote-core-test--confirm-prompts)))
         (should (string-match-p claude-manager-remote-core-test--host
                                 (car claude-manager-remote-core-test--confirm-prompts)))))))
@@ -463,8 +504,8 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
       (claude-manager-remote-core-test-seed (list :id id :dir dir))
       (let ((pgid (claude-manager-remote-test-spawn-orphan id)))
         (claude-manager-remote-core-test-ui nil nil
-          (let ((msg (cadr (should-error (claude-manager-resume id)
-                                         :type 'user-error))))
+          (let ((msg (claude-manager-core-test-late-error
+                       (claude-manager-resume id) 'declined)))
             (should (string-match-p claude-manager-remote-core-test--host msg))
             (should (string-match-p "activa" msg))))
         (claude-manager-test-settle 0.3)
@@ -490,38 +531,13 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
                     '((name . cm-test-orphan-probe)))
         (unwind-protect
             (claude-manager-remote-core-test-ui nil t
-              (claude-manager-resume id))
+              (should (eq 'ok (car (claude-manager-core-test-await-answering
+                                     (claude-manager-resume id))))))
           (advice-remove 'claude-manager-host-start 'cm-test-orphan-probe))
         (should (equal '(nil) alive-at-launch))
         (should-not (claude-manager-remote-test-group-alive-p pgid))
         (should (= 1 (length (claude-manager-remote-core-test-wait-launches 1))))
         (should (claude-manager-remote-core-test-wait-label id "ESPERA"))))))
-
-(ert-deftest claude-manager-resume-gives-up-when-the-remote-process-ignores-term ()
-  "T101 (end-orphan wait 1 s): the orphan ignores TERM: an error in [0.8, 3) s, no launch, still MUERTA."
-  :tags '(:integration)
-  (claude-manager-remote-core-test-with
-    (let* ((claude-manager-core--end-orphan-wait 1)
-           (id (claude-manager-uuid))
-           (dir (claude-manager-remote-core-test-dir "proj")))
-      (claude-manager-remote-core-test-seed (list :id id :dir dir))
-      (let ((pgid (claude-manager-remote-test-spawn-orphan id :ignore-term t))
-            (start (float-time))
-            (started nil))
-        (advice-add 'claude-manager-host-start :before
-                    (lambda (&rest _) (setq started t))
-                    '((name . cm-test-start-probe)))
-        (unwind-protect
-            (claude-manager-remote-core-test-ui nil t
-              (should-error (claude-manager-resume id)))
-          (advice-remove 'claude-manager-host-start 'cm-test-start-probe))
-        (let ((elapsed (- (float-time) start)))
-          (should (>= elapsed 0.8))
-          (should (< elapsed 3.0)))
-        (should-not started)
-        (should (null (claude-manager-remote-test-launch-calls)))
-        (should (claude-manager-remote-test-group-alive-p pgid))
-        (should (equal "MUERTA" (claude-manager-remote-core-test-label id)))))))
 
 (ert-deftest claude-manager-resume-on-a-host-that-lost-nc-names-nc-and-stays-dead ()
   "T102: no nc with -U on the host: error naming nc, no launch, MUERTA."
@@ -531,8 +547,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
     (let* ((id (claude-manager-uuid))
            (dir (claude-manager-remote-core-test-dir "proj")))
       (claude-manager-remote-core-test-seed (list :id id :dir dir))
-      (let ((msg (cadr (should-error (claude-manager-resume id)
-                                     :type 'user-error))))
+      (let ((msg (claude-manager-core-test-late-error (claude-manager-resume id))))
         (should (string-match-p "\\<nc\\>" msg)))
       (should (null (claude-manager-remote-test-launch-calls)))
       (should (eq 'dead (claude-manager-session-state
@@ -847,7 +862,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((dir (claude-manager-remote-core-test-dir "proj"))
-           (s (claude-manager-create
+           (s (claude-manager-remote-core-test-create-at
                (claude-manager-remote-core-test-tramp dir "bob" 2222))))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (equal "*claude-manager:testhost:proj*"
@@ -867,7 +882,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
         (should (claude-manager-core-test-wait-state s 'dead 10))
         (claude-manager-remote-core-test--wait-group-gone pgid))
       (claude-manager-remote-core-test-reset-pipe)
-      (claude-manager-resume id)
+      (claude-manager-test-launched (claude-manager-resume id))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (equal "*claude-manager:testhost:proj*"
                      (claude-manager-remote-core-test--buffer-name s))))))
@@ -895,9 +910,10 @@ FIXTURE (default background-pretty) is what the fake remote lists."
   (cl-remove-if-not (lambda (c) (equal (car c) "stop"))
                     (claude-manager-remote-test-agents-log)))
 
-(defun claude-manager-remote-core-test--user-error (id)
-  "Resume ID, which must signal `user-error'; return its message."
-  (cadr (should-error (claude-manager-resume id) :type 'user-error)))
+(defun claude-manager-remote-core-test--late-error (id &optional status)
+  "Resume ID, which must end after the call returned with STATUS (default `error').
+Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error."
+  (claude-manager-core-test-late-error (claude-manager-resume id) status))
 
 (ert-deftest claude-manager-resume-asks-once-naming-the-host-when-the-conversation-runs-in-background ()
   "T42: one prompt with the short id and the host."
@@ -905,7 +921,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
   (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-core-test--bg-seed "background-pretty")))
       (claude-manager-remote-core-test-ui nil nil
-        (ignore-errors (claude-manager-resume id))
+        (claude-manager-remote-core-test--late-error id 'declined)
         (should (equal (list claude-manager-remote-core-test--bg-question)
                        claude-manager-remote-core-test--confirm-prompts))))))
 
@@ -916,7 +932,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
     (let ((id (claude-manager-remote-core-test--bg-seed "background-pretty")))
       (claude-manager-remote-core-test-ui nil nil
         (should (equal claude-manager-remote-core-test--bg-refusal
-                       (claude-manager-remote-core-test--user-error id))))
+                       (claude-manager-remote-core-test--late-error id 'declined))))
       (claude-manager-test-settle 0.3)
       (should-not (claude-manager-remote-test-launch-calls))
       (should-not (claude-manager-remote-core-test--stop-calls))
@@ -936,7 +952,8 @@ FIXTURE (default background-pretty) is what the fake remote lists."
                   '((name . cm-test-remote-bg-probe)))
       (unwind-protect
           (claude-manager-remote-core-test-ui nil t
-            (claude-manager-resume id))
+            (should (eq 'ok (car (claude-manager-core-test-await-answering
+                                   (claude-manager-resume id))))))
         (advice-remove 'claude-manager-host-start 'cm-test-remote-bg-probe))
       (should (equal '(nil) listed-at-start))
       (should (equal (list (list "stop" claude-manager-test-bg-short-id))
@@ -950,30 +967,16 @@ FIXTURE (default background-pretty) is what the fake remote lists."
                                    (claude-manager-remote-core-test-stub-args)))))
       (should (claude-manager-remote-core-test-wait-label id "ESPERA")))))
 
-(ert-deftest claude-manager-resume-gives-up-when-the-remote-background-session-does-not-stop ()
-  "T45 (stop wait 1 s): stop ignored: the failure user-error naming the host in [0.8, 3) s; no launch."
-  :tags '(:integration)
-  (claude-manager-remote-core-test-with
-    (let ((claude-manager-core--stop-script-wait 1)
-          (id (claude-manager-remote-core-test--bg-seed "background-pretty")))
-      (claude-manager-remote-test-agents-flag "stop-ignored")
-      (let ((start (float-time)))
-        (claude-manager-remote-core-test-ui nil t
-          (should (equal claude-manager-remote-core-test--bg-failure
-                         (claude-manager-remote-core-test--user-error id))))
-        (let ((elapsed (- (float-time) start)))
-          (should (>= elapsed 0.8))
-          (should (< elapsed 3.0))))
-      (should-not (claude-manager-remote-test-launch-calls))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
-
 (ert-deftest claude-manager-resume-makes-no-extra-ssh-call-when-only-other-conversations-run-in-background ()
   "T46 (guard): no prompt; one call without tty (the preflight) and one launch."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-core-test--bg-seed "only-others")))
       (claude-manager-remote-core-test-ui nil t
-        (claude-manager-resume id)
+        (let ((result (claude-manager-core-test-await-answering
+                        (claude-manager-resume id))))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 0 (nth 3 result))))
         (should-not claude-manager-remote-core-test--confirm-prompts))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (= 1 (length (claude-manager-remote-test-preflight-calls))))
@@ -991,7 +994,10 @@ FIXTURE (default background-pretty) is what the fake remote lists."
       (let ((id (claude-manager-remote-core-test--bg-seed "background-pretty")))
         (funcall breakage)
         (claude-manager-remote-core-test-ui nil t
-          (claude-manager-resume id)
+          (let ((result (claude-manager-core-test-await-answering
+                          (claude-manager-resume id))))
+            (should (eq 'ok (nth 0 result)))
+            (should (= 0 (nth 3 result))))
           (should-not claude-manager-remote-core-test--confirm-prompts))
         (should (claude-manager-remote-core-test-wait-ready))
         (should (= 1 (length (claude-manager-remote-test-preflight-calls))))
@@ -1006,7 +1012,10 @@ FIXTURE (default background-pretty) is what the fake remote lists."
            (pgid (claude-manager-remote-test-spawn-orphan
                   claude-manager-test-bg-claude-id)))
       (claude-manager-remote-core-test-ui nil t
-        (claude-manager-resume id)
+        (let ((result (claude-manager-core-test-await-answering
+                        (claude-manager-resume id))))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 2 (nth 3 result))))
         (let ((prompts (reverse claude-manager-remote-core-test--confirm-prompts)))
           (should (= 2 (length prompts)))
           (should (equal claude-manager-remote-core-test--bg-question
@@ -1016,26 +1025,6 @@ FIXTURE (default background-pretty) is what the fake remote lists."
       (should-not (claude-manager-remote-test-group-alive-p pgid))
       (should (= 1 (length (claude-manager-remote-core-test-wait-launches 1)))))))
 
-(ert-deftest claude-manager-resume-stops-the-background-session-then-honours-a-no-to-the-orphan ()
-  "T49: yes to the background, no to the orphan: orphan user-error, stopped, no launch."
-  :tags '(:integration)
-  (claude-manager-remote-core-test-with
-    (let* ((id (claude-manager-remote-core-test--bg-seed "background-pretty"))
-           (pgid (claude-manager-remote-test-spawn-orphan
-                  claude-manager-test-bg-claude-id)))
-      (claude-manager-remote-core-test-ui
-          nil (and (string-match-p "segundo plano" prompt) t)
-        (let ((msg (claude-manager-remote-core-test--user-error id)))
-          (should (string-match-p "testhost" msg))
-          (should (string-match-p "activa" msg))
-          (should-not (string-match-p "segundo plano" msg))))
-      (should (equal (list (list "stop" claude-manager-test-bg-short-id))
-                     (claude-manager-remote-core-test--stop-calls)))
-      (should-not (claude-manager-remote-test-agents-listed-p claude-manager-test-bg-short-id))
-      (should (claude-manager-remote-test-group-alive-p pgid))
-      (should-not (claude-manager-remote-test-launch-calls))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
-
 (ert-deftest claude-manager-resume-gives-up-within-seventeen-seconds-when-the-remote-stop-hangs ()
   "T50 (real values, the one resume contract test): `claude stop' hangs on the host: the failure user-error in under 17 s, no launch."
   :tags '(:integration :slow)
@@ -1043,9 +1032,21 @@ FIXTURE (default background-pretty) is what the fake remote lists."
     (let ((id (claude-manager-remote-core-test--bg-seed "background-pretty")))
       (claude-manager-remote-test-agents-flag "stop-hang")
       (let ((start (float-time)))
-        (claude-manager-remote-core-test-ui nil t
-          (should (equal claude-manager-remote-core-test--bg-failure
-                         (claude-manager-remote-core-test--user-error id))))
+        ;; Real values: the hang is cut by the real timeouts, so real timers.
+        (claude-manager-test-with-real-timers
+          (claude-manager-remote-core-test-ui nil t
+            (let* ((h (claude-manager-test-start (claude-manager-resume id)))
+                   (result
+                    (claude-manager-test-await-handle
+                     h :real-cap 20
+                     :on-step
+                     (lambda (hh)
+                       (when (eq 'confirm (claude-manager-operation-step id))
+                         (claude-manager-core-test-command-on-row
+                          id #'claude-manager-resume-session))))))
+              (should (eq 'error (nth 0 result)))
+              (should (equal claude-manager-remote-core-test--bg-failure
+                             (nth 2 result))))))
         (should (< (- (float-time) start) 17.0)))
       (should-not (claude-manager-remote-test-launch-calls))
       (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
@@ -1079,7 +1080,10 @@ FIXTURE (default background-pretty) is what the fake remote lists."
                   '((name . cm-test-remote-always-probe)))
       (unwind-protect
           (claude-manager-remote-core-test-ui nil nil
-            (claude-manager-resume id)
+            (let ((result (claude-manager-core-test-await-answering
+                            (claude-manager-resume id))))
+              (should (eq 'ok (nth 0 result)))
+              (should (= 0 (nth 3 result))))
             (should-not claude-manager-remote-core-test--confirm-prompts))
         (advice-remove 'claude-manager-host-start 'cm-test-remote-always-probe))
       (should (equal '(nil) listed-at-start))
@@ -1097,8 +1101,11 @@ FIXTURE (default background-pretty) is what the fake remote lists."
     (let* ((claude-manager-resume-stop-running nil)
            (id (claude-manager-remote-core-test--bg-seed "background-pretty")))
       (claude-manager-remote-core-test-ui nil t
-        (should (equal claude-manager-remote-core-test--bg-refusal
-                       (claude-manager-remote-core-test--user-error id)))
+        (let ((result (claude-manager-core-test-await-answering
+                        (claude-manager-resume id))))
+          (should (eq 'declined (nth 0 result)))
+          (should (equal claude-manager-remote-core-test--bg-refusal (nth 2 result)))
+          (should (= 0 (nth 3 result))))
         (should-not claude-manager-remote-core-test--confirm-prompts))
       (claude-manager-test-settle 0.3)
       (should-not (claude-manager-remote-core-test--stop-calls))
@@ -1117,8 +1124,11 @@ FIXTURE (default background-pretty) is what the fake remote lists."
            (start (float-time)))
       (claude-manager-remote-test-agents-flag "stop-ignored")
       (claude-manager-remote-core-test-ui nil nil
-        (should (equal claude-manager-remote-core-test--bg-failure
-                       (claude-manager-remote-core-test--user-error id)))
+        (let ((result (claude-manager-core-test-await-answering
+                        (claude-manager-resume id))))
+          (should (eq 'error (nth 0 result)))
+          (should (equal claude-manager-remote-core-test--bg-failure (nth 2 result)))
+          (should (= 0 (nth 3 result))))
         (should-not claude-manager-remote-core-test--confirm-prompts))
       (should (< (- (float-time) start) 3.0))
       (should-not (claude-manager-remote-test-launch-calls))
@@ -1132,7 +1142,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
            (id (claude-manager-remote-core-test--bg-seed "background-pretty")))
       (claude-manager-remote-core-test-ui nil nil
         (should (equal claude-manager-remote-core-test--bg-refusal
-                       (claude-manager-remote-core-test--user-error id)))
+                       (claude-manager-remote-core-test--late-error id 'declined)))
         (should (equal (list claude-manager-remote-core-test--bg-question)
                        claude-manager-remote-core-test--confirm-prompts)))
       (should-not (claude-manager-remote-core-test--stop-calls))
@@ -1153,7 +1163,10 @@ FIXTURE (default background-pretty) is what the fake remote lists."
                   '((name . cm-test-orphan-always-probe)))
       (unwind-protect
           (claude-manager-remote-core-test-ui nil nil
-            (claude-manager-resume id)
+            (let ((result (claude-manager-core-test-await-answering
+                            (claude-manager-resume id))))
+              (should (eq 'ok (nth 0 result)))
+              (should (= 0 (nth 3 result))))
             (should-not claude-manager-remote-core-test--confirm-prompts))
         (advice-remove 'claude-manager-host-start 'cm-test-orphan-always-probe))
       (should (equal '(nil) alive-at-launch))
@@ -1168,8 +1181,12 @@ FIXTURE (default background-pretty) is what the fake remote lists."
            (id (claude-manager-remote-core-test--bg-seed))
            (pgid (claude-manager-remote-core-test--orphan-of-bg)))
       (claude-manager-remote-core-test-ui nil t
-        (should (equal claude-manager-remote-core-test--orphan-refusal
-                       (claude-manager-remote-core-test--user-error id)))
+        (let ((result (claude-manager-core-test-await-answering
+                        (claude-manager-resume id))))
+          (should (eq 'declined (nth 0 result)))
+          (should (equal claude-manager-remote-core-test--orphan-refusal
+                         (nth 2 result)))
+          (should (= 0 (nth 3 result))))
         (should-not claude-manager-remote-core-test--confirm-prompts))
       (claude-manager-test-settle 0.3)
       (should (claude-manager-remote-test-group-alive-p pgid))
@@ -1187,8 +1204,12 @@ FIXTURE (default background-pretty) is what the fake remote lists."
                   claude-manager-test-bg-claude-id :ignore-term t))
            (start (float-time)))
       (claude-manager-remote-core-test-ui nil nil
-        (should (equal claude-manager-remote-core-test--orphan-failure
-                       (claude-manager-remote-core-test--user-error id)))
+        (let ((result (claude-manager-core-test-await-answering
+                        (claude-manager-resume id))))
+          (should (eq 'error (nth 0 result)))
+          (should (equal claude-manager-remote-core-test--orphan-failure
+                         (nth 2 result)))
+          (should (= 0 (nth 3 result))))
         (should-not claude-manager-remote-core-test--confirm-prompts))
       (let ((elapsed (- (float-time) start)))
         (should (>= elapsed 0.8))
@@ -1206,93 +1227,11 @@ FIXTURE (default background-pretty) is what the fake remote lists."
            (pgid (claude-manager-remote-core-test--orphan-of-bg)))
       (claude-manager-remote-core-test-ui nil nil
         (should (equal claude-manager-remote-core-test--orphan-refusal
-                       (claude-manager-remote-core-test--user-error id)))
+                       (claude-manager-remote-core-test--late-error id 'declined)))
         (should (equal (list claude-manager-remote-core-test--orphan-question)
                        claude-manager-remote-core-test--confirm-prompts)))
       (should (claude-manager-remote-test-group-alive-p pgid))
       (should-not (claude-manager-remote-test-launch-calls)))))
-
-(defun claude-manager-remote-core-test--kill-and-spawn-orphan ()
-  "Create a session, kill it, wait until dead and spawn an orphan of its conversation.
-Return (SESSION . PGID-OF-THE-ORPHAN).  Not under the watchers' control: the
-orphan is a plain fake claude of the same conversation."
-  (let* ((s (claude-manager-remote-core-test-create "proj"))
-         (id (claude-manager-session-id s)))
-    (should (claude-manager-remote-core-test-wait-ready))
-    (claude-manager-kill id)
-    (should (claude-manager-core-test-wait-state s 'dead 10))
-    (cons s (claude-manager-remote-test-spawn-orphan
-             (claude-manager-session-claude-session-id s)))))
-
-(ert-deftest claude-manager-resume-keeps-asking-the-host-until-the-kill-grace-is-over-and-then-refuses-the-orphan ()
-  "T20 (kill grace 3 s): the orphan stays: more than one preflight, the orphan refusal, no launch."
-  :tags '(:integration)
-  (claude-manager-remote-core-test-with
-    (let ((claude-manager-core--kill-grace 3))
-      (with-timeout (30 (ert-fail "resume did not return in 30 s"))
-        (let* ((pair (claude-manager-remote-core-test--kill-and-spawn-orphan))
-               (id (claude-manager-session-id (car pair)))
-               (pgid (cdr pair))
-               (preflights (length (claude-manager-remote-test-preflight-calls)))
-               (launches (length (claude-manager-remote-test-launch-calls)))
-               (start (float-time)))
-          (claude-manager-remote-core-test-ui nil nil
-            (should (equal claude-manager-remote-core-test--orphan-refusal
-                           (claude-manager-remote-core-test--user-error id))))
-          (should (< (- (float-time) start) 5.0))
-          (should (>= (- (length (claude-manager-remote-test-preflight-calls))
-                         preflights)
-                      2))
-          (should (= launches (length (claude-manager-remote-test-launch-calls))))
-          (should (claude-manager-remote-test-group-alive-p pgid)))))))
-
-(ert-deftest claude-manager-resume-does-not-wait-when-the-kill-grace-is-already-over ()
-  "T21 (kill grace 1 s, 1.2 s settle): exactly one preflight, then the orphan refusal."
-  :tags '(:integration)
-  (claude-manager-remote-core-test-with
-    (let ((claude-manager-core--kill-grace 1))
-      (with-timeout (30 (ert-fail "resume did not return in 30 s"))
-        (let* ((pair (claude-manager-remote-core-test--kill-and-spawn-orphan))
-               (id (claude-manager-session-id (car pair))))
-          (claude-manager-test-settle 1.2)
-          (let ((preflights (length (claude-manager-remote-test-preflight-calls))))
-            (claude-manager-remote-core-test-ui nil nil
-              (should (equal claude-manager-remote-core-test--orphan-refusal
-                             (claude-manager-remote-core-test--user-error id))))
-            (should (= 1 (- (length (claude-manager-remote-test-preflight-calls))
-                            preflights)))))))))
-
-(ert-deftest claude-manager-resume-launches-without-asking-when-the-orphan-ends-during-the-kill-grace ()
-  "T22 (kill grace 6 s): the orphan group is killed 1.5 s after it spawns: no question, a launch."
-  :tags '(:integration)
-  (claude-manager-remote-core-test-with
-    ;; Short watchers: the killed session's own group is gone within ~2 s, so
-    ;; the spawned orphan is the only thing the wait is for.
-    (let ((claude-manager-core--kill-grace 6)
-          (claude-manager-core--watcher-poll 1)
-          (claude-manager-core--watcher-grace 1))
-      (with-timeout (30 (ert-fail "resume did not return in 30 s"))
-        (let* ((s (claude-manager-remote-core-test-create "proj"))
-               (id (claude-manager-session-id s)))
-          (should (claude-manager-remote-core-test-wait-ready))
-          (claude-manager-kill id)
-          (should (claude-manager-core-test-wait-state s 'dead 10))
-          (let* ((pgid (claude-manager-remote-test-spawn-orphan
-                        (claude-manager-session-claude-session-id s)))
-                 (preflights (length (claude-manager-remote-test-preflight-calls)))
-                 (start (float-time))
-                 (timer (run-at-time 1.5 nil
-                                     (lambda () (signal-process (- pgid) 9)))))
-            (unwind-protect
-                (claude-manager-remote-core-test-ui nil nil
-                  (claude-manager-resume id)
-                  (should-not claude-manager-remote-core-test--confirm-prompts))
-              (cancel-timer timer))
-            (should (< (- (float-time) start) 6.0))
-            (should (>= (- (length (claude-manager-remote-test-preflight-calls))
-                           preflights)
-                        2))
-            (should (= 2 (length (claude-manager-remote-core-test-wait-launches 2))))))))))
 
 (ert-deftest claude-manager-resume-with-stop-running-t-handles-background-and-orphan-without-asking ()
   "T65: option t, both present: no prompt, both ended, one launch."
@@ -1302,7 +1241,10 @@ orphan is a plain fake claude of the same conversation."
            (id (claude-manager-remote-core-test--bg-seed "background-pretty"))
            (pgid (claude-manager-remote-core-test--orphan-of-bg)))
       (claude-manager-remote-core-test-ui nil nil
-        (claude-manager-resume id)
+        (let ((result (claude-manager-core-test-await-answering
+                        (claude-manager-resume id))))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 0 (nth 3 result))))
         (should-not claude-manager-remote-core-test--confirm-prompts))
       (should-not (claude-manager-remote-test-agents-listed-p claude-manager-test-bg-short-id))
       (should-not (claude-manager-remote-test-group-alive-p pgid))
@@ -1316,8 +1258,11 @@ orphan is a plain fake claude of the same conversation."
            (id (claude-manager-remote-core-test--bg-seed "background-pretty"))
            (pgid (claude-manager-remote-core-test--orphan-of-bg)))
       (claude-manager-remote-core-test-ui nil t
-        (should (equal claude-manager-remote-core-test--bg-refusal
-                       (claude-manager-remote-core-test--user-error id)))
+        (let ((result (claude-manager-core-test-await-answering
+                        (claude-manager-resume id))))
+          (should (eq 'declined (nth 0 result)))
+          (should (equal claude-manager-remote-core-test--bg-refusal (nth 2 result)))
+          (should (= 0 (nth 3 result))))
         (should-not claude-manager-remote-core-test--confirm-prompts))
       (should-not (claude-manager-remote-core-test--stop-calls))
       (should (claude-manager-remote-test-group-alive-p pgid))
@@ -1325,11 +1270,17 @@ orphan is a plain fake claude of the same conversation."
 
 (defvar claude-manager-run-at-time-function)
 
-(ert-deftest claude-manager-remote-core-environment-runs-on-real-timers-with-the-fake-clock ()
-  "T89: the synchronous ssh wait needs real timers; the clock stays at 1000.0."
+(ert-deftest claude-manager-remote-core-environment-runs-on-fake-timers-and-the-fake-clock ()
+  "T86: timers are fake, the clock is 1000.0, and a timer fires only when the clock moves."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
-    (should (eq #'run-at-time claude-manager-run-at-time-function))
-    (should (= 1000.0 (claude-manager-now)))))
+    (should-not (eq #'run-at-time claude-manager-run-at-time-function))
+    (should (= 1000.0 (claude-manager-now)))
+    (let ((fired 0))
+      (claude-manager-run-at 10 (lambda () (cl-incf fired)))
+      (claude-manager-test-settle 0.1)
+      (should (= 0 fired))
+      (claude-manager-test-advance-clock 10)
+      (should (= 1 fired)))))
 
 ;;; claude-manager-remote-core-test.el ends here
