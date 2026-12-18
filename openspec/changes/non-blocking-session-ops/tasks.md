@@ -31,7 +31,7 @@ Requisito previo: `speed-up-ci-tests` fusionado en `dev` (planificador inyectabl
 
 ## 5. Limpieza (slice 4)
 
-- [ ] 5.1 Migrar las llamadas de los tests a `claude-manager-create` y `claude-manager-resume` al helper `claude-manager-test-await`, con un script. Se verifica con `grep` (ninguna llamada usa ya el valor de retorno como sesión lanzada) y con la suite en verde.
-- [ ] 5.2 Eliminar `claude-manager-remote--run` y `claude-manager-core--run-claude`, y quitar la excepción de timers reales de `claude-manager-remote-core-test-with`. Se verifica con la suite en verde sobre timers falsos, con `grep` (ni `remote--run ` ni `run-claude` ni `sleep-for` ni `accept-process-output` fuera de los tests), con `make compile` sin avisos y con la suite en verde.
+- [x] 5.1 Migrar las llamadas de los tests a `claude-manager-create` y `claude-manager-resume` al helper `claude-manager-test-await`, con un script. Se verifica con `grep` (ninguna llamada usa ya el valor de retorno como sesión lanzada) y con la suite en verde.
+- [x] 5.2 Eliminar `claude-manager-remote--run` y `claude-manager-core--run-claude`, y quitar la excepción de timers reales de `claude-manager-remote-core-test-with`. Se verifica con la suite en verde sobre timers falsos, con `grep` (ni `remote--run ` ni `run-claude` ni `sleep-for` ni `accept-process-output` fuera de los tests), con `make compile` sin avisos y con la suite en verde.
 - [ ] 5.3 Repetir la medición de la tarea 1 y añadir la tabla antes/después a `baseline.md`. Se verifica con que la llamada vuelve en menos de 50 ms en todas las operaciones.
 - [ ] 5.4 Prueba manual en `mac`, retomando una sesión remota: con el llavero bloqueado, con una sesión en segundo plano y con un huérfano. En cada caso comprobar que se puede editar en otro buffer, que la fila pasa por RETOMANDO y CONFIRMAR, y que `k` cancela sin dejar ssh vivos. Fijar `claude-manager-core--confirm-timeout`. Se verifica anotando el resultado en esta tarea.
