@@ -506,9 +506,17 @@ ENV is a list of VAR=VALUE entries added to the child's environment."
                      (setq claude-manager-default-backend-function nil
                            claude-manager-backend nil)
                      (claude-manager-startup)
-                     (let ((s (condition-case err
-                                  (claude-manager-create %S)
-                                (error (princ (format \"ERROR: %%S\\n\" err)) nil))))
+                     (let* ((status nil)
+                            (made nil)
+                            (s (condition-case err
+                                   (progn
+                                     (claude-manager-create
+                                      %S
+                                      (lambda (st session _err)
+                                        (setq status st made session)))
+                                     (cm-child-wait (lambda () status) 10)
+                                     (and (eq status 'ok) made))
+                                 (error (princ (format \"ERROR: %%S\\n\" err)) nil))))
                        (princ (format \"RESULT: %%S\\n\"
                                       (list (and s t)
                                             (and claude-manager-backend
@@ -538,7 +546,16 @@ ENV is a list of VAR=VALUE entries added to the child's environment."
                      (claude-manager-startup)
                      (setq claude-manager-backend
                            (claude-manager-host-eat-create :program %S))
-                     (let* ((s (claude-manager-create %S))
+                     (let* ((made-status nil)
+                            (resumed-status nil)
+                            (made nil)
+                            (s (progn
+                                 (claude-manager-create
+                                  %S
+                                  (lambda (st session _err)
+                                    (setq made-status st made session)))
+                                 (cm-child-wait (lambda () made-status) 10)
+                                 (and (eq made-status 'ok) made)))
                             (id (claude-manager-session-id s))
                             (buf (claude-manager-host-buffer
                                   (claude-manager-session-handle s)))
@@ -550,10 +567,14 @@ ENV is a list of VAR=VALUE entries added to the child's environment."
                                                  (lambda () (eq 'dead (claude-manager-session-state s)))
                                                  10)
                                                 t)))
-                            (resumed (progn (claude-manager-resume id)
+                            (resumed (progn (claude-manager-resume
+                                                    id
+                                                    (lambda (st _session _err)
+                                                      (setq resumed-status st)))
                                             (and (cm-child-wait
                                                   (lambda ()
-                                                    (and (claude-manager-session-handle s)
+                                                    (and (eq resumed-status 'ok)
+                                                         (claude-manager-session-handle s)
                                                          (claude-manager-host-live-p
                                                           (claude-manager-session-handle s))))
                                                   10)

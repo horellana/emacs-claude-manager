@@ -56,16 +56,27 @@
         (file-name-nondirectory
          (directory-file-name (or (claude-manager-session-dir session) ""))))))
 
+(defconst claude-manager-panel--step-labels
+  '((starting . "INICIANDO") (resuming . "RETOMANDO")
+    (stopping . "DETENIENDO") (confirm . "CONFIRMAR"))
+  "Label shown in place of the state while an operation is in this step.")
+
+(defun claude-manager-panel--rank (session)
+  "Return the position of SESSION in the order of attention.
+A session waiting for the answer to a question ranks with NECESITA-PERMISO."
+  (let ((state (if (eq 'confirm (claude-manager-operation-step
+                                 (claude-manager-session-id session)))
+                   'needs-permission
+                 (claude-manager-session-state session))))
+    (or (cl-position state claude-manager-panel--state-order)
+        most-positive-fixnum)))
+
 (defun claude-manager-panel-sort (sessions)
   "Return SESSIONS ordered by attention, then oldest state change, then id."
   (sort (copy-sequence sessions)
         (lambda (a b)
-          (let ((ra (or (cl-position (claude-manager-session-state a)
-                                     claude-manager-panel--state-order)
-                        most-positive-fixnum))
-                (rb (or (cl-position (claude-manager-session-state b)
-                                     claude-manager-panel--state-order)
-                        most-positive-fixnum))
+          (let ((ra (claude-manager-panel--rank a))
+                (rb (claude-manager-panel--rank b))
                 (ta (or (claude-manager-session-changed-at a) 0))
                 (tb (or (claude-manager-session-changed-at b) 0)))
             (cond ((/= ra rb) (< ra rb))
@@ -101,8 +112,13 @@ COLUMN is one of `state', `name', `tags', `elapsed', `tool', `subagents',
 `context', `wt' and `host'.  The result is a face, a list of faces or nil.
 A dead row is dimmed everywhere; then the special values `—', `…', blank and
 `?' win over the rule of the column."
-  (let ((state (claude-manager-session-state session)))
+  (let ((state (claude-manager-session-state session))
+        (step (claude-manager-operation-step (claude-manager-session-id session))))
     (cond
+     ((and step (eq column 'state))
+      (if (eq step 'confirm)
+          'claude-manager-state-needs-permission
+        'claude-manager-state-working))
      ((eq state 'dead)
       (cond ((not (eq column 'state)) 'claude-manager-dead-row)
             ((claude-manager-session-lost-connection session)
@@ -148,13 +164,27 @@ A dead row is dimmed everywhere; then the special values `—', `…', blank and
     (dead . "La sesión terminó"))
   "Tooltip of the Estado column for each state.")
 
+(defconst claude-manager-panel--step-help
+  '((starting . "Iniciando la sesión")
+    (resuming . "Retomando la sesión")
+    (stopping . "Deteniendo lo que sigue activo de la conversación")
+    (confirm . "Espera tu respuesta: pulsa R para responder o k para cancelar"))
+  "Tooltip of the Estado column for each step of an operation.")
+
 (defun claude-manager-panel--state-help (session)
-  "Return the tooltip of the Estado cell of SESSION."
-  (if (and (eq (claude-manager-session-state session) 'dead)
-           (claude-manager-session-lost-connection session))
-      "La sesión terminó porque se perdió la conexión con el host"
-    (cdr (assq (claude-manager-session-state session)
-               claude-manager-panel--state-help))))
+  "Return the tooltip of the Estado cell of SESSION.
+The error of its last failed operation, if any, follows the description."
+  (let* ((id (claude-manager-session-id session))
+         (step (claude-manager-operation-step id))
+         (error-text (claude-manager-operation-error id))
+         (base (cond
+                (step (cdr (assq step claude-manager-panel--step-help)))
+                ((and (eq (claude-manager-session-state session) 'dead)
+                      (claude-manager-session-lost-connection session))
+                 "La sesión terminó porque se perdió la conexión con el host")
+                (t (cdr (assq (claude-manager-session-state session)
+                              claude-manager-panel--state-help))))))
+    (if error-text (concat base "\n" error-text) base)))
 
 (defun claude-manager-panel--cell (column session text now)
   "Return TEXT as the cell of COLUMN for SESSION at NOW, with face and tooltip.
@@ -182,11 +212,17 @@ and the tooltip of its parts, so it is returned as is."
               (cl-mapcar
                (lambda (column text) (claude-manager-panel--cell column s text now))
               '(state name tags elapsed tool subagents context wt host)
-              (list (if (and (eq (claude-manager-session-state s) 'dead)
-                             (claude-manager-session-lost-connection s))
-                        "MUERTA (conexión)"
-                      (claude-manager-panel-state-label
-                       (claude-manager-session-state s)))
+              (list (cond
+                     ((claude-manager-operation-step
+                       (claude-manager-session-id s))
+                      (cdr (assq (claude-manager-operation-step
+                                  (claude-manager-session-id s))
+                                 claude-manager-panel--step-labels)))
+                     ((and (eq (claude-manager-session-state s) 'dead)
+                           (claude-manager-session-lost-connection s))
+                      "MUERTA (conexión)")
+                     (t (claude-manager-panel-state-label
+                         (claude-manager-session-state s))))
                     (or (funcall claude-manager-panel-name-function s) "")
                     (string-join (claude-manager-session-tags s) " ")
                     (claude-manager-panel-format-elapsed

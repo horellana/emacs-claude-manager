@@ -8,6 +8,7 @@
 (require 'claude-manager-model nil t)
 (require 'claude-manager-panel nil t)
 (require 'claude-manager-worktrees-test-helper)
+(require 'claude-manager-core-test-helper)
 (require 'tramp)
 
 (defconst claude-manager-panel-test--t0 100000.0 "Fixed clock origin.")
@@ -558,6 +559,104 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
       (should (eq first (claude-manager-panel-buffer)))
       (should (= 1 (cl-count-if (lambda (b) (equal "*claude-manager*" (buffer-name b)))
                                 (buffer-list)))))))
+
+;;; Operation in progress (non-blocking-session-ops, T32-T35)
+
+(defmacro claude-manager-panel-test--with-steps (ids &rest body)
+  "Run BODY; whatever steps it set on the sessions IDS are cleared at the end."
+  (declare (indent 1))
+  `(unwind-protect (progn ,@body)
+     (dolist (id ,ids) (claude-manager-operation-set-step id nil))))
+
+(defun claude-manager-panel-test--state-cell (id)
+  "Text of the Estado cell of the panel row of session ID."
+  (claude-manager-panel-refresh)
+  (nth 0 (cdr (assoc id (claude-manager-panel-test--rows)))))
+
+(ert-deftest claude-manager-panel-operation-step-replaces-the-state-label-and-leaves-the-state ()
+  "T32: each step is shown in place of the state; without one the row shows the state."
+  (claude-manager-panel-test--with
+    (let ((s (claude-manager-panel-test--mk "op-row" 'dead 5)))
+      (claude-manager-panel-open)
+      (claude-manager-panel-test--with-steps '("op-row")
+        (should (equal "MUERTA" (claude-manager-panel-test--state-cell "op-row")))
+        (dolist (case '((starting . "INICIANDO") (resuming . "RETOMANDO")
+                        (stopping . "DETENIENDO") (confirm . "CONFIRMAR")))
+          (claude-manager-operation-set-step "op-row" (car case))
+          (should (eq (car case) (claude-manager-operation-step "op-row")))
+          (should (equal (cdr case)
+                         (claude-manager-panel-test--state-cell "op-row")))
+          (should (eq 'dead (claude-manager-session-state s))))
+        (claude-manager-operation-set-step "op-row" nil)
+        (should (null (claude-manager-operation-step "op-row")))
+        (should (equal "MUERTA" (claude-manager-panel-test--state-cell "op-row")))))))
+
+(ert-deftest claude-manager-panel-operation-step-of-a-live-state-is-shown-instead-of-it ()
+  "T32: the step replaces the label whatever the state; the other rows are untouched."
+  (claude-manager-panel-test--with
+    (let ((s (claude-manager-panel-test--mk "op-idle" 'idle 5)))
+      (claude-manager-panel-test--mk "op-other" 'working 5)
+      (claude-manager-panel-open)
+      (claude-manager-panel-test--with-steps '("op-idle")
+        (claude-manager-operation-set-step "op-idle" 'stopping)
+        (should (equal "DETENIENDO" (claude-manager-panel-test--state-cell "op-idle")))
+        (should (equal "TRABAJANDO" (claude-manager-panel-test--state-cell "op-other")))
+        (should (eq 'idle (claude-manager-session-state s)))))))
+
+(ert-deftest claude-manager-panel-a-row-waiting-for-confirmation-sorts-before-every-done-working-idle-and-dead-row ()
+  "T33: CONFIRMAR comes before TERMINÓ, TRABAJANDO, ESPERA and MUERTA, whatever its age."
+  (claude-manager-panel-test--with
+    (let ((ss (list (claude-manager-panel-test--mk "done" 'done 900)
+                    (claude-manager-panel-test--mk "work" 'working 900)
+                    (claude-manager-panel-test--mk "idle" 'idle 900)
+                    (claude-manager-panel-test--mk "dead" 'dead 900)
+                    (claude-manager-panel-test--mk "conf" 'dead 1))))
+      (claude-manager-panel-test--with-steps '("conf")
+        (claude-manager-operation-set-step "conf" 'confirm)
+        (let ((ids (claude-manager-panel-test--ids (claude-manager-panel-sort ss))))
+          (should (equal "conf" (car ids)))
+          (should (equal '("done" "work" "idle" "dead") (cdr ids))))
+        (claude-manager-panel-open)
+        (should (equal "conf" (car (claude-manager-panel-test--row-ids))))))))
+
+(ert-deftest claude-manager-panel-a-step-other-than-confirm-keeps-the-position-of-the-state ()
+  "T34: INICIANDO, RETOMANDO and DETENIENDO do not move a row."
+  (claude-manager-panel-test--with
+    (let ((ss (list (claude-manager-panel-test--mk "work" 'working 100)
+                    (claude-manager-panel-test--mk "idle" 'idle 100)
+                    (claude-manager-panel-test--mk "dead-new" 'dead 10)
+                    (claude-manager-panel-test--mk "dead-old" 'dead 500))))
+      (claude-manager-panel-test--with-steps '("work" "idle" "dead-new" "dead-old")
+        (let ((plain (claude-manager-panel-test--ids (claude-manager-panel-sort ss))))
+          (should (equal '("work" "idle" "dead-old" "dead-new") plain))
+          (claude-manager-operation-set-step "dead-new" 'starting)
+          (claude-manager-operation-set-step "dead-old" 'resuming)
+          (claude-manager-operation-set-step "idle" 'stopping)
+          (should (equal plain (claude-manager-panel-test--ids
+                                (claude-manager-panel-sort ss)))))))))
+
+(ert-deftest claude-manager-panel-state-tooltip-shows-the-error-stored-by-the-operation ()
+  "T35: a resume that fails after the command returned leaves its text in the tooltip."
+  (claude-manager-core-test-with
+    (let* ((id (claude-manager-uuid))
+           (text "testhost no respondió en 10 s"))
+      (claude-manager-session-register
+       (make-claude-manager-session
+        :id id :claude-session-id id :dir "/ssh:testhost:/tmp/proj"
+        :state 'dead :changed-at 900.0 :tags '("proj")))
+      (claude-manager-panel-open)
+      (cl-letf (((symbol-function 'claude-manager-remote--preflight)
+                 (lambda (_remote _id _resume _sock-id callback)
+                   (claude-manager-run-at 0 callback nil text)
+                   nil)))
+        (let ((result (claude-manager-test-await (claude-manager-resume id))))
+          (should (eq 'error (nth 0 result)))
+          (should (equal text (nth 2 result)))))
+      (claude-manager-core-test-flush 2)
+      (let ((cell (nth 0 (claude-manager-core-test-row id))))
+        (should (equal "MUERTA" cell))
+        (should (string-match-p (regexp-quote text)
+                                (or (get-text-property 0 'help-echo cell) "")))))))
 
 (provide 'claude-manager-panel-test)
 ;;; claude-manager-panel-test.el ends here

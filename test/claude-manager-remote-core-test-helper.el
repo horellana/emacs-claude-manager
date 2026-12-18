@@ -67,9 +67,8 @@ killed and awaited before the environment is torn down."
     `(claude-manager-core-test-with
        (claude-manager-remote-test-with
          ,@(nreverse options)
-         (claude-manager-test-with-real-timers
-           (unwind-protect (progn ,@body)
-             (ignore-errors (claude-manager-remote-core-test--quiesce))))))))
+         (unwind-protect (progn ,@body)
+           (ignore-errors (claude-manager-remote-core-test--quiesce)))))))
 
 (defmacro claude-manager-remote-core-test-ui (password confirm &rest body)
   "Run BODY with `read-passwd' returning PASSWORD and `y-or-n-p' CONFIRM.
@@ -125,9 +124,20 @@ empty before and after BODY."
     (make-directory d t)
     d))
 
+(defun claude-manager-remote-core-test-create-at (path)
+  "Create a session in the TRAMP name PATH; await it and return the session.
+A pause (the keychain password of a locked host) is answered by pressing R on
+the row, so the stubbed `read-passwd' of `claude-manager-remote-core-test-ui'
+gives the password.  Fail unless the operation ends `ok'."
+  (let ((result (claude-manager-core-test-await-answering
+                  (claude-manager-create path))))
+    (should (eq 'ok (nth 0 result)))
+    (nth 1 result)))
+
 (defun claude-manager-remote-core-test-create (name)
-  "Create a session in new remote directory NAME; return it."
-  (claude-manager-create
+  "Create a session in new remote directory NAME; await it and return it.
+Fail unless the operation ends `ok'."
+  (claude-manager-remote-core-test-create-at
    (claude-manager-remote-core-test-tramp
     (claude-manager-remote-core-test-dir name))))
 
@@ -192,19 +202,111 @@ a local path of the fake remote.  Return the list of session ids."
         #'string<))
 
 (defun claude-manager-remote-core-test--refused (thunk &optional max-calls)
-  "Run THUNK, which must signal `user-error' and leave nothing behind.
+  "Run THUNK, which must signal `user-error' at once and leave nothing behind.
 At most MAX-CALLS (default 1: the preflight) stub calls may have been made.
 Return the message."
   (let* ((buffers (claude-manager-remote-core-test--visible-buffers))
-         (err (should-error (funcall thunk) :type 'user-error))
-         (calls (claude-manager-remote-test-calls)))
+         (err (should-error (funcall thunk) :type 'user-error)))
+    (claude-manager-remote-core-test--left-nothing buffers max-calls)
+    (cadr err)))
+
+(defun claude-manager-remote-core-test--left-nothing (buffers max-calls)
+  "Check that a refused operation left nothing behind.
+BUFFERS are the visible buffers before it; at most MAX-CALLS (default 1) stub
+calls were made, none a launch, and no session, file or buffer remains."
+  (let ((calls (claude-manager-remote-test-calls)))
     (should (null (claude-manager-remote-test-launch-calls)))
     (should (<= (length calls) (or max-calls 1)))
     (should-not (cl-some (lambda (c) (member "-R" (plist-get c :argv))) calls))
     (should (null (claude-manager-sessions)))
     (should-not (file-exists-p claude-manager-registry-file))
-    (should (equal buffers (claude-manager-remote-core-test--visible-buffers)))
-    (cadr err)))
+    (should (equal buffers (claude-manager-remote-core-test--visible-buffers)))))
+
+(defmacro claude-manager-remote-core-test--refused-late (form &optional max-calls)
+  "Run FORM, a call (FUNCTION ARG...), which must end in an error after it returned.
+The error text was shown, and it left nothing behind, as in `--refused'.
+Return the text."
+  (declare (indent 0))
+  `(let* ((buffers (claude-manager-remote-core-test--visible-buffers))
+          (err (claude-manager-core-test-late-error ,form)))
+     (claude-manager-remote-core-test--left-nothing buffers ,max-calls)
+     err))
+
+(defvar claude-manager-remote-core-test--prompted nil
+  "Names of the question functions called while prompts were forbidden.")
+
+(defmacro claude-manager-remote-core-test-forbidding-prompts (&rest body)
+  "Run BODY with every way of asking the user recording the call and answering nil.
+The names of the functions called are in `claude-manager-remote-core-test--prompted'."
+  (declare (indent 0))
+  `(let ((claude-manager-remote-core-test--prompted nil))
+     (cl-letf (((symbol-function 'y-or-n-p)
+                (lambda (&rest _) (push 'y-or-n-p claude-manager-remote-core-test--prompted) nil))
+               ((symbol-function 'read-passwd)
+                (lambda (&rest _) (push 'read-passwd claude-manager-remote-core-test--prompted) nil))
+               ((symbol-function 'read-from-minibuffer)
+                (lambda (&rest _) (push 'read-from-minibuffer claude-manager-remote-core-test--prompted) nil))
+               ((symbol-function 'read-string)
+                (lambda (&rest _) (push 'read-string claude-manager-remote-core-test--prompted) nil))
+               ((symbol-function 'completing-read)
+                (lambda (&rest _) (push 'completing-read claude-manager-remote-core-test--prompted) nil)))
+       ,@body)))
+
+(defun claude-manager-remote-core-test-step (id)
+  "The visible step of the operation of session ID."
+  (claude-manager-operation-step id))
+
+(defun claude-manager-remote-core-test-help (id)
+  "Tooltip of the Estado cell of the panel row of ID, redrawn first."
+  (claude-manager-remote-core-test-label id)
+  (get-text-property 0 'help-echo (nth 0 (claude-manager-core-test-row id))))
+
+(defun claude-manager-remote-core-test-wait-confirm (id &optional timeout)
+  "Wait until the operation of ID waits in CONFIRMAR; fail if it ends or does not.
+Return when it does."
+  (claude-manager-test-wait-until
+   (lambda () (or (eq 'confirm (claude-manager-operation-step id))
+                  (null (claude-manager-operation-get id))))
+   (or timeout 5))
+  (should (eq 'confirm (claude-manager-operation-step id))))
+
+(defun claude-manager-remote-core-test-press (key id)
+  "Press KEY (R, k, x, r or t) on the panel row of session ID."
+  (claude-manager-remote-core-test-command-on-row
+   id (lookup-key claude-manager-panel-mode-map (kbd key))))
+
+(defun claude-manager-remote-core-test-preflights ()
+  "Stub calls that ran the preflight script (not a stop, not a launch)."
+  (cl-remove-if-not
+   (lambda (c)
+     (and (not (member "-tt" (plist-get c :argv)))
+          (string-match-p "sockdir=ok"
+                          (claude-manager-remote-core-test--command c))))
+   (claude-manager-remote-test-calls)))
+
+(defun claude-manager-remote-core-test-should-one-launch ()
+  "Wait for the launch record of the stub, then check that it stays one.
+The stub writes its record some tens of ms after it starts."
+  (claude-manager-remote-core-test-wait-launches 1 5)
+  (claude-manager-test-settle 0.15)
+  (should (= 1 (length (claude-manager-remote-test-launch-calls)))))
+
+(defun claude-manager-remote-core-test-last-call-pid ()
+  "Pid of the stub of the last ssh call logged."
+  (plist-get (car (last (claude-manager-remote-test-calls))) :pid))
+
+(defun claude-manager-remote-core-test-wait-call-count (n &optional timeout)
+  "Wait until the stub logged N calls (launches included); non-nil if it did."
+  (claude-manager-test-wait-until
+   (lambda () (>= (length (claude-manager-remote-test-calls)) n))
+   (or timeout 10)))
+
+(defun claude-manager-remote-core-test-wait-gone (pid &optional timeout)
+  "Wait until process PID and its group are gone; non-nil if they went."
+  (claude-manager-test-wait-until
+   (lambda () (and (not (claude-manager-remote-test-process-alive-p pid))
+                   (not (claude-manager-remote-test-group-alive-p pid))))
+   (or timeout 3)))
 
 ;;; Pipeline stub control
 

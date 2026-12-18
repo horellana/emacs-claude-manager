@@ -43,10 +43,21 @@
         :path (or path claude-manager-remote-test-home)))
 
 (defun claude-manager-remote-preflight-test--preflight (&optional path resume id)
-  (claude-manager-remote--preflight
-   (claude-manager-remote-preflight-test--remote path)
-   (or id claude-manager-remote-preflight-test--id)
-   resume))
+  "Run the asynchronous preflight and wait for its callback, in real time.
+Return the plist it gives; signal a `user-error' with its text if it fails."
+  (let* ((calls nil)
+         (proc (claude-manager-remote--preflight
+                (claude-manager-remote-preflight-test--remote path)
+                (or id claude-manager-remote-preflight-test--id)
+                resume nil
+                (lambda (&rest args) (push args calls)))))
+    (should (processp proc))
+    (should (claude-manager-test-wait-until (lambda () calls) 30))
+    (claude-manager-test-settle 0.02)
+    (should (= 1 (length calls)))
+    (pcase (car calls)
+      (`(,plist ,err)
+       (if err (user-error "%s" err) plist)))))
 
 (defun claude-manager-remote-preflight-test--error (&optional path resume)
   "Run a preflight expected to fail; return the `user-error' message."
@@ -388,14 +399,27 @@
                 (encode-coding-string password 'utf-8))
         claude-manager-remote-preflight-test--no-auth))
 
+(defun claude-manager-remote-preflight-test--verify (password)
+  "Verify PASSWORD against the fake host, in real time; return what the callback got.
+The callback must run exactly once; its arguments come back as a list."
+  (let* ((calls nil)
+         (proc (claude-manager-remote--verify-password
+                (claude-manager-remote-preflight-test--remote) password
+                (lambda (&rest args) (push args calls)))))
+    (ignore proc)
+    (should (claude-manager-test-wait-until (lambda () calls) 30))
+    (claude-manager-test-settle 0.05)
+    (should (= 1 (length calls)))
+    (car calls)))
+
 (ert-deftest claude-manager-remote-verify-password-accepts-the-right-password-sent-on-stdin ()
+  "The callback gets (t); the password reached security by stdin and is in no argv."
   :tags '(:integration)
   (dolist (pw '("secreto" "p'a$s \"w\" \\ ord ñ日"))
     (claude-manager-remote-test-with
       :programs claude-manager-remote-preflight-test--darwin-programs
       :env (claude-manager-remote-preflight-test--locked-env pw)
-      (should (claude-manager-remote--verify-password
-               (claude-manager-remote-preflight-test--remote) pw))
+      (should (equal '(t) (claude-manager-remote-preflight-test--verify pw)))
       ;; The fake security saw exactly the password's bytes and matched.
       (should (string-match-p
                (format "stdin-bytes=%d match" (string-bytes pw))
@@ -405,28 +429,62 @@
                              (plist-get call :argv)))))))
 
 (ert-deftest claude-manager-remote-verify-password-rejects-a-wrong-password ()
+  "The callback gets (nil)."
   :tags '(:integration)
   (claude-manager-remote-test-with
     :programs claude-manager-remote-preflight-test--darwin-programs
     :env (claude-manager-remote-preflight-test--locked-env "secreto")
-    (should-not (claude-manager-remote--verify-password
-                 (claude-manager-remote-preflight-test--remote) "equivocada"))
+    (should (equal '(nil) (claude-manager-remote-preflight-test--verify "equivocada")))
     (should (string-match-p "no-match"
                             (claude-manager-remote-test-read
                              ".stub-keychain/log")))))
 
-(ert-deftest claude-manager-remote-verify-password-gives-up-on-a-silent-host-at-the-preflight-timeout ()
-  "T39: with the preflight timeout at 1 s a silent host gives nil in under 2.5 s."
+(ert-deftest claude-manager-remote-verify-password-returns-at-once-and-answers-later ()
+  "The call returns in < 50 ms while the host takes 1 s; the callback runs once, with (t)."
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    :programs claude-manager-remote-preflight-test--darwin-programs
+    :env (claude-manager-remote-preflight-test--locked-env "secreto")
+    (claude-manager-remote-test-set-delay 1)
+    (let* ((calls nil)
+           (t0 (float-time))
+           (_ (claude-manager-remote--verify-password
+               (claude-manager-remote-preflight-test--remote) "secreto"
+               (lambda (&rest args) (push args calls))))
+           (elapsed (- (float-time) t0)))
+      (should (< elapsed 0.05))
+      (should (null calls))
+      (should (claude-manager-test-wait-until (lambda () calls) 10))
+      (claude-manager-test-settle 0.1)
+      (should (equal '((t)) calls)))))
+
+(ert-deftest claude-manager-remote-verify-password-gives-up-on-a-silent-host-at-the-timeout-on-the-fake-clock ()
+  "T39: no answer at 9.9 s; at 10 s the callback gets (nil), once; the stub is gone."
   :tags '(:integration)
   (claude-manager-remote-test-with
     :programs claude-manager-remote-preflight-test--darwin-programs
     :env '("SSH_STUB_SLEEP=30")
-    (let* ((start (float-time))
-           (ok (let ((claude-manager-remote--preflight-timeout 1))
-                 (claude-manager-remote--verify-password
-                  (claude-manager-remote-preflight-test--remote) "secreto"))))
-      (should-not ok)
-      (should (< (- (float-time) start) 2.5)))))
+    (claude-manager-test-with-clock 1000.0
+      (let* ((calls nil)
+             (_ (claude-manager-remote--verify-password
+                 (claude-manager-remote-preflight-test--remote) "secreto"
+                 (lambda (&rest args) (push args calls))))
+             (pid (progn
+                    (should (claude-manager-test-wait-until
+                             (lambda () (claude-manager-remote-test-calls)) 5))
+                    (plist-get (car (claude-manager-remote-test-calls)) :pid))))
+        (should (claude-manager-remote-test-process-alive-p pid))
+        (claude-manager-test-advance-clock 9.9)
+        (should (null calls))
+        (should (claude-manager-remote-test-process-alive-p pid))
+        (claude-manager-test-advance-clock 0.2)
+        (should (equal '((nil)) calls))
+        (should (claude-manager-test-wait-until
+                 (lambda () (not (claude-manager-remote-test-process-alive-p pid)))
+                 2))
+        (claude-manager-test-settle 0.1)
+        (should (= 1 (length calls)))
+        (should-not (claude-manager-remote-preflight-test--stub-pids))))))
 
 ;;; Remote hook command (4.2)
 
@@ -939,5 +997,83 @@ Either may be nil.  The body is attachment lines, generated here."
       (should-not (plist-get r :background))
       (should (eq 'ok (plist-get r :auth)))
       (should (< elapsed 10)))))
+
+;;; The preflight does not wait (non-blocking-session-ops, T36-T38)
+
+(defvar claude-manager-remote--preflight-timeout)
+
+(ert-deftest claude-manager-remote-preflight-returns-its-process-at-once-and-gives-the-same-plist-later ()
+  "T36: the host takes 1 s; the call returns in under 50 ms; the callback gets what the synchronous call gave."
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((calls nil))
+      (claude-manager-remote-test-set-delay 1)
+      (let* ((t0 (float-time))
+             (proc (claude-manager-remote--preflight
+                    (claude-manager-remote-preflight-test--remote)
+                    claude-manager-remote-preflight-test--id nil nil
+                    (lambda (&rest args) (push args calls))))
+             (elapsed (- (float-time) t0)))
+        (should (processp proc))
+        (should (< elapsed 0.05))
+        (should (process-live-p proc))
+        (should (null calls)))
+      (should (claude-manager-test-wait-until (lambda () calls) 10))
+      (claude-manager-remote-test-set-delay nil)
+      (let ((expected (claude-manager-remote-preflight-test--preflight)))
+        (should (= 1 (length calls)))
+        (should (equal (list expected nil) (car calls)))
+        (should (eq 'ok (plist-get expected :auth)))))))
+
+(ert-deftest claude-manager-remote-preflight-timeout-follows-the-fake-clock-and-is-read-when-called ()
+  "T37: rebound to 3 s only around the call: nothing at 2.9 s, the error at 3 s, the stub gone, one callback."
+  :tags '(:integration)
+  (claude-manager-remote-test-with :env '("SSH_STUB_SLEEP=30")
+    (claude-manager-test-with-clock 1000.0
+      (let* ((calls nil)
+             (proc (let ((claude-manager-remote--preflight-timeout 3))
+                     (claude-manager-remote--preflight
+                      (claude-manager-remote-preflight-test--remote)
+                      claude-manager-remote-preflight-test--id nil nil
+                      (lambda (&rest args) (push args calls)))))
+             (pid (process-id proc)))
+        (should (process-live-p proc))
+        (claude-manager-test-advance-clock 2.9)
+        (should (null calls))
+        (should (process-live-p proc))
+        (claude-manager-test-advance-clock 0.2)
+        (should (equal '((nil "testhost no respondió en 3 s")) calls))
+        (should (claude-manager-test-wait-until
+                 (lambda () (not (claude-manager-remote-test-process-alive-p pid)))
+                 2))
+        (claude-manager-test-settle 0.1)
+        (should (= 1 (length calls)))
+        (should-not (claude-manager-remote-preflight-test--stub-pids))))))
+
+(ert-deftest claude-manager-remote-preflight-refuses-a-bad-id-or-a-hostile-host-at-once-without-a-process ()
+  "T38: both are synchronous user-errors; no process, no ssh call, no callback."
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    (let ((calls nil)
+          (before (process-list)))
+      (cl-flet ((cb (&rest args) (push args calls)))
+        (should-error
+         (claude-manager-remote--preflight
+          (claude-manager-remote-preflight-test--remote) "no-es-un-id" nil nil #'cb)
+         :type 'user-error)
+        (should-error
+         (claude-manager-remote--preflight
+          (claude-manager-remote-preflight-test--remote)
+          claude-manager-remote-preflight-test--id nil "tampoco" #'cb)
+         :type 'user-error)
+        (should-error
+         (claude-manager-remote--preflight
+          (list :user nil :host "-oProxyCommand=evil" :port nil :path "/")
+          claude-manager-remote-preflight-test--id nil nil #'cb)
+         :type 'user-error))
+      (should (null calls))
+      (should (equal before (process-list)))
+      (claude-manager-test-settle 0.1)
+      (should (null (claude-manager-remote-test-calls))))))
 
 ;;; claude-manager-remote-preflight-test.el ends here

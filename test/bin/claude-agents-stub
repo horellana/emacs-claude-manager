@@ -11,6 +11,10 @@
 # Switches (a file in $HOME with that name; its content is the argument):
 #   agents-unsupported  `agents': stderr "error: unknown command 'agents'", exit 1
 #   agents-hang         `agents': sleeps (exec, so TERM stops it)
+#   agents-delay        `agents': sleeps that many seconds (the file's content;
+#                       fractions allowed), then answers as it would without the
+#                       switch; TERM ends it at once, sleep included.  agents-hang
+#                       wins over it
 #   agents-exit         `agents': exits with the code in the file
 #   agents-stderr       `agents': also writes noise to stderr
 #   stop-ignored        `stop ID': exit 0 and changes nothing
@@ -24,6 +28,13 @@ case $1 in
     if [ -e "$home/agents-unsupported" ]; then
       echo "error: unknown command 'agents'" >&2
       exit 1
+    fi
+    if [ -e "$home/agents-delay" ]; then
+      sleep "$(cat "$home/agents-delay")" &
+      child=$!
+      trap 'kill "$child" 2>/dev/null; exit 143' TERM INT HUP
+      wait "$child"
+      trap - TERM INT HUP
     fi
     [ -e "$home/agents-hang" ] && exec sleep 60
     [ -e "$home/agents-stderr" ] && echo "warning: noisy stderr from claude agents" >&2

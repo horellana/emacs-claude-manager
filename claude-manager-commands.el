@@ -84,6 +84,7 @@ by `claude-manager-create' (locally, or by the remote preflight)."
   (interactive)
   (let* ((session (claude-manager--row-session))
          (id (claude-manager-session-id session)))
+    (claude-manager-core-check-idle id)
     (claude-manager-rename id (claude-manager--read-name session))))
 
 (defun claude-manager-edit-tags ()
@@ -91,34 +92,43 @@ by `claude-manager-create' (locally, or by the remote preflight)."
   (interactive)
   (let* ((session (claude-manager--row-session))
          (id (claude-manager-session-id session)))
+    (claude-manager-core-check-idle id)
     (claude-manager-set-tags id (claude-manager--read-tags session))))
 
 (defun claude-manager-kill-session ()
-  "Terminate the session on this line after confirming."
+  "Terminate the session on this line after confirming.
+A row with an operation in progress has it cancelled instead, without asking."
   (interactive)
   (let* ((session (claude-manager--row-session))
          (id (claude-manager-session-id session)))
-    (unless (claude-manager-core--live-p session)
-      (user-error "Session is not running"))
-    (when (and (claude-manager--confirm "Kill this Claude session? ")
-               ;; It may have ended while the question was open.
-               (claude-manager-core--live-p session))
-      (claude-manager-kill id))))
+    (if (claude-manager-operation-get id)
+        (claude-manager-core-cancel-operation id)
+      (unless (claude-manager-core--live-p session)
+        (user-error "Session is not running"))
+      (when (and (claude-manager--confirm "Kill this Claude session? ")
+                 ;; It may have ended while the question was open.
+                 (claude-manager-core--live-p session))
+        (claude-manager-kill id)))))
 
 (defun claude-manager-forget-session ()
   "Forget the dead session on this line after confirming."
   (interactive)
   (let* ((session (claude-manager--row-session))
          (id (claude-manager-session-id session)))
+    (claude-manager-core-check-idle id)
     (when (claude-manager-core--live-p session)
       (user-error "Session is still running; kill it first"))
     (when (claude-manager--confirm "Forget this Claude session? ")
       (claude-manager-forget id))))
 
 (defun claude-manager-resume-session ()
-  "Relaunch the dead session on this line."
+  "Relaunch the dead session on this line.
+On a row whose operation waits in CONFIRMAR, ask its question and go on."
   (interactive)
-  (claude-manager-resume (claude-manager--row-id)))
+  (let ((id (claude-manager--row-id)))
+    (if (eq 'confirm (claude-manager-operation-step id))
+        (claude-manager-core-answer id)
+      (claude-manager-resume id))))
 
 (transient-define-prefix claude-manager-dispatch ()
   "Menu of the Claude session panel."

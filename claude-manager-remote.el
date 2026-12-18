@@ -138,8 +138,9 @@ one comes first, so `alist-get' finds it."
 INPUT, when non-nil, is sent on stdin.  Return the process at once.
 CALLBACK is called exactly once with (EXIT STDOUT STDERR), where EXIT is nil
 when the call took more than TIMEOUT seconds and the process (with its
-children) was killed.  An invalid REMOTE signals a `user-error' before
-anything is started."
+children) was killed.  Calling the function in the process property
+`claude-manager-abort' ends the call at once, as a timeout does.  An invalid
+REMOTE signals a `user-error' before anything is started."
   (let* ((argv (if remote
                    (append (claude-manager-remote--ssh-args remote)
                            (list command))
@@ -173,6 +174,7 @@ anything is started."
                       :sentinel (lambda (_proc _event) (check))))
         (error (kill-buffer out) (kill-buffer err)
                (signal (car failure) (cdr failure))))
+      (process-put proc 'claude-manager-abort (lambda () (finish nil)))
       (setq errproc (get-buffer-process err))
       (when errproc
         (set-process-query-on-exit-flag errproc nil)
@@ -182,19 +184,6 @@ anything is started."
         (when input (process-send-string proc input))
         (process-send-eof proc))
       proc)))
-
-(defun claude-manager-remote--run (remote command &optional input)
-  "Run COMMAND on REMOTE through ssh and wait for it.
-It waits at most `claude-manager-remote--preflight-timeout' seconds.
-INPUT, when non-nil, is sent on stdin.  Return (EXIT STDOUT STDERR), where
-EXIT is nil when the call timed out and the process was killed."
-  (let ((result nil))
-    (claude-manager-remote--run-async
-     remote command input claude-manager-remote--preflight-timeout
-     (lambda (&rest values) (setq result values)))
-    (while (not result)
-      (accept-process-output nil 0.05))
-    result))
 
 ;;; Preflight
 
@@ -299,37 +288,46 @@ dropped; anything unreadable gives nil without signaling."
        (not (string-match-p "[\n\r]" value))
        value))
 
-(defun claude-manager-remote--preflight (remote emacs-id &optional resume sock-id)
-  "Check REMOTE in one synchronous ssh call and return what the launch needs.
+(defun claude-manager-remote--preflight (remote emacs-id resume sock-id callback)
+  "Check REMOTE in one ssh call; give CALLBACK what the launch needs.
+Return the process at once.  CALLBACK is called once with (PLIST ERR): PLIST is
+the plist the launch needs and ERR nil, or PLIST nil and ERR the text of the
+error, which names the host when anything is missing or it does not answer.
 EMACS-ID is the conversation id; SOCK-ID, default EMACS-ID, names the
 sockets to clean up.  RESUME non-nil also looks for a live
 orphan of the conversation; nil also asks for the git toplevel.  See the
-header of the unit tests for the plist returned.  Signal a `user-error'
-naming the host when anything is missing or the host does not answer."
+header of the unit tests for the plist returned.  An invalid id or host
+signals a `user-error' before anything is started."
   (claude-manager-remote--check-word "id" emacs-id
                                      claude-manager-remote--id-regexp)
   (claude-manager-remote--check-word "id" (or sock-id emacs-id)
                                      claude-manager-remote--id-regexp)
   (let* ((host (plist-get remote :host))
          (dir (or (plist-get remote :path) ""))
+         (timeout claude-manager-remote--preflight-timeout)
          (script (concat (format "dir=%s; id=%s; sid=%s; resume=%d\n"
                                  (claude-manager-remote--quote dir)
                                  (claude-manager-remote--quote emacs-id)
                                  (claude-manager-remote--quote (or sock-id emacs-id))
                                  (if resume 1 0))
-                         claude-manager-remote--preflight-script))
-         (result (claude-manager-remote--run
-                  remote (claude-manager-remote--login-command script)))
-         (exit (nth 0 result))
-         (alist (claude-manager-remote--parse-output (nth 1 result))))
-    (cond
-     ((null exit)
-      (user-error "%s no respondió en %d s" host
-                  claude-manager-remote--preflight-timeout))
-     ((/= exit 0)
-      (user-error "No se pudo ejecutar ssh en %s: %s" host
-                  (string-trim (nth 2 result)))))
-    (claude-manager-remote--preflight-plist host dir alist resume emacs-id)))
+                         claude-manager-remote--preflight-script)))
+    (claude-manager-remote--run-async
+     remote (claude-manager-remote--login-command script) nil timeout
+     (lambda (exit stdout stderr)
+       (apply callback
+              (condition-case err
+                  (progn
+                    (cond
+                     ((null exit)
+                      (user-error "%s no respondió en %d s" host timeout))
+                     ((/= exit 0)
+                      (user-error "No se pudo ejecutar ssh en %s: %s" host
+                                  (string-trim stderr))))
+                    (list (claude-manager-remote--preflight-plist
+                           host dir (claude-manager-remote--parse-output stdout)
+                           resume emacs-id)
+                          nil))
+                (user-error (list nil (cadr err)))))))))
 
 (defun claude-manager-remote--preflight-plist (host dir alist resume claude-id)
   "Validate the parsed preflight ALIST of HOST and DIR; return the plist.
@@ -429,20 +427,24 @@ Return nil for an unknown NONCE, one without password or already collected."
     (and (stringp password)
          (base64-encode-string (encode-coding-string password 'utf-8) t))))
 
-(defun claude-manager-remote--verify-password (remote password)
-  "Return non-nil when PASSWORD unlocks the keychain of REMOTE.
-PASSWORD goes to `security unlock-keychain' on stdin (never in argv); then
-`claude auth status' is judged by `loggedIn'.  Wait at most 10 seconds."
-  (let* ((script (concat "security unlock-keychain >/dev/null 2>&1\n"
-                         "claude auth status </dev/null 2>/dev/null\n"
-                         "exit 0"))
-         (result (claude-manager-remote--run
-                  remote (claude-manager-remote--login-command script)
-                  (concat password "\n"))))
-    (and (eql (nth 0 result) 0)
-         (string-match-p "\"loggedIn\"[[:space:]]*:[[:space:]]*true"
-                         (nth 1 result))
-         t)))
+(defun claude-manager-remote--verify-password (remote password callback)
+  "Check in the background that PASSWORD unlocks the keychain of REMOTE.
+Return the process at once.  CALLBACK is called once with (OK), OK non-nil when
+`claude auth status' reports `loggedIn' after the unlock.  PASSWORD goes to
+`security unlock-keychain' on stdin (never in argv).  A host that does not
+answer within `claude-manager-remote--preflight-timeout' seconds gives nil."
+  (let ((script (concat "security unlock-keychain >/dev/null 2>&1\n"
+                        "claude auth status </dev/null 2>/dev/null\n"
+                        "exit 0")))
+    (claude-manager-remote--run-async
+     remote (claude-manager-remote--login-command script)
+     (concat password "\n") claude-manager-remote--preflight-timeout
+     (lambda (exit stdout _stderr)
+       (funcall callback
+                (and (eql exit 0)
+                     (string-match-p "\"loggedIn\"[[:space:]]*:[[:space:]]*true"
+                                     stdout)
+                     t))))))
 
 ;;; Transcript title and usage
 

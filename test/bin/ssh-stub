@@ -30,6 +30,14 @@
 # Control: SSH_STUB_EXIT=N exits N at once.  SSH_STUB_SLEEP=N prints nothing,
 # runs nothing, sleeps N seconds and exits 255 (TERM stops it).  SIGUSR1 while
 # the command runs makes the stub exit 255 and leaves the remote side running.
+#
+# Delay: if the file $SSH_STUB_HOME/.ssh-stub-delay exists and holds a number of
+# seconds, every call sleeps that long (after logging itself, before anything
+# else it does for the command, the -R socket included), then answers normally.
+# The sleep is a child of the stub in its process group: TERM, INT or HUP end
+# the stub with status 255 at once and a SIGKILL to the group ends both.  The
+# file is read per call, so a test can add or remove it between calls
+# (`claude-manager-remote-test-set-delay').
 exec 3<&0
 
 log=${SSH_STUB_LOG:-}
@@ -89,6 +97,20 @@ if [ -n "$SSH_STUB_SLEEP" ]; then
   trap 'kill "$sl" 2>/dev/null; finish 255' TERM INT HUP
   wait "$sl"
   finish 255
+fi
+
+delay_file=${SSH_STUB_HOME:+$SSH_STUB_HOME/.ssh-stub-delay}
+if [ -n "$delay_file" ] && [ -r "$delay_file" ]; then
+  delay=$(cat "$delay_file" 2>/dev/null)
+  case $delay in
+    ''|*[!0-9.]*) ;;
+    *)
+      sleep "$delay" &
+      sl=$!
+      trap 'kill "$sl" 2>/dev/null; finish 255' TERM INT HUP
+      wait "$sl"
+      trap - TERM INT HUP ;;
+  esac
 fi
 
 [ -n "$cmd" ] || { echo "ssh-stub: no remote command" >&2; finish 255; }

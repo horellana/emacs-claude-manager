@@ -96,8 +96,12 @@ It stays under `claude-manager-core--remote-call-cap'.")
 (defvar claude-manager-core--watcher-grace 5
   "Seconds the watcher waits between HUP and KILL of the group.")
 
+(defvar claude-manager-core--confirm-timeout 300
+  "Seconds a paused operation waits for the answer before it is cancelled.
+It is read when the pause starts.")
+
 (defvar claude-manager-core--killed-at (make-hash-table :test #'equal)
-  "Id of a remote session -> `float-time' at which the user killed it.")
+  "Id of a remote session -> `claude-manager-now' at which the user killed it.")
 
 (defvar claude-manager-core--title-reads (make-hash-table :test #'equal)
   "Ids of the sessions with a remote title read in flight.")
@@ -133,9 +137,16 @@ LABEL names its terminal buffer."
   (let ((handle (claude-manager-session-handle session)))
     (and handle (claude-manager-host-live-p handle))))
 
+(defun claude-manager-core--provisional-p (session)
+  "Return non-nil if SESSION is still being created, so it is not saved."
+  (let ((op (claude-manager-operation-get (claude-manager-session-id session))))
+    (and op (eq (claude-manager-op-type op) 'create))))
+
 (defun claude-manager-core--save ()
-  "Write every session to the registry file."
-  (claude-manager-registry-save (claude-manager-sessions)))
+  "Write every session to the registry file, but those still being created."
+  (claude-manager-registry-save
+   (cl-remove-if #'claude-manager-core--provisional-p
+                 (claude-manager-sessions))))
 
 (defun claude-manager-core--save-now ()
   "Write the registry as it is now, for the deferred save timer."
@@ -208,6 +219,221 @@ Wire its exit; signal `user-error' if it cannot start."
                          id (claude-manager-hooks-socket) programs))
              extra))))
 
+;;; Operations
+
+;; Creating and resuming a remote session are chains of steps with callbacks
+;; (see `claude-manager-op').  Each step runs through `--op-run', which does
+;; nothing when its operation is no longer the current one of the session, so
+;; the late callback of a cancelled operation is harmless.  A decision of the
+;; user pauses the operation (`--op-ask'); R on its row answers it.
+
+(defconst claude-manager-core--busy-text
+  "Ya hay una operación en curso en esta sesión")
+
+(defconst claude-manager-core--cancelled-text "Operación cancelada")
+
+(defconst claude-manager-core--expired-text
+  "La confirmación caducó; no se retomó la sesión")
+
+(defun claude-manager-core-check-idle (id)
+  "Signal a `user-error' if session ID has an operation in progress."
+  (when (claude-manager-operation-get id)
+    (user-error "%s" claude-manager-core--busy-text)))
+
+(defun claude-manager-core--op-id (op)
+  "Return the id of the session of OP."
+  (claude-manager-session-id (claude-manager-op-session op)))
+
+(defun claude-manager-core--op-current-p (op)
+  "Return non-nil if OP is the operation in progress on its session."
+  (eq op (claude-manager-operation-get (claude-manager-core--op-id op))))
+
+(defun claude-manager-core--op-set-step (op step)
+  "Show STEP for OP in the panel."
+  (when (claude-manager-core--op-current-p op)
+    (claude-manager-operation-set-step (claude-manager-core--op-id op) step)
+    (claude-manager-events-schedule-redraw)))
+
+(defun claude-manager-core--abort-process (proc)
+  "End the process PROC of a step, with its children, without calling back."
+  (when proc
+    (if-let* ((abort (process-get proc 'claude-manager-abort)))
+        (funcall abort)
+      (claude-manager-remote--kill-group proc))))
+
+(defun claude-manager-core--op-begin (session type step callback)
+  "Start an operation of TYPE on SESSION showing STEP; return it.
+CALLBACK is that of the caller.  Signal a `user-error' if there is one already."
+  (let ((id (claude-manager-session-id session)))
+    (claude-manager-core-check-idle id)
+    (let ((op (claude-manager-op--make :type type :session session
+                                       :callback callback)))
+      (claude-manager-operation-put id op)
+      (claude-manager-operation-set-error id nil)
+      (claude-manager-operation-set-step id step)
+      (claude-manager-events-schedule-redraw)
+      op)))
+
+(defun claude-manager-core--op-release (op)
+  "Make OP no longer current: stop its timer and process, clear its step.
+Return non-nil if it was the current one."
+  (when (claude-manager-core--op-current-p op)
+    (let ((id (claude-manager-core--op-id op))
+          (proc (claude-manager-op-process op)))
+      (claude-manager-operation-drop id)
+      (claude-manager-operation-set-step id nil)
+      (claude-manager-cancel-timer (claude-manager-op-timer op))
+      (setf (claude-manager-op-timer op) nil
+            (claude-manager-op-process op) nil
+            (claude-manager-op-pause op) nil)
+      (claude-manager-core--abort-process proc)
+      t)))
+
+(defun claude-manager-core--op-finish (op status &optional err after-release)
+  "End OP with STATUS (`ok', `error', `cancelled' or `declined') and ERR.
+Do nothing if OP is not the current one.  AFTER-RELEASE, a function, runs once
+the operation is gone and before the caller hears of it.  An ERR is shown with
+`message'; the error of a failed operation stays in the tooltip of its row.  A
+session whose creation did not end `ok' is removed."
+  (when (claude-manager-core--op-release op)
+    (let ((session (claude-manager-op-session op))
+          (id (claude-manager-core--op-id op)))
+      (if (and (eq (claude-manager-op-type op) 'create)
+               (not (eq status 'ok)))
+          ;; Its row goes away, and with it the place the error would show.
+          (claude-manager-session-remove id)
+        (when (eq status 'error)
+          (claude-manager-operation-set-error id err)))
+      (when after-release (funcall after-release))
+      (claude-manager-events-schedule-redraw)
+      (when err (message "%s" err))
+      (when-let* ((callback (claude-manager-op-callback op)))
+        (funcall callback status session err)))))
+
+(defun claude-manager-core--op-run (op fn)
+  "Call FN for a step of OP if OP is current; an error ends OP with `error'."
+  (when (claude-manager-core--op-current-p op)
+    (condition-case err
+        (funcall fn)
+      (error (claude-manager-core--op-finish
+              op 'error (error-message-string err))))))
+
+(defun claude-manager-core--op-start (op fn)
+  "Call FN, the first step of OP; if it signals, forget OP and signal again."
+  (condition-case err
+      (funcall fn)
+    (error
+     (when (claude-manager-core--op-release op)
+       (when (eq (claude-manager-op-type op) 'create)
+         (claude-manager-session-remove (claude-manager-core--op-id op)))
+       (claude-manager-events-schedule-redraw))
+     (signal (car err) (cdr err)))))
+
+(defun claude-manager-core--op-preflight (op remote claude-id resume sock-id then)
+  "Run the preflight of REMOTE for OP and call THEN with its plist.
+An error of the preflight ends OP.  CLAUDE-ID, RESUME and SOCK-ID are as in
+`claude-manager-remote--preflight'."
+  (setf (claude-manager-op-process op)
+        (claude-manager-remote--preflight
+         remote claude-id resume sock-id
+         (lambda (pre err)
+           (setf (claude-manager-op-process op) nil)
+           (claude-manager-core--op-run
+            op (lambda ()
+                 (if err
+                     (claude-manager-core--op-finish op 'error err)
+                   (funcall then pre))))))))
+
+(defun claude-manager-core--op-arm-expiry (op)
+  "Cancel OP when `claude-manager-core--confirm-timeout' seconds pass."
+  (setf (claude-manager-op-timer op)
+        (claude-manager-run-at
+         claude-manager-core--confirm-timeout
+         (lambda ()
+           (setf (claude-manager-op-timer op) nil)
+           (claude-manager-core--op-finish
+            op 'cancelled claude-manager-core--expired-text)))))
+
+(defun claude-manager-core--op-working-step (op)
+  "Return the step OP shows while it works: INICIANDO or RETOMANDO."
+  (if (eq (claude-manager-op-type op) 'create) 'starting 'resuming))
+
+(defun claude-manager-core--op-pause (op question decline continue &optional ask)
+  "Pause OP in CONFIRMAR until the user answers QUESTION with R on its row.
+Without ASK, the question is asked with `y-or-n-p': yes calls CONTINUE, no ends
+OP `declined' with the text DECLINE.  With ASK, a function that reads the
+answer (a hidden password), CONTINUE is called with what it returns."
+  (setf (claude-manager-op-pause op)
+        (list :question question :decline decline :continue continue :ask ask))
+  (claude-manager-core--op-set-step op 'confirm)
+  (claude-manager-core--op-arm-expiry op)
+  (message "%s" (format "«%s»: %s Pulsa R en el panel para responder o k para cancelar."
+                        (claude-manager-naming-effective-name
+                         (claude-manager-op-session op))
+                        (string-trim question))))
+
+(defun claude-manager-core--op-ask (op question decline continue)
+  "Decide whether OP may go on, following `claude-manager-resume-stop-running'.
+t calls CONTINUE; nil ends OP `declined' with the text DECLINE; any other value
+pauses OP in CONFIRMAR until the user answers QUESTION with R on its row, which
+then calls CONTINUE, or ends OP `declined' with DECLINE."
+  (cond
+   ((eq claude-manager-resume-stop-running t) (funcall continue))
+   ((null claude-manager-resume-stop-running)
+    (claude-manager-core--op-finish op 'declined decline))
+   (t (claude-manager-core--op-pause op question decline continue))))
+
+(defun claude-manager-core-answer (id)
+  "Ask the question the paused operation of session ID waits for; go on.
+The expiry is cancelled while the question is open and armed again if the user
+quits it, so the pause stays.  The operation leaves CONFIRMAR as soon as the
+answer is accepted.  Signal a `user-error' if ID is not paused."
+  (let* ((op (claude-manager-operation-get id))
+         (pause (and op (claude-manager-op-pause op))))
+    (unless pause (user-error "%s" claude-manager-core--busy-text))
+    (claude-manager-cancel-timer (claude-manager-op-timer op))
+    (setf (claude-manager-op-timer op) nil)
+    (let* ((ask (plist-get pause :ask))
+           (answer (condition-case nil
+                       (if ask
+                           (funcall ask)
+                         (y-or-n-p (plist-get pause :question)))
+                     (quit (when (claude-manager-core--op-current-p op)
+                             (claude-manager-core--op-arm-expiry op))
+                           (signal 'quit nil)))))
+      (when (claude-manager-core--op-current-p op)
+        (setf (claude-manager-op-pause op) nil)
+        (if (or ask answer)
+            (progn (claude-manager-core--op-set-step
+                    op (claude-manager-core--op-working-step op))
+                   (claude-manager-core--op-run
+                    op (if ask
+                           (lambda () (funcall (plist-get pause :continue) answer))
+                         (plist-get pause :continue))))
+          (claude-manager-core--op-finish op 'declined
+                                          (plist-get pause :decline)))))))
+
+(defun claude-manager-core-cancel-operation (id)
+  "Cancel the operation in progress on session ID; return nil if there is none.
+A paused one ends `declined' with its refusal text; any other, `cancelled'.
+Its process and timer are stopped."
+  (when-let* ((op (claude-manager-operation-get id)))
+    (if-let* ((pause (claude-manager-op-pause op)))
+        (claude-manager-core--op-finish op 'declined (plist-get pause :decline))
+      (claude-manager-core--op-finish op 'cancelled
+                                      claude-manager-core--cancelled-text))
+    t))
+
+(defun claude-manager-core--drop-operations ()
+  "Forget every operation, stopping its work; used when the manager restarts.
+Each is released before its process is aborted, so no callback acts."
+  (let (ops)
+    (maphash (lambda (_id op) (push op ops)) claude-manager--operations)
+    (mapc #'claude-manager-core--op-release ops))
+  (clrhash claude-manager--operations)
+  (clrhash claude-manager--operation-steps)
+  (clrhash claude-manager--operation-errors))
+
 ;;; Remote sessions
 
 (defun claude-manager-core--password-key (host)
@@ -219,25 +445,47 @@ Wire its exit; signal `user-error' if it cannot start."
   (when host
     (password-cache-remove (claude-manager-core--password-key host))))
 
-(defun claude-manager-core--keychain-password (remote pre)
-  "Return the verified keychain password of REMOTE when PRE says it is locked.
-Return nil when it is not.  The password is cached only once it works; a
-wrong one is forgotten and signals a `user-error' naming the host."
-  (when (eq (plist-get pre :auth) 'locked)
+(defun claude-manager-core--op-keychain (op remote pre then)
+  "Call THEN with the verified keychain password of REMOTE for OP, or nil.
+PRE is the preflight plist: THEN gets nil at once when the keychain is not
+locked.  A remembered password is verified in the background; otherwise OP
+pauses in CONFIRMAR and R asks it, hidden.  The password is cached only once it
+works; a wrong one is forgotten and ends OP with an error naming the host."
+  (if (not (eq (plist-get pre :auth) 'locked))
+      (funcall then nil)
     (let* ((host (plist-get remote :host))
            (key (claude-manager-core--password-key host))
-           (password (password-read
-                      (format "Contraseña del llavero de %s: " host) key)))
-      (cond
-       ((and (stringp password) (not (string-empty-p password))
-             (claude-manager-remote--verify-password remote password))
-        ;; The cache wipes its string when it forgets it: give it a copy.
-        (password-cache-add key (copy-sequence password))
-        password)
-       (t
-        (password-cache-remove key)
-        (user-error "No se pudo desbloquear el llavero de %s con esa contraseña"
-                    host))))))
+           (prompt (format "Contraseña del llavero de %s: " host))
+           (cached (password-read-from-cache key)))
+      (cl-labels
+          ((fail ()
+             (password-cache-remove key)
+             (claude-manager-core--op-finish
+              op 'error
+              (format "No se pudo desbloquear el llavero de %s con esa contraseña"
+                      host)))
+           (verify (password)
+             (if (or (not (stringp password)) (string-empty-p password))
+                 (fail)
+               (setf (claude-manager-op-process op)
+                     (claude-manager-remote--verify-password
+                      remote password
+                      (lambda (ok)
+                        (setf (claude-manager-op-process op) nil)
+                        (claude-manager-core--op-run
+                         op (lambda ()
+                              (if (not ok)
+                                  (fail)
+                                ;; The cache wipes its string when it forgets it.
+                                (password-cache-add key (copy-sequence password))
+                                (funcall then password))))))))))
+        (if cached
+            (verify (copy-sequence cached))
+          (claude-manager-core--op-pause
+           op prompt (format "No se desbloqueó el llavero de %s" host) #'verify
+           (lambda ()
+             (let ((password (password-read prompt key)))
+               (and (stringp password) (copy-sequence password))))))))))
 
 (defun claude-manager-core--remote-name (remote path)
   "Return the TRAMP name of PATH on REMOTE, the plist of `--parse'."
@@ -360,25 +608,45 @@ after.  PASSWORD, when non-nil, is handed to the remote once, by nonce."
              (list (plist-get remote :host) "--"
                    (claude-manager-remote--login-command script))))))
 
-(defun claude-manager-core--create-remote (path)
-  "Start a new session in the remote directory PATH and return it."
+(defun claude-manager-core--create-remote-launch (op remote pre)
+  "Launch the session of OP, a creation on REMOTE whose preflight gave PRE."
+  (claude-manager-core--op-keychain
+   op remote pre
+   (lambda (password)
+     (let* ((session (claude-manager-op-session op))
+            (id (claude-manager-session-id session))
+            (real (plist-get pre :dir))
+            (now (claude-manager-now)))
+       (setf (claude-manager-session-dir session)
+             (claude-manager-core--remote-name remote real)
+             (claude-manager-session-tags session)
+             (claude-manager-core--remote-tags real (plist-get pre :toplevel))
+             (claude-manager-session-state session) 'idle
+             (claude-manager-session-changed-at session) now
+             (claude-manager-session-created session) now)
+       (claude-manager-core--remote-launch
+        session remote pre (list "--session-id" id) nil password)
+       (claude-manager-core--op-finish op 'ok nil #'claude-manager-core--save)))))
+
+(defun claude-manager-core--create-remote (path callback)
+  "Start a new session in the remote directory PATH; return it at once.
+The session is in the registry in memory, as dead, until the preflight is
+done; it is saved when Claude Code is launched and removed if that fails.
+CALLBACK is that of the caller."
   (let* ((remote (claude-manager-remote--parse path))
          (id (claude-manager-uuid))
-         (pre (claude-manager-remote--preflight remote id))
-         (password (claude-manager-core--keychain-password remote pre))
-         (real (plist-get pre :dir))
          (now (claude-manager-now))
          (session (make-claude-manager-session
-                   :id id :claude-session-id id
-                   :dir (claude-manager-core--remote-name remote real)
-                   :tags (claude-manager-core--remote-tags
-                          real (plist-get pre :toplevel))
-                   :state 'idle :changed-at now :created now)))
-    (claude-manager-core--remote-launch
-     session remote pre (list "--session-id" id) nil password)
+                   :id id :claude-session-id id :dir path
+                   :state 'dead :changed-at now :created now)))
     (claude-manager-session-register session)
-    (claude-manager-core--save)
-    (claude-manager-events-schedule-redraw)
+    (let ((op (claude-manager-core--op-begin session 'create 'starting callback)))
+      (claude-manager-core--op-start
+       op (lambda ()
+            (claude-manager-core--op-preflight
+             op remote id nil nil
+             (lambda (pre)
+               (claude-manager-core--create-remote-launch op remote pre))))))
     session))
 
 (defun claude-manager-core--end-orphan-script (pgid)
@@ -395,77 +663,33 @@ dash rejects that form."
                   "exit 0")
           pgid pgid (* claude-manager-core--end-orphan-wait 5) pgid))
 
-(defun claude-manager-core--end-orphan (remote pgid)
-  "End the process group PGID on REMOTE: TERM, then wait.
-Wait up to `claude-manager-core--end-orphan-wait' seconds and signal a
-`user-error' if it is still there; the call is capped at
+(defun claude-manager-core--op-remote-call (op remote script failure then)
+  "Run SCRIPT on REMOTE in the background as a step of OP, showing DETENIENDO.
+The ssh call is capped at `claude-manager-core--remote-call-cap' seconds.  When
+it ends with 0, call THEN; otherwise OP ends with an error, the text FAILURE."
+  (claude-manager-core--op-set-step op 'stopping)
+  (setf (claude-manager-op-process op)
+        (claude-manager-remote--run-async
+         remote (claude-manager-remote--login-command script) nil
+         claude-manager-core--remote-call-cap
+         (lambda (exit _stdout _stderr)
+           (setf (claude-manager-op-process op) nil)
+           (claude-manager-core--op-run
+            op (lambda ()
+                 (if (eql exit 0)
+                     (funcall then)
+                   (claude-manager-core--op-finish op 'error failure))))))))
+
+(defun claude-manager-core--end-orphan (op remote pgid then)
+  "End the process group PGID on REMOTE for OP: TERM, then wait; call THEN.
+The script waits up to `claude-manager-core--end-orphan-wait' seconds; OP ends
+with an error if the group is still there or the call is not done in
 `claude-manager-core--remote-call-cap' seconds."
-  (let* ((script (claude-manager-core--end-orphan-script pgid))
-         (result (let ((claude-manager-remote--preflight-timeout
-                          claude-manager-core--remote-call-cap))
-                   (claude-manager-remote--run
-                    remote (claude-manager-remote--login-command script)))))
-    (unless (eql (nth 0 result) 0)
-      (user-error "No se pudo terminar la conversación activa en %s"
-                  (plist-get remote :host)))))
-
-(defun claude-manager-core--run-claude (claude args)
-  "Run CLAUDE with ARGS and return its stdout, or nil.
-Give nil when it cannot start, exits other than 0 or runs longer than
-`claude-manager-core--agents-timeout' seconds, in which case it is killed.
-Stderr is kept apart from stdout."
-  (let ((out (generate-new-buffer " *claude-manager-agents*"))
-        (err (generate-new-buffer " *claude-manager-agents-err*"))
-        proc)
-    (unwind-protect
-        (condition-case nil
-            (let ((deadline (+ (float-time) claude-manager-core--agents-timeout)))
-              (setq proc (make-process
-                          :name "claude-manager-agents"
-                          :buffer out :stderr err :sentinel #'ignore
-                          :command (cons claude args)
-                          :connection-type 'pipe :noquery t))
-              (while (and (process-live-p proc) (< (float-time) deadline))
-                (accept-process-output proc 0.1))
-              (if (process-live-p proc)
-                  (progn (kill-process proc) nil)
-                (while (accept-process-output proc 0.05))
-                (and (eql 0 (process-exit-status proc))
-                     (with-current-buffer out (buffer-string)))))
-          (error nil))
-      (when (and proc (process-live-p proc)) (delete-process proc))
-      (when-let* ((errproc (get-buffer-process err))) (delete-process errproc))
-      (kill-buffer out)
-      (kill-buffer err))))
-
-(defun claude-manager-core--local-agents (claude)
-  "Return the stdout of `CLAUDE agents --json', or nil if it fails or hangs."
-  (claude-manager-core--run-claude claude '("agents" "--json")))
-
-(defun claude-manager-core--local-background (claude claude-id)
-  "Return the short id of the background session of CLAUDE-ID, or nil.
-CLAUDE is the program to ask; nil also when the query fails."
-  (when-let* ((json (claude-manager-core--local-agents claude)))
-    (claude-manager-remote--background-id json claude-id)))
-
-(defun claude-manager-core--stop-local-background (claude short-id claude-id)
-  "Stop the background session SHORT-ID of CLAUDE-ID with CLAUDE and wait.
-Wait up to `claude-manager-core--background-stop-wait' seconds for the list to
-be readable and no longer hold it; a failed query counts as still running.
-Signal a `user-error' if it stays."
-  (claude-manager-core--run-claude claude (list "stop" short-id))
-  (let ((deadline (+ (float-time) claude-manager-core--background-stop-wait)))
-    (while (not (claude-manager-core--background-gone-p claude claude-id))
-      (when (>= (float-time) deadline)
-        (user-error "No se pudo detener la sesión en segundo plano %s"
-                    short-id))
-      (sleep-for claude-manager-core--background-poll))))
-
-(defun claude-manager-core--background-gone-p (claude claude-id)
-  "Return non-nil if CLAUDE lists agents and none is the background CLAUDE-ID."
-  (when-let* ((json (claude-manager-core--local-agents claude)))
-    (and (ignore-errors (vectorp (json-parse-string json)))
-         (not (claude-manager-remote--background-id json claude-id)))))
+  (claude-manager-core--op-remote-call
+   op remote (claude-manager-core--end-orphan-script pgid)
+   (format "No se pudo terminar la conversación activa en %s"
+           (plist-get remote :host))
+   then))
 
 (defun claude-manager-core--stop-background-script (claude jq timeout short-id claude-id)
   "Return the sh script that stops the background session SHORT-ID.
@@ -500,96 +724,131 @@ terminates, and no hung `claude' outlives the script."
     (format "exec %s %d sh -c %s" (funcall q timeout)
             claude-manager-core--stop-script-cap (funcall q inner))))
 
-(defun claude-manager-core--stop-remote-background (remote pre short-id claude-id)
-  "Stop the background session SHORT-ID of CLAUDE-ID on REMOTE.
+(defun claude-manager-core--stop-remote-background (op remote pre short-id claude-id then)
+  "Stop the background session SHORT-ID of CLAUDE-ID on REMOTE for OP; call THEN.
 PRE is its preflight.  One ssh call, capped at
-`claude-manager-core--remote-call-cap' seconds; signal a `user-error' if the
+`claude-manager-core--remote-call-cap' seconds; OP ends with an error if the
 session is still there."
-  (let* ((script (claude-manager-core--stop-background-script
-                  (plist-get pre :claude) (plist-get pre :jq)
-                  (plist-get pre :timeout) short-id claude-id))
-         (result (let ((claude-manager-remote--preflight-timeout
-                          claude-manager-core--remote-call-cap))
-                   (claude-manager-remote--run
-                    remote (claude-manager-remote--login-command script)))))
-    (unless (eql (nth 0 result) 0)
-      (user-error "No se pudo detener la sesión en segundo plano %s en %s"
-                  short-id (plist-get remote :host)))))
+  (claude-manager-core--op-remote-call
+   op remote
+   (claude-manager-core--stop-background-script
+    (plist-get pre :claude) (plist-get pre :jq)
+    (plist-get pre :timeout) short-id claude-id)
+   (format "No se pudo detener la sesión en segundo plano %s en %s"
+           short-id (plist-get remote :host))
+   then))
 
-(defun claude-manager-core--confirm-stop (prompt decline)
-  "Return if the running conversation may be stopped; else signal DECLINE.
-Follow `claude-manager-resume-stop-running': t returns, nil refuses, and `ask'
-or any other value asks PROMPT with `y-or-n-p'.  Refusing is a `user-error'
-with the text DECLINE."
-  (cond ((eq claude-manager-resume-stop-running t))
-        ((null claude-manager-resume-stop-running)
-         (user-error "%s" decline))
-        ((y-or-n-p prompt))
-        (t (user-error "%s" decline))))
-
-(defun claude-manager-core--confirm-background (short-id host)
-  "Confirm stopping the background session SHORT-ID, on HOST if non-nil.
-Signal a `user-error' if the user, or the option, declines."
+(defun claude-manager-core--background-texts (short-id host)
+  "Return (QUESTION . REFUSAL) for background session SHORT-ID, on HOST or nil."
   (let ((where (if host (format " en %s" host) "")))
-    (claude-manager-core--confirm-stop
-     (format "La conversación sigue en segundo plano (%s)%s. ¿Detenerla y retomarla aquí? "
-             short-id where)
-     (format "La conversación sigue en segundo plano%s: ábrela con «claude attach %s»"
-             where short-id))))
+    (cons (format "La conversación sigue en segundo plano (%s)%s. ¿Detenerla y retomarla aquí? "
+                  short-id where)
+          (format "La conversación sigue en segundo plano%s: ábrela con «claude attach %s»"
+                  where short-id))))
 
-(defun claude-manager-core--confirm-orphan (host)
-  "Confirm ending the live process of the conversation on HOST.
-Signal a `user-error' if the user, or the option, declines."
-  (claude-manager-core--confirm-stop
-   (format "La conversación sigue activa en %s. ¿Terminarla y retomarla aquí? "
-           host)
-   (format "La conversación sigue activa en %s" host)))
+(defun claude-manager-core--orphan-texts (host)
+  "Return (QUESTION . REFUSAL) for the live process of the conversation on HOST."
+  (cons (format "La conversación sigue activa en %s. ¿Terminarla y retomarla aquí? "
+                host)
+        (format "La conversación sigue activa en %s" host)))
 
-(defun claude-manager-core--await-remote-end (session remote claude-id pre)
-  "Return PRE, asked again until the killed SESSION has ended on REMOTE.
+(defun claude-manager-core--await-remote-end (op remote claude-id pre then)
+  "Call THEN with PRE, asked again until the killed session of OP has ended.
 Killing the local ssh does not end the process on the host at once: its
-watcher does within seconds.  The conversation is CLAUDE-ID.  Give up when
-the grace period after the kill is over; PRE then still names the orphan."
-  (let ((killed (gethash (claude-manager-session-id session)
-                         claude-manager-core--killed-at)))
-    (while (and (plist-get pre :orphan) killed
-                (< (float-time) (+ killed claude-manager-core--kill-grace)))
-      (sleep-for 1)
-      (setq pre (claude-manager-remote--preflight remote claude-id t (claude-manager-session-id session))))
-    pre))
+watcher does within seconds.  The preflight is repeated every second, on
+REMOTE for conversation CLAUDE-ID, until the grace period after the kill is
+over; PRE then still names the orphan."
+  (let* ((session (claude-manager-op-session op))
+         (id (claude-manager-session-id session))
+         (killed (gethash id claude-manager-core--killed-at)))
+    (if (and (plist-get pre :orphan) killed
+             (< (claude-manager-now) (+ killed claude-manager-core--kill-grace)))
+        (setf (claude-manager-op-timer op)
+              (claude-manager-run-at
+               1 (lambda ()
+                   (setf (claude-manager-op-timer op) nil)
+                   (claude-manager-core--op-run
+                    op (lambda ()
+                         (claude-manager-core--op-preflight
+                          op remote claude-id t id
+                          (lambda (pre)
+                            (claude-manager-core--await-remote-end
+                             op remote claude-id pre then))))))))
+      (funcall then pre))))
 
-(defun claude-manager-core--resume-remote (session claude-id)
-  "Relaunch the remote SESSION, continuing conversation CLAUDE-ID.
-A background session or live process of the conversation on the host is ended
-first, if the user agrees."
+(defun claude-manager-core--resume-remote-launch (op remote claude-id pre)
+  "Relaunch the session of OP on REMOTE, continuing conversation CLAUDE-ID.
+PRE is its preflight.  The keychain is unlocked first; a background session or
+live process of the conversation on the host is ended next, if the user agrees."
+  (claude-manager-core--op-keychain
+   op remote pre
+   (lambda (password)
+     (let* ((session (claude-manager-op-session op))
+            (host (plist-get remote :host))
+            (pgid (plist-get pre :orphan))
+            (background (plist-get pre :background)))
+       (cl-labels
+           ((launch ()
+              (claude-manager-core--op-set-step op 'resuming)
+              (claude-manager-core--remote-launch
+               session remote pre (list "--resume" claude-id)
+               (and (claude-manager-core--manual-name-p session)
+                    (list "--name" (claude-manager-session-name session)))
+               password)
+              (setf (claude-manager-session-lost-connection session) nil)
+              (claude-manager-events-apply session (list :name 'resume))
+              (claude-manager-core--op-finish op 'ok))
+            (end-orphan ()
+              (if pgid
+                  (pcase-let ((`(,question . ,decline)
+                               (claude-manager-core--orphan-texts host)))
+                    (claude-manager-core--op-ask
+                     op question decline
+                     (lambda ()
+                       (claude-manager-core--end-orphan
+                        op remote pgid #'launch))))
+                (launch)))
+            (stop-background ()
+              (if background
+                  (pcase-let ((`(,question . ,decline)
+                               (claude-manager-core--background-texts background host)))
+                    (claude-manager-core--op-ask
+                     op question decline
+                     (lambda ()
+                       (claude-manager-core--stop-remote-background
+                        op remote pre background claude-id #'end-orphan))))
+                (end-orphan))))
+         (stop-background))))))
+
+(defun claude-manager-core--resume-remote (session claude-id callback)
+  "Relaunch the remote SESSION, continuing conversation CLAUDE-ID; return at once.
+CALLBACK is that of the caller."
   (let* ((remote (claude-manager-remote--parse
                   (claude-manager-session-dir session)))
-         (host (plist-get remote :host))
-         (pre (claude-manager-core--await-remote-end
-               session remote claude-id
-               (claude-manager-remote--preflight remote claude-id t (claude-manager-session-id session))))
-         (password (claude-manager-core--keychain-password remote pre))
-         (pgid (plist-get pre :orphan))
-         (background (plist-get pre :background)))
-    (when background
-      (claude-manager-core--confirm-background background host)
-      (claude-manager-core--stop-remote-background
-       remote pre background claude-id))
-    (when pgid
-      (claude-manager-core--confirm-orphan host)
-      (claude-manager-core--end-orphan remote pgid))
-    (claude-manager-core--remote-launch
-     session remote pre (list "--resume" claude-id)
-     (and (claude-manager-core--manual-name-p session)
-          (list "--name" (claude-manager-session-name session)))
-     password)))
+         (op (claude-manager-core--op-begin session 'resume 'resuming callback)))
+    (claude-manager-core--op-start
+     op (lambda ()
+          (claude-manager-core--op-preflight
+           op remote claude-id t (claude-manager-session-id session)
+           (lambda (pre)
+             (claude-manager-core--await-remote-end
+              op remote claude-id pre
+              (lambda (pre)
+                (claude-manager-core--resume-remote-launch
+                 op remote claude-id pre)))))))))
 
-(defun claude-manager-create (dir)
+(defun claude-manager-create (dir &optional callback)
   "Start a new Claude session in directory DIR and return it.
-DIR may be a TRAMP name `/ssh:HOST:PATH': claude then runs on that host."
+DIR may be a TRAMP name `/ssh:HOST:PATH': claude then runs on that host, the
+session is returned at once, still being created, and the work goes on without
+blocking Emacs.  CALLBACK, if given, is called once with (STATUS SESSION ERR),
+STATUS being `ok', `error', `cancelled' or `declined' and ERR the text of the
+error or nil.  Whatever can be detected at once signals a `user-error'."
   (if (file-remote-p dir)
-      (claude-manager-core--create-remote dir)
-    (claude-manager-core--create-local dir)))
+      (claude-manager-core--create-remote dir callback)
+    (let ((session (claude-manager-core--create-local dir)))
+      (when callback (funcall callback 'ok session nil))
+      session)))
 
 (defun claude-manager-core--create-local (dir)
   "Start a new Claude session in the local directory DIR and return it."
@@ -610,45 +869,169 @@ DIR may be a TRAMP name `/ssh:HOST:PATH': claude then runs on that host."
       (claude-manager-events-schedule-redraw)
       session)))
 
-(defun claude-manager-core--end-local-background (claude-id)
-  "Stop the local background session of CLAUDE-ID, if the user agrees.
-Do nothing when the conversation does not run in background."
-  (let* ((claude (plist-get (claude-manager-hooks-programs) :claude))
-         (short-id (claude-manager-core--local-background claude claude-id)))
-    (when short-id
-      (claude-manager-core--confirm-background short-id nil)
-      (claude-manager-core--stop-local-background claude short-id claude-id))))
+(defun claude-manager-core--run-local-async (argv timeout callback)
+  "Run the program ARGV in the background, with no stdin and stderr dropped.
+Return the process at once; it is the only one started.  CALLBACK is called
+exactly once with (EXIT STDOUT), EXIT being nil when the call took more than
+TIMEOUT seconds and was killed, with its children.  Calling the function in the
+process property `claude-manager-abort' ends the call at once, as a timeout
+does."
+  (let* ((out (generate-new-buffer " *claude-manager-local*"))
+         (done nil) (timer nil) (proc nil))
+    (cl-labels
+        ((finish (exit)
+           (unless done
+             (setq done t)
+             (claude-manager-cancel-timer timer)
+             (let ((stdout (with-current-buffer out (buffer-string))))
+               (claude-manager-remote--kill-group proc)
+               (kill-buffer out)
+               (funcall callback exit stdout)))))
+      (condition-case failure
+          (setq proc (make-process
+                      :name "claude-manager-local"
+                      :buffer out
+                      :command (append (list "sh" "-c" "exec \"$@\" 2>/dev/null </dev/null" "sh")
+                              argv)
+                      :connection-type 'pipe :noquery t
+                      :coding 'utf-8
+                      :sentinel (lambda (p _event)
+                                  (unless (process-live-p p)
+                                    (finish (process-exit-status p))))))
+        (error (kill-buffer out) (signal (car failure) (cdr failure))))
+      (process-put proc 'claude-manager-abort (lambda () (finish nil)))
+      (setq timer (claude-manager-run-at timeout (lambda () (finish nil))))
+      proc)))
 
-(defun claude-manager-resume (id)
-  "Relaunch the dead session with ID, continuing its conversation."
+(defun claude-manager-core--op-local-call (op claude args then)
+  "Run CLAUDE with ARGS in the background as a step of OP, capped.
+The call ends at `claude-manager-core--agents-timeout' seconds.  THEN is called
+with the exit status (nil if it was killed at the cap) and the stdout, as a step
+of OP; it does nothing if OP is no longer current."
+  (setf (claude-manager-op-process op)
+        (claude-manager-core--run-local-async
+         (cons claude args) claude-manager-core--agents-timeout
+         (lambda (exit stdout)
+           (setf (claude-manager-op-process op) nil)
+           (claude-manager-core--op-run
+            op (lambda () (funcall then exit stdout)))))))
+
+(defun claude-manager-core--await-local-gone (op claude short-id claude-id deadline then)
+  "Poll `agents' of CLAUDE for OP until CLAUDE-ID is no longer in background.
+SHORT-ID is the one being stopped.
+Call THEN once it is gone.  One query at a time, a poll interval apart on the
+injected clock; a failed or unreadable query counts as still running.  OP ends
+with an error when DEADLINE passes, the short id being in the text."
+  (claude-manager-core--op-local-call
+   op claude '("agents" "--json")
+   (lambda (exit stdout)
+     (cond
+      ((and (eql exit 0)
+            (ignore-errors (vectorp (json-parse-string stdout)))
+            (not (claude-manager-remote--background-id stdout claude-id)))
+       (funcall then))
+      ((>= (claude-manager-now) deadline)
+       (claude-manager-core--op-finish
+        op 'error
+        (format "No se pudo detener la sesión en segundo plano %s"
+                short-id)))
+      (t (setf (claude-manager-op-timer op)
+               (claude-manager-run-at
+                claude-manager-core--background-poll
+                (lambda ()
+                  (setf (claude-manager-op-timer op) nil)
+                  (claude-manager-core--op-run
+                   op (lambda ()
+                        (claude-manager-core--await-local-gone
+                         op claude short-id claude-id deadline then)))))))))))
+
+(defun claude-manager-core--stop-local-async (op claude short-id claude-id then)
+  "Stop the background session SHORT-ID of CLAUDE-ID with CLAUDE for OP.
+Call THEN once it is gone."
+  (claude-manager-core--op-set-step op 'stopping)
+  (claude-manager-core--op-local-call
+   op claude (list "stop" short-id)
+   (lambda (_exit _stdout)
+     (claude-manager-core--await-local-gone
+      op claude short-id claude-id
+      (+ (claude-manager-now) claude-manager-core--background-stop-wait)
+      then))))
+
+(defun claude-manager-core--resume-local-launch (op claude-id)
+  "Relaunch the local session of OP, continuing conversation CLAUDE-ID."
+  (let ((session (claude-manager-op-session op)))
+    (claude-manager-core--op-set-step op 'resuming)
+    (claude-manager-core--launch
+     session (claude-manager-hooks-programs)
+     (list "--resume" claude-id)
+     (and (claude-manager-core--manual-name-p session)
+          (list "--name" (claude-manager-session-name session))))
+    (setf (claude-manager-session-lost-connection session) nil)
+    (claude-manager-events-apply session (list :name 'resume))
+    (claude-manager-core--op-finish op 'ok)))
+
+(defun claude-manager-core--resume-local (session claude-id callback)
+  "Relaunch the local SESSION, continuing conversation CLAUDE-ID; return at once.
+A background session of the conversation is stopped first, if the user agrees.
+CALLBACK is that of the caller."
+  (let* ((claude (plist-get (claude-manager-hooks-programs) :claude))
+         (op (claude-manager-core--op-begin session 'resume 'resuming callback)))
+    (claude-manager-core--op-start
+     op (lambda ()
+          (claude-manager-core--op-local-call
+           op claude '("agents" "--json")
+           (lambda (exit stdout)
+             (let ((short-id (and (eql exit 0)
+                                  (claude-manager-remote--background-id
+                                   stdout claude-id))))
+               (if (not short-id)
+                   (claude-manager-core--resume-local-launch op claude-id)
+                 (pcase-let ((`(,question . ,decline)
+                              (claude-manager-core--background-texts short-id nil)))
+                   (claude-manager-core--op-ask
+                    op question decline
+                    (lambda ()
+                      (claude-manager-core--stop-local-async
+                       op claude short-id claude-id
+                       (lambda ()
+                         (claude-manager-core--resume-local-launch
+                          op claude-id))))))))))))))
+
+(defun claude-manager-resume (id &optional callback)
+  "Relaunch the dead session with ID, continuing its conversation.
+Return the session.  A remote session resumes without blocking Emacs: the row
+shows the operation until CALLBACK is called once with (STATUS SESSION ERR), as
+in `claude-manager-create'.  Whatever can be detected at once signals a
+`user-error', also when the session has an operation in progress."
   (let* ((session (claude-manager-core--session id))
          (claude-id (claude-manager-session-claude-session-id session)))
+    (claude-manager-core-check-idle id)
     (unless (eq 'dead (claude-manager-session-state session))
       (user-error "Session is not dead"))
     (unless claude-id
       (user-error "Session has no conversation to resume"))
     (if (claude-manager-core--remote-p session)
-        (claude-manager-core--resume-remote session claude-id)
+        (claude-manager-core--resume-remote session claude-id callback)
       (unless (file-directory-p (or (claude-manager-session-dir session) ""))
         (error "Directory no longer exists: %s" (claude-manager-session-dir session)))
-      (claude-manager-core--end-local-background claude-id)
-      (claude-manager-core--launch
-       session (claude-manager-hooks-programs)
-       (list "--resume" claude-id)
-       (and (claude-manager-core--manual-name-p session)
-            (list "--name" (claude-manager-session-name session)))))
-    (setf (claude-manager-session-lost-connection session) nil)
-    (claude-manager-events-apply session (list :name 'resume))
+      (claude-manager-core--resume-local session claude-id callback))
     session))
 
-(defun claude-manager-kill (id)
-  "Terminate the process of the live session with ID."
+(defun claude-manager-kill (id &optional callback)
+  "Terminate the process of the live session with ID, or cancel its operation.
+CALLBACK, if given, is called with (ok SESSION nil) once it is done; the
+callback of the cancelled operation hears `cancelled', or `declined' if it was
+paused."
   (let ((session (claude-manager-core--session id)))
-    (unless (claude-manager-core--live-p session)
+    (cond
+     ((claude-manager-core-cancel-operation id))
+     ((not (claude-manager-core--live-p session))
       (user-error "Session is not running"))
-    (when (claude-manager-core--remote-p session)
-      (puthash id (float-time) claude-manager-core--killed-at))
-    (claude-manager-host-kill (claude-manager-session-handle session))))
+     (t
+      (when (claude-manager-core--remote-p session)
+        (puthash id (claude-manager-now) claude-manager-core--killed-at))
+      (claude-manager-host-kill (claude-manager-session-handle session))))
+    (when callback (funcall callback 'ok session nil))))
 
 (defun claude-manager-forget (id)
   "Remove the dead session with ID from the registry and the disk."
@@ -737,6 +1120,7 @@ At most one read per session is in flight; failures leave the session as is."
   "Load the registry and wire the modules together; do it only once."
   (unless claude-manager-core--started
     (setq claude-manager-core--started t)
+    (claude-manager-core--drop-operations)
     (dolist (s (claude-manager-registry-load))
       (claude-manager-session-register s))
     (setq claude-manager-panel-name-function #'claude-manager-naming-effective-name)

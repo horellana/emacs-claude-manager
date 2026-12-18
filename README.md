@@ -32,6 +32,51 @@ El panel ordena las filas de más a menos urgente:
 En una sesión remota, `MUERTA (conexión)` indica que murió por una conexión
 SSH perdida y no porque Claude saliera (ver [Sesiones remotas](#sesiones-remotas)).
 
+### Operaciones en curso
+
+Crear, retomar y terminar una sesión remota, y retomar una sesión local, no
+bloquean Emacs: el comando vuelve al instante y la fila muestra el paso de la operación en lugar del
+estado.
+
+| Paso         | Significado                                                              |
+|--------------|--------------------------------------------------------------------------|
+| `INICIANDO`  | Se está creando la sesión.                                               |
+| `RETOMANDO`  | Se está retomando la conversación (en una sesión local, incluye consultar `claude agents`). |
+| `DETENIENDO` | Al retomar, se detiene la sesión en segundo plano (y se espera a que desaparezca) o el proceso huérfano, ya confirmado. |
+| `CONFIRMAR`  | La operación está en pausa esperando tu respuesta (ver abajo).           |
+
+El paso no es un estado y no se guarda en el registro: si Emacs se cierra a
+mitad de una operación, la sesión sigue `MUERTA` y se puede retomar. Al crear,
+la fila aparece al instante y desaparece si la creación falla.
+
+Una operación en pausa se muestra en `CONFIRMAR` y su fila sube junto a
+`PERMISO`. Se pausa cuando hace falta tu decisión: una conversación viva en una
+sesión en segundo plano, un proceso huérfano en el host remoto o el llavero de
+macOS bloqueado sin contraseña recordada. El minibuffer nunca se abre solo, para
+no quitarte el foco mientras escribes en otro buffer: un mensaje en el área de
+eco dice qué se pregunta (`«NOMBRE»: PREGUNTA Pulsa R en el panel para responder
+o k para cancelar.`).
+
+- `R` sobre la fila hace la pregunta y la operación sigue con tu respuesta.
+- `k` la cancela con el mismo mensaje de rechazo que si respondieras que no. En
+  la pausa del llavero de macOS, que no pregunta sí o no, termina con
+  `No se desbloqueó el llavero de HOST`.
+- Si no respondes, la pausa caduca a los 300 s y la operación se cancela con
+  `La confirmación caducó; no se retomó la sesión`. El plazo es interno
+  (`claude-manager-core--confirm-timeout`), no una opción de usuario.
+- Con `claude-manager-resume-stop-running` en `t` o `nil` no hay pausa: se decide
+  sin preguntar (ver [Persistencia y retomar](#persistencia-y-retomar)).
+
+Solo hay una operación por sesión. Con una en curso, `R`, `x`, `r` y `t` sobre
+la fila se rechazan con `Ya hay una operación en curso en esta sesión`
+(`R` sobre una fila en `CONFIRMAR` es la excepción: responde la pausa). `k`
+cancela la operación sin pedir confirmación (`Operación cancelada`); sobre una
+sesión viva sin operación sigue pidiéndola. `RET` abre el buffer como siempre.
+
+Un error que llega después de que el comando volvió se muestra en el área de eco
+y queda en el tooltip del estado de la fila hasta la siguiente operación sobre
+ella.
+
 Cada fila muestra estado, nombre, tags, el tiempo desde el último cambio de
 estado (`10s`, `5m`, `2h`, `3d`) y las columnas de [Columnas](#columnas). Pasar
 a ver el buffer de una sesión en `TERMINÓ` la deja en `ESPERA`.
@@ -278,9 +323,9 @@ además de `:program`.
 | `c`   | Crear una sesión en un directorio que eliges                            |
 | `r`   | Renombrar (texto vacío borra el nombre manual)                          |
 | `t`   | Editar los tags                                                         |
-| `k`   | Terminar el proceso (pide confirmación)                                 |
+| `k`   | Terminar el proceso (pide confirmación) o cancelar la operación en curso |
 | `x`   | Olvidar una sesión muerta (pide confirmación)                           |
-| `R`   | Retomar una sesión muerta                                               |
+| `R`   | Retomar una sesión muerta, o responder una fila en `CONFIRMAR`          |
 | `g`   | Refrescar                                                               |
 | `n` / `p` | Fila siguiente / anterior                                           |
 | `?`   | Menú con todos los comandos                                             |
@@ -309,7 +354,8 @@ conversación (`claude --resume`) conservando nombre y tags. Con `x` se elimina
 una sesión muerta del panel y del archivo.
 
 Si la conversación sigue viva en una sesión en segundo plano de Claude Code
-(local o en el host remoto), al retomar se pregunta `La conversación sigue en
+(local o en el host remoto), al pulsar `R` la fila pasa a `CONFIRMAR` y, al
+pulsar `R` otra vez sobre ella, se pregunta `La conversación sigue en
 segundo plano (ID)[ en HOST]. ¿Detenerla y retomarla aquí? `. Si aceptas, se
 detiene con `claude stop` y se retoma en Emacs. Si la rechazas, no se lanza
 nada y el mensaje indica cómo abrirla a mano: `La conversación sigue en segundo
@@ -322,12 +368,13 @@ La opción `claude-manager-resume-stop-running` (grupo `claude-manager`, con
 `M-x customize-option`) decide qué hacer en ese caso, y también con el proceso
 que sigue vivo en el host remoto:
 
-- `ask` (por defecto): pregunta, como se describe arriba.
+- `ask` (por defecto): la operación se pausa en `CONFIRMAR` y pregunta cuando
+  pulsas `R` sobre la fila, como se describe arriba.
 - `t`: detiene sin preguntar. Si no se detiene, no se lanza nada y sale el
   mismo error que al aceptar la pregunta: `No se pudo detener la sesión en
   segundo plano ID[ en HOST]` para la sesión en segundo plano, o `No se pudo
   terminar la conversación activa en HOST` para el proceso del host remoto.
-- `nil`: nunca detiene y muestra el mensaje de rechazo.
+- `nil`: nunca detiene y muestra el mensaje de rechazo, sin pausar.
 
 ```elisp
 (setopt claude-manager-resume-stop-running t)
@@ -398,18 +445,21 @@ terminfo de `eat`. Se cambia con `claude-manager-remote-term`.
 ### Comprobación previa
 
 Antes de crear o retomar una sesión remota se hace una sola llamada `ssh`
-síncrona, con un tope de 10 s, que comprueba que el host responde, que el
+asíncrona, con un tope de 10 s, que comprueba que el host responde, que el
 directorio existe, que están los programas de arriba y que `claude` tiene la
 sesión iniciada. Si algo falla, el error nombra el host y lo que falta, y no se
-lanza nada ni se añade ninguna fila. Mientras dura, Emacs espera; abrir el
-panel, cargar el registro y recibir eventos nunca tocan la red.
+lanza nada y no queda ninguna fila nueva. Mientras dura, Emacs sigue libre y la
+fila muestra el paso de la operación (ver
+[Operaciones en curso](#operaciones-en-curso)); abrir el panel, cargar el
+registro y recibir eventos nunca tocan la red.
 
 ### Llavero de macOS
 
 En macOS, `claude` guarda sus credenciales en el llavero, que por SSH puede
 estar bloqueado. Si el Mac tiene una sesión gráfica abierta, el llavero ya está
 desbloqueado y no se pide nada. Si no (por ejemplo, tras reiniciar sin entrar
-en el escritorio), Emacs pide en el minibuffer la contraseña de inicio de
+en el escritorio), la operación se pausa en `CONFIRMAR`; con `R` sobre la fila
+Emacs pide en el minibuffer la contraseña de inicio de
 sesión del Mac, sin mostrarla, y la comprueba antes de lanzar nada: si es
 incorrecta, hay un error que nombra el host y no se crea la sesión. Solo se
 guarda en memoria si `password-cache` no es nil, y entonces durante
@@ -425,7 +475,8 @@ entonces a `MUERTA (conexión)`, que se distingue de la salida normal de Claude
 conservando nombre y tags.
 
 Si tras el corte el `claude` remoto sigue vivo (`sshd` puede tardar en notarlo),
-`R` pregunta si terminar ese proceso. Si respondes que no, no se lanza un
+`R` deja la fila en `CONFIRMAR` y, con otra `R`, pregunta si terminar ese
+proceso. Si respondes que no, no se lanza un
 segundo proceso y la sesión sigue `MUERTA`; si respondes que sí, se le manda
 TERM, se espera hasta 10 s y solo entonces se relanza. Si no termina, hay un
 error y la sesión sigue `MUERTA`.
@@ -434,7 +485,7 @@ Con `k` se termina la sesión; el proceso remoto y su socket desaparecen en unos
 segundos. Si retomas con `R` justo después de `k`, el proceso remoto puede
 tardar en terminar: durante unos 12 s tras la `k`, `R` vuelve a comprobar el
 host una vez por segundo antes de preguntar si terminar la conversación que
-siga activa, y Emacs espera mientras tanto.
+siga activa; mientras tanto la fila muestra `RETOMANDO` y Emacs sigue libre.
 
 ### Seguridad
 
@@ -545,8 +596,18 @@ CLAUDE_MANAGER_TEST_SSH_HOST=mac guix shell --pure -m manifest.scm -- make test
   timers falsa. Los timers de un solo disparo de producción deben pasar por
   `claude-manager-run-at`, `claude-manager-cancel-timer` y
   `claude-manager-timer-pending-p`. Los tests avanzan el tiempo con
-  `claude-manager-test-advance-clock`; el código que espera de forma síncrona
-  usa `claude-manager-test-with-real-timers`.
+  `claude-manager-test-advance-clock`. `claude-manager-test-with-real-timers`
+  queda para los tests que miden un timeout real o un hueco de timers
+  (`:slow`, `:ssh` y el de capacidad de respuesta del pipeline) y para los del
+  propio macro.
+- `claude-manager-create` y `claude-manager-resume` terminan por CALLBACK: un
+  test que necesita la sesión lanzada usa `claude-manager-test-launched`, que
+  espera la operación y falla si no acaba en `ok`. Un test estático rechaza
+  usar el valor de retorno como sesión.
+- Otro test estático prohíbe en producción las llamadas que bloquean Emacs
+  (`sleep-for`, `sit-for`, `accept-process-output`, `call-process`,
+  `process-file`, `shell-command`…) y los prompts del minibuffer fuera de los
+  comandos del usuario.
 - Un archivo de test no hace `require` de otro. El código compartido va en
   `test/*-helper.el`; un test lo comprueba.
 

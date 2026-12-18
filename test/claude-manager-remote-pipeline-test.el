@@ -170,7 +170,7 @@ The remote script is generated at create time, so BODY must contain the creates.
       (set-file-modes cache #o700)
       (make-symbolic-link "/nonexistent/old-server" stale)
       (claude-manager-remote-core-test-seed (list :id id :dir dir))
-      (claude-manager-resume id)
+      (claude-manager-test-launched (claude-manager-resume id))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (claude-manager-remote-core-test-wait-label id "ESPERA"))
       (should-not (file-symlink-p stale))
@@ -191,7 +191,8 @@ The remote script is generated at create time, so BODY must contain the creates.
     (let* ((root (claude-manager-remote-test-make-repo "pro yecto's $x" '("lisp")))
            (dir (expand-file-name "lisp" root))
            (local (claude-manager-core-test-create "local"))
-           (s (claude-manager-create (claude-manager-remote-core-test-tramp dir)))
+           (s (claude-manager-remote-core-test-create-at
+               (claude-manager-remote-core-test-tramp dir)))
            (id (claude-manager-session-id s)))
       (should (equal '("pro yecto's $x" "lisp") (claude-manager-session-tags s)))
       (should (claude-manager-remote-core-test-wait-ready))
@@ -265,8 +266,8 @@ The remote script is generated at create time, so BODY must contain the creates.
                   nil 'silent)
     (let* ((dir (claude-manager-remote-core-test-dir "proj"))
            (path (claude-manager-remote-core-test-tramp dir))
-           (a (claude-manager-create path))
-           (b (claude-manager-create path))
+           (a (claude-manager-test-launched (claude-manager-create path)))
+           (b (claude-manager-test-launched (claude-manager-create path)))
            (ia (claude-manager-session-id a))
            (ib (claude-manager-session-id b)))
       (should (claude-manager-remote-core-test-wait-ready ia))
@@ -310,8 +311,9 @@ The remote script is generated at create time, so BODY must contain the creates.
              (hash (secure-hash
                     'sha256
                     (claude-manager-remote-pipeline-test--file-text settings)))
-             (s (claude-manager-create
-                 (claude-manager-remote-core-test-tramp dir)))
+             (s (claude-manager-test-launched
+                 (claude-manager-create
+                  (claude-manager-remote-core-test-tramp dir))))
              (id (claude-manager-session-id s))
              (script (with-temp-buffer
                        (insert-file-contents claude-manager-hooks-script)
@@ -321,7 +323,7 @@ The remote script is generated at create time, so BODY must contain the creates.
         (claude-manager-remote-core-test-finish-claude)
         (should (claude-manager-core-test-wait-state s 'dead 10))
         (claude-manager-remote-core-test-reset-pipe)
-        (claude-manager-resume id)
+        (claude-manager-test-launched (claude-manager-resume id))
         (should (claude-manager-remote-core-test-wait-ready))
         (claude-manager-remote-pipeline-test--step 1)
         (claude-manager-kill id)
@@ -383,7 +385,7 @@ The remote script is generated at create time, so BODY must contain the creates.
                   nil 'silent)
     (let* ((path (claude-manager-remote-core-test-tramp
                   (claude-manager-remote-core-test-dir "proj")))
-           (sessions (cl-loop repeat 3 collect (claude-manager-create path)))
+           (sessions (cl-loop repeat 3 collect (claude-manager-test-launched (claude-manager-create path))))
            (ids (mapcar #'claude-manager-session-id sessions))
            (pgids nil))
       (dolist (id ids)
@@ -432,7 +434,7 @@ The remote script is generated at create time, so BODY must contain the creates.
                   nil 'silent)
     (let* ((path (claude-manager-remote-core-test-tramp
                   (claude-manager-remote-core-test-dir "proj")))
-           (sessions (cl-loop repeat 3 collect (claude-manager-create path)))
+           (sessions (cl-loop repeat 3 collect (claude-manager-test-launched (claude-manager-create path))))
            (ids (mapcar #'claude-manager-session-id sessions))
            (pgids nil))
       (dolist (id ids)
@@ -488,7 +490,7 @@ The remote script is generated at create time, so BODY must contain the creates.
       (make-symbolic-link "/nonexistent/old-server" stale)
       (claude-manager-remote-core-test-seed
        (list :id id :claude-id claude-id :dir dir))
-      (claude-manager-resume id)
+      (claude-manager-test-launched (claude-manager-resume id))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (equal claude-id
                      (cadr (member "--resume"
@@ -508,7 +510,10 @@ The remote script is generated at create time, so BODY must contain the creates.
        (list :id id :claude-id claude-id :dir dir))
       (let ((pgid (claude-manager-remote-test-spawn-orphan claude-id)))
         (claude-manager-remote-core-test-ui nil nil
-          (should-error (claude-manager-resume id) :type 'user-error)
+          (should (string-match-p
+                   "activa"
+                   (claude-manager-core-test-late-error
+                     (claude-manager-resume id) 'declined)))
           (should (= 1 (length claude-manager-remote-core-test--confirm-prompts))))
         (should (claude-manager-remote-test-group-alive-p pgid))
         (should (null (claude-manager-remote-test-launch-calls)))))))
