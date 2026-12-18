@@ -1,0 +1,833 @@
+;;; claude-manager-local-operations-test.el --- Local resume that does not block Emacs  -*- lexical-binding: t; -*-
+
+;; non-blocking-session-ops, slice 3 (plan T67-T77 and T78s): resuming a
+;; local session whose conversation may run in background, end to end.  `claude
+;; agents --json' and `claude stop' are asynchronous processes (the stub of
+;; test/bin/claude-agents-stub, first in PATH as `claude'), the wait for the
+;; stop is polled on timers of the injected clock, and a background session
+;; pauses the operation in CONFIRMAR exactly as the remote one does.
+;;
+;; Everything runs on the fake clock of `claude-manager-core-test-with'.  Real
+;; time passes only for the stub processes, so "does not block" is asserted as
+;; "the call returns in < 50 ms while the stub takes 1 s": a timer that fires
+;; during the operation proves nothing, since Emacs runs timers inside
+;; `accept-process-output' and `sleep-for'.  Deadlines are asserted by moving
+;; the fake clock; `--advance' does it timer by timer and lets the processes
+;; the timers start finish in between, as real time would.
+;;
+;; Every test is :integration (real subprocesses).
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'subr-x)
+(require 'claude-manager-test-helper)
+(require 'claude-manager-core-test-helper)
+(require 'claude-manager-remote-test-helper)
+(require 'claude-manager-commands nil t)
+
+(defvar claude-manager-core--agents-timeout)
+(defvar claude-manager-core--background-stop-wait)
+(defvar claude-manager-core--background-poll)
+(defvar claude-manager-core--confirm-timeout)
+(defvar claude-manager-resume-stop-running)
+
+;;; Texts that are contracts
+
+(defconst claude-manager-local-operations-test--cancelled "Operación cancelada")
+
+(defconst claude-manager-local-operations-test--question
+  (concat "La conversación sigue en segundo plano ("
+          claude-manager-test-bg-short-id
+          "). ¿Detenerla y retomarla aquí? "))
+
+(defconst claude-manager-local-operations-test--refusal
+  (concat "La conversación sigue en segundo plano: ábrela con «claude attach "
+          claude-manager-test-bg-short-id "»"))
+
+(defconst claude-manager-local-operations-test--failure
+  (concat "No se pudo detener la sesión en segundo plano "
+          claude-manager-test-bg-short-id))
+
+(defun claude-manager-local-operations-test--pause-regexp (name question)
+  "Regexp of the message that tells the user an operation of NAME waits.
+QUESTION is the text of the question it will ask."
+  (concat "\\`«" (regexp-quote name) "»: "
+          (regexp-quote (string-trim question))
+          " +Pulsa R en el panel para responder o k para cancelar\\.\\'"))
+
+;;; Environment and helpers
+
+(defmacro claude-manager-local-operations-test-with (&rest body)
+  "Run BODY with the agents stub as the local `claude', on the fake clock.
+The processes left in the temp HOME are killed at the end."
+  (declare (indent 0))
+  `(claude-manager-core-test-with
+     (claude-manager-test-with-agents-stub
+       (unwind-protect (progn ,@body)
+         (claude-manager-remote-test--cleanup (getenv "HOME"))))))
+
+(defmacro claude-manager-local-operations-test--bounded (secs &rest body)
+  "Run BODY; fail after SECS real seconds instead of waiting any longer.
+It makes a test of an operation that is still synchronous fail by itself."
+  (declare (indent 1))
+  `(with-timeout (,secs (ert-fail (format "blocked for more than %s real seconds"
+                                          ,secs)))
+     ,@body))
+
+(defun claude-manager-local-operations-test--home ()
+  (getenv "HOME"))
+
+(defun claude-manager-local-operations-test--seed (&optional fixture)
+  "Make a dead local session \"api\", tagged t1 t2, resuming the background conversation.
+FIXTURE, if given, is the agents fixture the stub lists.  Return the session."
+  (let* ((s (claude-manager-core-test-create "proj"))
+         (id (claude-manager-session-id s)))
+    (setf (claude-manager-session-claude-session-id s)
+          claude-manager-test-bg-claude-id)
+    (claude-manager-rename id "api")
+    (claude-manager-set-tags id '("t1" "t2"))
+    (claude-manager-core-test-die s)
+    (when fixture
+      (claude-manager-test-agents-install
+       (claude-manager-local-operations-test--home) fixture))
+    s))
+
+(defvar claude-manager-local-operations-test--prompts nil
+  "Prompts of the stubbed `y-or-n-p', newest first.")
+
+(defvar claude-manager-local-operations-test--other-prompts nil
+  "Names of the other question functions called, newest first.")
+
+(defmacro claude-manager-local-operations-test--ui (answer &rest body)
+  "Run BODY with `y-or-n-p' answering ANSWER, a form evaluated at each question.
+Every other way of asking the user is recorded and answers nil.  What was asked
+is in the variables above afterwards, newest first."
+  (declare (indent 1))
+  `(progn
+     (setq claude-manager-local-operations-test--prompts nil
+           claude-manager-local-operations-test--other-prompts nil)
+     (cl-letf (((symbol-function 'y-or-n-p)
+                (lambda (prompt &rest _)
+                  (push prompt claude-manager-local-operations-test--prompts)
+                  ,answer))
+               ((symbol-function 'read-passwd)
+                (lambda (&rest _)
+                  (push 'read-passwd claude-manager-local-operations-test--other-prompts)
+                  nil))
+               ((symbol-function 'read-from-minibuffer)
+                (lambda (&rest _)
+                  (push 'read-from-minibuffer claude-manager-local-operations-test--other-prompts)
+                  nil))
+               ((symbol-function 'read-string)
+                (lambda (&rest _)
+                  (push 'read-string claude-manager-local-operations-test--other-prompts)
+                  nil))
+               ((symbol-function 'completing-read)
+                (lambda (&rest _)
+                  (push 'completing-read claude-manager-local-operations-test--other-prompts)
+                  nil)))
+       ,@body)))
+
+(defun claude-manager-local-operations-test--asked ()
+  "The questions `y-or-n-p' got in the last `--ui', oldest first."
+  (reverse claude-manager-local-operations-test--prompts))
+
+(defun claude-manager-local-operations-test--label (id)
+  "Text of the Estado cell of the panel row of ID, redrawn first."
+  (unless (claude-manager-panel-buffer) (claude-manager-panel-open))
+  (claude-manager-panel-refresh)
+  (nth 0 (claude-manager-core-test-row id)))
+
+(defun claude-manager-local-operations-test--press (command id)
+  "Call panel COMMAND with point on the row of session ID."
+  (claude-manager-core-test-command-on-row id command))
+
+(defun claude-manager-local-operations-test--wait-confirm (id)
+  "Wait until the operation of ID paused in CONFIRMAR."
+  (should (claude-manager-test-wait-until
+           (lambda () (eq 'confirm (claude-manager-operation-step id))) 10)))
+
+(defun claude-manager-local-operations-test--calls (command)
+  "Calls of the stub whose first argument is COMMAND."
+  (claude-manager-test-agents-calls-of
+   (claude-manager-local-operations-test--home) command))
+
+(defun claude-manager-local-operations-test--wait-calls (command n)
+  "Wait until the stub logged N calls of COMMAND."
+  (should (claude-manager-test-wait-until
+           (lambda () (>= (length (claude-manager-local-operations-test--calls
+                                   command))
+                          n))
+           10)))
+
+(defun claude-manager-local-operations-test--stub-pids ()
+  "Pids of the live processes of the temp HOME (the stub and what it runs)."
+  (cl-remove-if-not
+   #'claude-manager-remote-test-process-alive-p
+   (claude-manager-remote-test--home-pids
+    (claude-manager-local-operations-test--home))))
+
+(defun claude-manager-local-operations-test--wait-gone (pids &optional secs)
+  "Wait until none of PIDS is alive; non-nil if they all ended."
+  (claude-manager-test-wait-until
+   (lambda () (not (cl-some #'claude-manager-remote-test-process-alive-p pids)))
+   (or secs 2)))
+
+(defun claude-manager-local-operations-test--start (id)
+  "Resume session ID with a recording callback; the operation must still be going.
+Return the handle."
+  (let ((h (claude-manager-test-start (claude-manager-resume id))))
+    (should (null (plist-get h :calls)))
+    h))
+
+(defun claude-manager-local-operations-test--statuses (handle)
+  (mapcar #'car (plist-get handle :calls)))
+
+(defun claude-manager-local-operations-test--starts ()
+  (length (claude-manager-core-test--starts)))
+
+(defun claude-manager-local-operations-test--pump ()
+  (claude-manager-test-run-timers)
+  (accept-process-output nil 0.005))
+
+(defun claude-manager-local-operations-test--drain ()
+  "Let the helper processes the manager runs end and their callbacks run."
+  (claude-manager-local-operations-test--pump)
+  (let ((deadline (+ (float-time) 5)))
+    (while (and (claude-manager-test-live-helper-processes)
+                (< (float-time) deadline))
+      (claude-manager-local-operations-test--pump)))
+  (claude-manager-local-operations-test--pump))
+
+(defun claude-manager-local-operations-test--advance (secs)
+  "Move the fake clock SECS forward as time would pass.
+Timer by timer: whatever process a timer starts is let to end, and what it
+arms is armed from the due time of the timer, as it would be in real time.  No
+process may hang meanwhile."
+  (let ((target (+ (claude-manager-now) secs))
+        (guard 0)
+        next)
+    (claude-manager-local-operations-test--drain)
+    (while (and (setq next (car (car (claude-manager-test-fake-timers))))
+                (<= next target)
+                (< (cl-incf guard) 5000))
+      (claude-manager-test-advance-clock (max 0 (- next (claude-manager-now))))
+      (claude-manager-local-operations-test--drain))
+    (claude-manager-test-advance-clock (max 0 (- target (claude-manager-now))))
+    (claude-manager-local-operations-test--drain)))
+
+(defun claude-manager-local-operations-test--should-launched (session)
+  "Check that SESSION was launched a second time with the old conversation."
+  (should (= 2 (claude-manager-local-operations-test--starts)))
+  (let ((args (plist-get (cadr (claude-manager-core-test--starts)) :args)))
+    (should (equal claude-manager-test-bg-claude-id
+                   (cadr (member "--resume" args))))
+    (should (equal "api" (cadr (member "--name" args)))))
+  (should (equal '("t1" "t2") (claude-manager-session-tags session)))
+  (should (eq 'idle (claude-manager-session-state session)))
+  (should (equal "ESPERA" (claude-manager-local-operations-test--label
+                           (claude-manager-session-id session)))))
+
+;;; T67 the call returns at once while `claude agents' is slow
+
+(ert-deftest claude-manager-local-resume-with-a-slow-agents-returns-at-once-and-ends-through-the-callback ()
+  "T67: `claude agents' takes 1 s: the call returns in < 50 ms, the row says RETOMANDO, the callback comes ok later and the session is launched."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed))
+           (id (claude-manager-session-id s)))
+      (claude-manager-test-agents-flag
+       (claude-manager-local-operations-test--home) "agents-delay" "1")
+      (let* ((t0 (float-time))
+             (h (claude-manager-local-operations-test--bounded 5
+                  (claude-manager-test-start (claude-manager-resume id))))
+             (elapsed (- (float-time) t0)))
+        (should (< elapsed 0.05))
+        (should (null (plist-get h :calls)))
+        (should (eq 'dead (claude-manager-session-state s)))
+        (should (eq 'resuming (claude-manager-operation-step id)))
+        (should (equal "RETOMANDO" (claude-manager-local-operations-test--label id)))
+        (should (= 1 (claude-manager-local-operations-test--starts)))
+        (should (eq 'ok (car (claude-manager-test-await-handle h))))
+        (should (= 1 (length (plist-get h :calls))))
+        (claude-manager-local-operations-test--should-launched s)))))
+
+;;; T68 a background session pauses the local resume
+
+(ert-deftest claude-manager-a-local-background-session-pauses-the-resume-without-opening-the-minibuffer ()
+  "T68: option ask: CONFIRMAR, the message names the local question, nothing is asked, no helper runs, nothing stopped."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-core-test-capturing-messages messages
+        (claude-manager-local-operations-test--ui nil
+          (let ((h (claude-manager-test-start (claude-manager-resume id))))
+            (claude-manager-local-operations-test--wait-confirm id)
+            (should (equal "CONFIRMAR" (claude-manager-local-operations-test--label id)))
+            (should (null (plist-get h :calls)))
+            (should (cl-some
+                     (lambda (m)
+                       (string-match-p
+                        (claude-manager-local-operations-test--pause-regexp
+                         "api" claude-manager-local-operations-test--question)
+                        m))
+                     messages))
+            (should (null claude-manager-local-operations-test--prompts))
+            (should (null claude-manager-local-operations-test--other-prompts))
+            (should (= 0 (minibuffer-depth)))
+            (should (null (claude-manager-test-live-helper-processes)))
+            (claude-manager-test-settle 0.2)
+            (should (null claude-manager-local-operations-test--prompts))
+            (should (null (claude-manager-local-operations-test--calls "stop")))
+            (should (= 1 (claude-manager-local-operations-test--starts)))
+            (should (eq 'dead (claude-manager-session-state s)))))))))
+
+(ert-deftest claude-manager-r-on-a-paused-local-resume-asks-the-old-question-once-and-stops-then-launches-on-yes ()
+  "T68: R asks the old local question once; yes stops the background session and launches; ok once."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s))
+           (h nil))
+      (claude-manager-local-operations-test--ui t
+        (setq h (claude-manager-local-operations-test--start id))
+        (claude-manager-local-operations-test--wait-confirm id)
+        (should (null claude-manager-local-operations-test--prompts))
+        (claude-manager-local-operations-test--press #'claude-manager-resume-session id)
+        (should (equal (list claude-manager-local-operations-test--question)
+                       (claude-manager-local-operations-test--asked)))
+        (should (null claude-manager-local-operations-test--other-prompts))
+        (should (eq 'ok (car (claude-manager-test-await-handle h)))))
+      (should (= 1 (length (plist-get h :calls))))
+      (should (equal (list (list "stop" claude-manager-test-bg-short-id))
+                     (claude-manager-local-operations-test--calls "stop")))
+      (should-not (claude-manager-test-agents-listed-p
+                   (claude-manager-local-operations-test--home)
+                   claude-manager-test-bg-short-id))
+      (claude-manager-local-operations-test--should-launched s))))
+
+(ert-deftest claude-manager-r-and-no-ends-the-local-resume-with-the-refusal-and-stops-nothing ()
+  "T68: R and no: declined; the local refusal is in the callback and in a message; no stop; the background session stays; MUERTA."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-core-test-capturing-messages messages
+        (claude-manager-local-operations-test--ui nil
+          (let ((h (claude-manager-local-operations-test--start id)))
+            (claude-manager-local-operations-test--wait-confirm id)
+            (should (null claude-manager-local-operations-test--prompts))
+            (claude-manager-local-operations-test--press
+             #'claude-manager-resume-session id)
+            (should (equal (list claude-manager-local-operations-test--question)
+                           (claude-manager-local-operations-test--asked)))
+            (let ((result (claude-manager-test-await-handle h)))
+              (should (eq 'declined (nth 0 result)))
+              (should (equal claude-manager-local-operations-test--refusal
+                             (nth 2 result))))
+            (should (member claude-manager-local-operations-test--refusal messages)))))
+      (claude-manager-test-settle 0.2)
+      (should (null (claude-manager-local-operations-test--calls "stop")))
+      (should (claude-manager-test-agents-listed-p
+               (claude-manager-local-operations-test--home)
+               claude-manager-test-bg-short-id))
+      (should (= 1 (claude-manager-local-operations-test--starts)))
+      (should (eq 'dead (claude-manager-session-state s)))
+      (should (equal "MUERTA" (claude-manager-local-operations-test--label id))))))
+
+(ert-deftest claude-manager-k-on-a-paused-local-resume-declines-it-without-asking ()
+  "T68: k on CONFIRMAR: no question; declined with the local refusal; the background session untouched; the expiry later does nothing."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s))
+           (claude-manager-core--confirm-timeout 60)
+           (h nil))
+      (claude-manager-core-test-capturing-messages messages
+        (claude-manager-local-operations-test--ui t
+          (setq h (claude-manager-local-operations-test--start id))
+          (claude-manager-local-operations-test--wait-confirm id)
+          (claude-manager-local-operations-test--press
+           #'claude-manager-kill-session id)
+          (should (null claude-manager-local-operations-test--prompts))
+          (should (null claude-manager-local-operations-test--other-prompts)))
+        (let ((result (car (plist-get h :calls))))
+          (should (eq 'declined (nth 0 result)))
+          (should (equal claude-manager-local-operations-test--refusal (nth 2 result))))
+        (should (member claude-manager-local-operations-test--refusal messages))
+        (should (null (claude-manager-operation-step id)))
+        (setq messages nil)
+        (claude-manager-test-advance-clock 61)
+        (claude-manager-test-settle 0.2)
+        (should (null messages)))
+      (should (= 1 (length (plist-get h :calls))))
+      (should (null (claude-manager-local-operations-test--calls "stop")))
+      (should (claude-manager-test-agents-listed-p
+               (claude-manager-local-operations-test--home)
+               claude-manager-test-bg-short-id))
+      (should (= 1 (claude-manager-local-operations-test--starts)))
+      (should (equal "MUERTA" (claude-manager-local-operations-test--label id))))))
+
+;;; T69 a hung `claude agents' is cut at the agents timeout
+
+(ert-deftest claude-manager-a-hung-local-agents-is-killed-at-the-agents-timeout-and-the-resume-goes-on-without-pausing ()
+  "T69 (timeout 3 s): still RETOMANDO at 2.9 s; at 3 s the process is killed and the session is launched with no pause."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((claude-manager-core--agents-timeout 3)
+           (s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-test-agents-flag
+       (claude-manager-local-operations-test--home) "agents-hang")
+      (claude-manager-local-operations-test--ui nil
+        (let ((h (claude-manager-local-operations-test--bounded 5
+                   (claude-manager-local-operations-test--start id))))
+          (claude-manager-local-operations-test--wait-calls "agents" 1)
+          (let ((pids (claude-manager-local-operations-test--stub-pids)))
+            (should pids)
+            (claude-manager-test-advance-clock 2.9)
+            (claude-manager-test-settle 0.1)
+            (should (null (plist-get h :calls)))
+            (should (equal "RETOMANDO" (claude-manager-local-operations-test--label id)))
+            (should (cl-some #'claude-manager-remote-test-process-alive-p pids))
+            (claude-manager-test-advance-clock 0.2)
+            (should (claude-manager-local-operations-test--wait-gone pids 2))
+            (should (eq 'ok (car (claude-manager-test-await-handle h))))))
+        (should (null claude-manager-local-operations-test--prompts))
+        (should (= 1 (length (claude-manager-local-operations-test--calls "agents"))))
+        (should (null (claude-manager-local-operations-test--calls "stop")))
+        (claude-manager-local-operations-test--should-launched s)))))
+
+;;; T70 what counts as no background session
+
+(ert-deftest claude-manager-a-local-agents-query-that-fails-or-is-unreadable-gives-no-pause-and-the-resume-launches ()
+  "T70: exit codes, an old claude without `agents' and output that is no JSON list: no pause, no question, launched."
+  :tags '(:integration)
+  (dolist (case '((:flag "agents-exit" :content "1")
+                  (:flag "agents-exit" :content "3")
+                  (:flag "agents-unsupported")
+                  (:text "this is not json")
+                  (:text "")
+                  (:text "{\"id\":\"x\"}")))
+    (ert-info ((format "%S" case) :prefix "case: ")
+      (claude-manager-local-operations-test-with
+        (let* ((s (claude-manager-local-operations-test--seed "background-pretty"))
+               (id (claude-manager-session-id s))
+               (home (claude-manager-local-operations-test--home)))
+          (when (plist-get case :flag)
+            (claude-manager-test-agents-flag home (plist-get case :flag)
+                                             (plist-get case :content)))
+          (when (plist-member case :text)
+            (claude-manager-test-agents-write home (plist-get case :text)))
+          (claude-manager-local-operations-test--ui t
+            (let ((result (claude-manager-core-test-await-answering
+                            (claude-manager-resume id))))
+              (should (eq 'ok (nth 0 result)))
+              (should (null (nth 2 result)))
+              (should (= 0 (nth 3 result))))
+            (should (null claude-manager-local-operations-test--prompts)))
+          (should (null (claude-manager-local-operations-test--calls "stop")))
+          (should (= 2 (claude-manager-local-operations-test--starts))))))))
+
+(ert-deftest claude-manager-noise-on-the-stderr-of-local-agents-does-not-hide-the-background-session ()
+  "T70: stderr noise: the background session is still detected, so the resume pauses and asks the old question."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-test-agents-flag
+       (claude-manager-local-operations-test--home) "agents-stderr")
+      (claude-manager-local-operations-test--ui t
+        (let ((result (claude-manager-core-test-await-answering
+                        (claude-manager-resume id))))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 1 (nth 3 result))))
+        (should (equal (list claude-manager-local-operations-test--question)
+                       (claude-manager-local-operations-test--asked)))))))
+
+(ert-deftest claude-manager-local-resume-queries-agents-without-all ()
+  "T70: every `claude agents' call of the resume, the polls included, is `agents --json'."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-local-operations-test--ui t
+        (let ((result (claude-manager-core-test-await-answering
+                        (claude-manager-resume id))))
+          (should (eq 'ok (nth 0 result)))))
+      (let ((calls (claude-manager-local-operations-test--calls "agents")))
+        (should (>= (length calls) 2))
+        (dolist (c calls) (should (equal '("agents" "--json") c)))))))
+
+;;; T71 R and yes: stop, poll, launch
+
+(ert-deftest claude-manager-yes-on-a-local-background-session-stops-it-polls-and-launches-with-the-old-name-and-tags ()
+  "T71: agents, stop SHORT, agents (poll); the entry is gone before the host starts; --resume and --name; tags kept."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s))
+           (home (claude-manager-local-operations-test--home))
+           (listed-at-start nil)
+           (probe (lambda (&rest _)
+                    (push (claude-manager-test-agents-listed-p
+                           home claude-manager-test-bg-short-id)
+                          listed-at-start))))
+      (advice-add 'claude-manager-host-start :before probe
+                  '((name . cm-test-local-operations-probe)))
+      (unwind-protect
+          (claude-manager-local-operations-test--ui t
+            (let ((result (claude-manager-core-test-await-answering
+                            (claude-manager-resume id))))
+              (should (eq 'ok (nth 0 result)))
+              (should (= 1 (nth 3 result)))))
+        (advice-remove 'claude-manager-host-start 'cm-test-local-operations-probe))
+      (should (equal '(nil) listed-at-start))
+      (let ((log (claude-manager-test-agents-log home)))
+        (should (equal '("agents" "--json") (nth 0 log)))
+        (should (equal (list "stop" claude-manager-test-bg-short-id) (nth 1 log)))
+        (should (>= (length log) 3))
+        (dolist (c (cddr log)) (should (equal '("agents" "--json") c))))
+      (claude-manager-local-operations-test--should-launched s))))
+
+;;; T72-T73 the stop that does not take
+
+(ert-deftest claude-manager-a-local-stop-that-does-not-take-ends-with-the-failure-at-the-stop-wait-on-the-fake-clock ()
+  "T72 (wait 10 s, poll 0.5 s): nothing at 9.9 s; the failure at 10 s; real time short; 2 to 21 polls; DETENIENDO meanwhile, MUERTA after."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((claude-manager-core--background-stop-wait 10)
+           (claude-manager-core--background-poll 0.5)
+           (s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s))
+           (home (claude-manager-local-operations-test--home)))
+      (claude-manager-test-agents-flag home "stop-ignored")
+      (claude-manager-core-test-capturing-messages messages
+        (claude-manager-local-operations-test--ui t
+          (let ((h (claude-manager-local-operations-test--start id)))
+            (claude-manager-local-operations-test--wait-confirm id)
+            (let ((real-start (float-time)))
+              (claude-manager-local-operations-test--bounded 20
+                (claude-manager-local-operations-test--press
+                 #'claude-manager-resume-session id)
+                (should (eq 'stopping (claude-manager-operation-step id)))
+                (should (equal "DETENIENDO"
+                               (claude-manager-local-operations-test--label id)))
+                (claude-manager-local-operations-test--advance 5)
+                (should (equal "DETENIENDO"
+                               (claude-manager-local-operations-test--label id)))
+                (claude-manager-local-operations-test--advance 4.9)
+                (should (null (plist-get h :calls)))
+                (claude-manager-local-operations-test--advance 0.1))
+              (let ((result (car (plist-get h :calls))))
+                (should (eq 'error (nth 0 result)))
+                (should (equal claude-manager-local-operations-test--failure
+                               (nth 2 result))))
+              (should (< (- (float-time) real-start) 2.0)))
+            (should (member claude-manager-local-operations-test--failure messages))
+            (should (= 1 (length (plist-get h :calls)))))))
+      (should (equal (list (list "stop" claude-manager-test-bg-short-id))
+                     (claude-manager-local-operations-test--calls "stop")))
+      ;; One query before the pause, the rest are the polls.
+      (let ((polls (1- (length (claude-manager-local-operations-test--calls "agents")))))
+        (should (>= polls 2))
+        (should (<= polls 21)))
+      (should (= 1 (claude-manager-local-operations-test--starts)))
+      (should (eq 'dead (claude-manager-session-state s)))
+      (should (equal "MUERTA" (claude-manager-local-operations-test--label id))))))
+
+(ert-deftest claude-manager-a-failing-local-agents-query-while-polling-counts-as-still-running ()
+  "T73 (wait 2 s): the stop works but `agents' fails from then on: the failure comes at the stop wait, and nothing is launched."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((claude-manager-core--background-stop-wait 2)
+           (claude-manager-core--background-poll 0.5)
+           (s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s))
+           (home (claude-manager-local-operations-test--home)))
+      (claude-manager-local-operations-test--ui t
+        (let ((h (claude-manager-local-operations-test--start id)))
+          (claude-manager-local-operations-test--wait-confirm id)
+          ;; The query that found the background session is over: from here
+          ;; on it fails.
+          (claude-manager-test-agents-flag home "agents-exit" "1")
+          (claude-manager-local-operations-test--bounded 20
+            (claude-manager-local-operations-test--press
+             #'claude-manager-resume-session id)
+            (claude-manager-local-operations-test--advance 1.9)
+            (should (null (plist-get h :calls)))
+            (claude-manager-local-operations-test--advance 0.1))
+          (let ((result (car (plist-get h :calls))))
+            (should (eq 'error (nth 0 result)))
+            (should (equal claude-manager-local-operations-test--failure
+                           (nth 2 result))))))
+      (should (= 1 (length (claude-manager-local-operations-test--calls "stop"))))
+      (should (= 1 (claude-manager-local-operations-test--starts)))
+      (should (equal "MUERTA" (claude-manager-local-operations-test--label id))))))
+
+;;; T74 a hung `claude stop'
+
+(ert-deftest claude-manager-a-hung-local-stop-is-killed-at-the-agents-timeout-and-the-polling-goes-on-to-the-deadline ()
+  "T74 (timeout 1 s, wait 3 s): the stop dies at 1 s, the polls go on, the failure comes by 4 s, no process is left."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((claude-manager-core--agents-timeout 1)
+           (claude-manager-core--background-stop-wait 3)
+           (claude-manager-core--background-poll 0.5)
+           (s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s))
+           (home (claude-manager-local-operations-test--home)))
+      (claude-manager-test-agents-flag home "stop-hang")
+      (claude-manager-local-operations-test--ui t
+        (let ((h (claude-manager-local-operations-test--start id)))
+          (claude-manager-local-operations-test--wait-confirm id)
+          (claude-manager-local-operations-test--bounded 20
+            (claude-manager-local-operations-test--press
+             #'claude-manager-resume-session id)
+            (claude-manager-local-operations-test--wait-calls "stop" 1)
+            (let ((pids (claude-manager-local-operations-test--stub-pids)))
+              (should pids)
+              (claude-manager-test-advance-clock 0.9)
+              (claude-manager-test-settle 0.1)
+              (should (cl-some #'claude-manager-remote-test-process-alive-p pids))
+              (should (null (plist-get h :calls)))
+              (claude-manager-test-advance-clock 0.2)
+              (should (claude-manager-local-operations-test--wait-gone pids 2)))
+            ;; t = 1.1 s: the polls go on until the stop wait is over.
+            (claude-manager-local-operations-test--advance 1.8)
+            (should (null (plist-get h :calls)))
+            (claude-manager-local-operations-test--advance 1.3))
+          (let ((result (car (plist-get h :calls))))
+            (should (eq 'error (nth 0 result)))
+            (should (equal claude-manager-local-operations-test--failure
+                           (nth 2 result))))
+          (should (= 1 (length (plist-get h :calls))))))
+      (should (null (claude-manager-local-operations-test--stub-pids)))
+      (should (null (claude-manager-test-live-helper-processes)))
+      (should (claude-manager-test-agents-listed-p home claude-manager-test-bg-short-id))
+      (should (= 1 (claude-manager-local-operations-test--starts)))
+      (should (equal "MUERTA" (claude-manager-local-operations-test--label id))))))
+
+;;; T75 the polls never overlap
+
+(ert-deftest claude-manager-local-polls-never-overlap-and-a-hung-poll-is-killed-at-the-agents-timeout-before-the-next-starts ()
+  "T75 (timeout 3 s, poll 0.5 s): with the poll hung, one call since the stop and at most one live agents process; at the timeout it is killed and the next poll starts."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((claude-manager-core--agents-timeout 3)
+           (claude-manager-core--background-stop-wait 10)
+           (claude-manager-core--background-poll 0.5)
+           (s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s))
+           (home (claude-manager-local-operations-test--home)))
+      (claude-manager-local-operations-test--ui t
+        (let ((h (claude-manager-local-operations-test--start id)))
+          (claude-manager-local-operations-test--wait-confirm id)
+          (should (= 1 (length (claude-manager-local-operations-test--calls "agents"))))
+          ;; The query that found the background session is over: the polls hang.
+          (claude-manager-test-agents-flag home "agents-hang")
+          (claude-manager-local-operations-test--bounded 20
+            (claude-manager-local-operations-test--press
+             #'claude-manager-resume-session id)
+            (claude-manager-local-operations-test--wait-calls "stop" 1)
+            (claude-manager-local-operations-test--wait-calls "agents" 2)
+            (let ((first-poll (claude-manager-local-operations-test--stub-pids)))
+              (should first-poll)
+              ;; Three poll intervals pass: still the one call and the one process.
+              (claude-manager-test-advance-clock 0.5)
+              (claude-manager-test-advance-clock 0.5)
+              (claude-manager-test-advance-clock 0.5)
+              (claude-manager-test-settle 0.2)
+              (should (= 2 (length (claude-manager-local-operations-test--calls "agents"))))
+              (should (<= (length (claude-manager-test-live-helper-processes)) 1))
+              (should (null (plist-get h :calls)))
+              ;; Past the timeout of that poll: it is killed and the next one starts.
+              (claude-manager-test-advance-clock 3.0)
+              (claude-manager-local-operations-test--wait-calls "agents" 3)
+              (should (claude-manager-local-operations-test--wait-gone first-poll 2))
+              (claude-manager-test-settle 0.2)
+              (should (= 3 (length (claude-manager-local-operations-test--calls "agents"))))
+              (should (<= (length (claude-manager-test-live-helper-processes)) 1))
+              (should (null (plist-get h :calls)))))
+          ;; Cancelling leaves nothing behind.
+          (claude-manager-local-operations-test--press #'claude-manager-kill-session id)
+          (should (equal '(cancelled) (claude-manager-local-operations-test--statuses h)))
+          (should (claude-manager-test-wait-until
+                   (lambda () (null (claude-manager-local-operations-test--stub-pids)))
+                   2)))))))
+
+;;; T76 k at every step
+
+(defun claude-manager-local-operations-test--cancel-during (phase)
+  "Resume a session, press k in PHASE (query, stop or poll) and check the end."
+  (let* ((claude-manager-core--agents-timeout 8)
+         (claude-manager-core--background-stop-wait 10)
+         (claude-manager-core--background-poll 0.5)
+         (s (claude-manager-local-operations-test--seed
+             (unless (eq phase 'query) "background-pretty")))
+         (id (claude-manager-session-id s))
+         (home (claude-manager-local-operations-test--home)))
+    (pcase phase
+      ('query (claude-manager-test-agents-flag home "agents-hang"))
+      ('stop (claude-manager-test-agents-flag home "stop-hang"))
+      ('poll (claude-manager-test-agents-flag home "stop-ignored")))
+    (claude-manager-core-test-capturing-messages messages
+      (claude-manager-local-operations-test--ui t
+        (let ((h (claude-manager-local-operations-test--start id)))
+          (claude-manager-local-operations-test--bounded 30
+            (if (eq phase 'query)
+                (claude-manager-local-operations-test--wait-calls "agents" 1)
+              (claude-manager-local-operations-test--wait-confirm id)
+              (claude-manager-local-operations-test--press
+               #'claude-manager-resume-session id)
+              (claude-manager-local-operations-test--wait-calls "stop" 1))
+            (when (eq phase 'poll)
+              (claude-manager-local-operations-test--advance 1.2)
+              (should (null (claude-manager-test-live-helper-processes))))
+            (should (null (plist-get h :calls)))
+            (should (claude-manager-operation-step id))
+            (let ((pids (claude-manager-local-operations-test--stub-pids))
+                  (calls-before (length (claude-manager-test-agents-log home)))
+                  (asked-before (length claude-manager-local-operations-test--prompts)))
+              (when (memq phase '(query stop)) (should pids))
+              (claude-manager-local-operations-test--press
+               #'claude-manager-kill-session id)
+              ;; Cancelling asks nothing.
+              (should (= asked-before
+                         (length claude-manager-local-operations-test--prompts)))
+              (should (null claude-manager-local-operations-test--other-prompts))
+              (let ((result (car (plist-get h :calls))))
+                (should (eq 'cancelled (nth 0 result)))
+                (should (equal claude-manager-local-operations-test--cancelled
+                               (nth 2 result))))
+              (should (member claude-manager-local-operations-test--cancelled messages))
+              (should (claude-manager-local-operations-test--wait-gone pids 2))
+              (should (null (claude-manager-local-operations-test--stub-pids)))
+              (should (null (claude-manager-test-live-helper-processes)))
+              (setq messages nil)
+              (claude-manager-test-advance-clock 30)
+              (claude-manager-test-settle 0.3)
+              (should (= calls-before (length (claude-manager-test-agents-log home))))
+              (should (null messages))
+              (should (= 1 (length (plist-get h :calls))))))
+          (should (= 1 (claude-manager-local-operations-test--starts)))
+          (should (null (claude-manager-operation-step id)))
+          (should (eq 'dead (claude-manager-session-state s)))
+          (should (equal "MUERTA" (claude-manager-local-operations-test--label id))))))))
+
+(ert-deftest claude-manager-k-during-the-local-agents-query-cancels-it-and-leaves-no-process ()
+  "T76: k while `claude agents' runs: cancelled, the process gone, no launch, no more calls."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-local-operations-test--cancel-during 'query)))
+
+(ert-deftest claude-manager-k-during-the-local-stop-cancels-it-and-leaves-no-process ()
+  "T76: k while `claude stop' runs: cancelled, the process gone, no launch, no more calls."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-local-operations-test--cancel-during 'stop)))
+
+(ert-deftest claude-manager-k-during-the-wait-between-local-polls-cancels-it-and-no-more-polls-come ()
+  "T76: k between two polls: cancelled, no launch, no more calls however long the clock moves."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-local-operations-test--cancel-during 'poll)))
+
+;;; T77 the stub switch
+
+(ert-deftest claude-manager-the-agents-stub-delays-its-answer-with-agents-delay-and-ends-at-term ()
+  "T77: with agents-delay the stub answers normally after that many seconds; TERM ends it and what it runs at once; without it, no delay."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let* ((home (getenv "HOME"))
+           (stub claude-manager-test-agents-stub)
+           (json (claude-manager-test-agents-fixture "background-pretty")))
+      (unwind-protect
+          (progn
+            (claude-manager-test-agents-write home json)
+            ;; No switch: at once.
+            (let* ((t0 (float-time))
+                   (out (with-temp-buffer
+                          (should (= 0 (call-process stub nil t nil "agents" "--json")))
+                          (buffer-string)))
+                   (fast (- (float-time) t0)))
+              (should (< fast 0.3))
+              (should (equal (string-trim json) (string-trim out))))
+            ;; With the switch: the same answer, later.
+            (claude-manager-test-agents-flag home "agents-delay" "0.6")
+            (let* ((t0 (float-time))
+                   (out (with-temp-buffer
+                          (should (= 0 (call-process stub nil t nil "agents" "--json")))
+                          (buffer-string)))
+                   (slow (- (float-time) t0)))
+              (should (>= slow 0.55))
+              (should (< slow 3))
+              (should (equal (string-trim json) (string-trim out))))
+            ;; TERM ends it, the sleep too.
+            (claude-manager-test-agents-flag home "agents-delay" "30")
+            (let ((proc (make-process :name "cm-local-test-stub" :buffer nil
+                                      :command (list stub "agents" "--json")
+                                      :connection-type 'pipe :noquery t)))
+              (should (claude-manager-test-wait-until
+                       (lambda () (cl-some #'claude-manager-remote-test-process-alive-p
+                                           (claude-manager-remote-test--home-pids home)))
+                       2))
+              (claude-manager-test-settle 0.2)
+              (let ((pids (cl-remove-if-not
+                           #'claude-manager-remote-test-process-alive-p
+                           (claude-manager-remote-test--home-pids home))))
+                (should pids)
+                (signal-process proc 'TERM)
+                (should (claude-manager-test-wait-for-process proc 2))
+                (should (claude-manager-local-operations-test--wait-gone pids 2)))))
+        (claude-manager-remote-test--cleanup home)))))
+
+;;; T78s the option
+
+(ert-deftest claude-manager-the-option-t-stops-a-local-background-session-without-pausing-or-asking ()
+  "T78s: option t: no pause, no prompt, the background session is stopped, then launched; ok."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((claude-manager-resume-stop-running t)
+           (s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-local-operations-test--ui nil
+        (let ((result (claude-manager-core-test-await-answering
+                        (claude-manager-resume id))))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 0 (nth 3 result))))
+        (should (null claude-manager-local-operations-test--prompts))
+        (should (null claude-manager-local-operations-test--other-prompts)))
+      (should (equal (list (list "stop" claude-manager-test-bg-short-id))
+                     (claude-manager-local-operations-test--calls "stop")))
+      (claude-manager-local-operations-test--should-launched s))))
+
+(ert-deftest claude-manager-the-option-nil-refuses-a-local-background-session-without-pausing-or-asking ()
+  "T78s: option nil: no pause, no prompt, declined with the local refusal, nothing stopped or launched."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((claude-manager-resume-stop-running nil)
+           (s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-core-test-capturing-messages messages
+        (claude-manager-local-operations-test--ui t
+          (let ((result (claude-manager-core-test-await-answering
+                          (claude-manager-resume id))))
+            (should (eq 'declined (nth 0 result)))
+            (should (equal claude-manager-local-operations-test--refusal (nth 2 result)))
+            (should (= 0 (nth 3 result))))
+          (should (null claude-manager-local-operations-test--prompts))
+          (should (null claude-manager-local-operations-test--other-prompts)))
+        (should (member claude-manager-local-operations-test--refusal messages)))
+      (should (null (claude-manager-local-operations-test--calls "stop")))
+      (should (claude-manager-test-agents-listed-p
+               (claude-manager-local-operations-test--home)
+               claude-manager-test-bg-short-id))
+      (should (= 1 (claude-manager-local-operations-test--starts)))
+      (should (equal "MUERTA" (claude-manager-local-operations-test--label id))))))
+
+(provide 'claude-manager-local-operations-test)
+;;; claude-manager-local-operations-test.el ends here

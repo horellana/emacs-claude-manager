@@ -294,6 +294,12 @@
       (claude-manager-core-test-die s)
       (claude-manager-core-test-flush)
       (claude-manager-commands-test--run #'claude-manager-resume-session id)
+      ;; The resume goes on after the command returned: wait for the launch.
+      (should (claude-manager-test-wait-until
+               (lambda ()
+                 (claude-manager-core-test-flush 1)
+                 (equal "ESPERA" (nth 0 (claude-manager-core-test-row id))))
+               5))
       (claude-manager-core-test-flush)
       (let ((args (plist-get (cadr (claude-manager-core-test--starts)) :args)))
         (should (equal "--resume" (nth 0 args)))

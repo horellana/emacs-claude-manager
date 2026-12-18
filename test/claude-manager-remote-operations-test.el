@@ -402,6 +402,69 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
           (should (claude-manager-core-test-saved-entry id))
           (claude-manager-remote-core-test-should-one-launch))))))
 
+(defconst claude-manager-remote-operations-test--keychain-refusal
+  "No se desbloqueó el llavero de testhost")
+
+(ert-deftest claude-manager-k-on-a-keychain-pause-declines-the-resume-with-the-keychain-text ()
+  "S3 pin (D11.8): k on the CONFIRMAR row of a locked keychain: declined with the keychain text in the callback and in a message; no password asked, no verify call, nothing cached, no launch; MUERTA."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with-async-locked-keychain nil
+    (let ((id (claude-manager-remote-operations-test--seed)))
+      (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
+        (claude-manager-core-test-capturing-messages messages
+          (let ((h (claude-manager-test-start (claude-manager-resume id))))
+            (claude-manager-remote-core-test-wait-confirm id)
+            (let ((calls-before (length (claude-manager-remote-test-calls))))
+              (claude-manager-remote-core-test-press "k" id)
+              (let ((result (car (plist-get h :calls))))
+                (should (eq 'declined (nth 0 result)))
+                (should (equal claude-manager-remote-operations-test--keychain-refusal
+                               (nth 2 result))))
+              (should (member claude-manager-remote-operations-test--keychain-refusal
+                              messages))
+              (claude-manager-test-settle 0.3)
+              (should (= calls-before (length (claude-manager-remote-test-calls)))))
+            (should (= 1 (length (plist-get h :calls))))
+            (should (null claude-manager-remote-core-test--password-prompts))
+            (should (null claude-manager-remote-core-test--confirm-prompts))
+            (should-not (password-in-cache-p
+                         claude-manager-remote-core-test--password-key))
+            (should (null (claude-manager-remote-test-launch-calls)))
+            (should (null (claude-manager-operation-step id)))
+            (should (equal "MUERTA" (claude-manager-remote-operations-test--label id)))))))))
+
+(ert-deftest claude-manager-k-on-a-keychain-pause-declines-the-create-and-leaves-no-row-or-file-entry ()
+  "S3 pin (D11.8): the same for a create: declined with the keychain text, the provisional row and its registry entry gone."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with-async-locked-keychain nil
+    (claude-manager-remote-core-test-boot)
+    (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
+      (claude-manager-core-test-capturing-messages messages
+        (let* ((h (claude-manager-test-start
+                    (claude-manager-create
+                     (claude-manager-remote-operations-test--path))))
+               (id (claude-manager-session-id (plist-get h :value))))
+          (claude-manager-remote-core-test-wait-confirm id)
+          (let ((calls-before (length (claude-manager-remote-test-calls))))
+            (claude-manager-remote-core-test-press "k" id)
+            (let ((result (car (plist-get h :calls))))
+              (should (eq 'declined (nth 0 result)))
+              (should (equal claude-manager-remote-operations-test--keychain-refusal
+                             (nth 2 result))))
+            (should (member claude-manager-remote-operations-test--keychain-refusal
+                            messages))
+            (claude-manager-test-settle 0.3)
+            (should (= calls-before (length (claude-manager-remote-test-calls)))))
+          (should (= 1 (length (plist-get h :calls))))
+          (should (null claude-manager-remote-core-test--password-prompts))
+          (should-not (password-in-cache-p
+                       claude-manager-remote-core-test--password-key))
+          (should (null (claude-manager-remote-test-launch-calls)))
+          (should (null (claude-manager-session-get id)))
+          (should (null (claude-manager-core-test-saved-entry id)))
+          (claude-manager-remote-operations-test--label id)
+          (should (null (claude-manager-core-test-row id))))))))
+
 (defun claude-manager-remote-operations-test--await-collecting (handle)
   "Drive HANDLE, pressing R on a CONFIRMAR row; return (RESULT COMMANDS).
 COMMANDS are the argv, flattened, of every process alive at any step."
