@@ -583,8 +583,13 @@ callback came, and when the callback ran twice."
               (ert-fail (format "claude-manager-test-await: no callback after %.1f real seconds with a helper process alive (real-cap)"
                                 pumped)))))
          ((claude-manager-test-fake-timers)
+          ;; A process that just ended has its sentinel run in the next
+          ;; round, and the sentinel may start the next one: look again
+          ;; before moving the clock.
           (accept-process-output nil 0)
-          (unless (plist-get handle :calls)
+          (accept-process-output nil 0)
+          (unless (or (plist-get handle :calls)
+                      (claude-manager-test--new-live-helper-p handle))
             (let ((due (car (car (claude-manager-test-fake-timers)))))
               (claude-manager-test-advance-clock
                (max 0 (- due claude-manager-test--now))))))

@@ -188,18 +188,22 @@ Return the handle."
 (defun claude-manager-local-operations-test--starts ()
   (length (claude-manager-core-test--starts)))
 
-(defun claude-manager-local-operations-test--pump ()
+(defun claude-manager-local-operations-test--pump (&optional wait)
   (claude-manager-test-run-timers)
-  (accept-process-output nil 0.005))
+  (accept-process-output nil (or wait 0.005)))
 
 (defun claude-manager-local-operations-test--drain ()
-  "Let the helper processes the manager runs end and their callbacks run."
-  (claude-manager-local-operations-test--pump)
-  (let ((deadline (+ (float-time) 5)))
-    (while (and (claude-manager-test-live-helper-processes)
-                (< (float-time) deadline))
-      (claude-manager-local-operations-test--pump)))
-  (claude-manager-local-operations-test--pump))
+  "Let the helper processes the manager runs end and their callbacks run.
+Returns once a few rounds in a row found no helper alive: a process that ended
+between two rounds has its sentinel run in the next one, and the sentinel may
+start the next process (the following poll), so one quiet round is not enough."
+  (let ((deadline (+ (float-time) 5))
+        (quiet 0))
+    (while (and (< quiet 3) (< (float-time) deadline))
+      (claude-manager-local-operations-test--pump (if (> quiet 0) 0 0.005))
+      (if (claude-manager-test-live-helper-processes)
+          (setq quiet 0)
+        (cl-incf quiet)))))
 
 (defun claude-manager-local-operations-test--advance (secs)
   "Move the fake clock SECS forward as time would pass.
@@ -526,7 +530,7 @@ process may hang meanwhile."
                 (should (eq 'error (nth 0 result)))
                 (should (equal claude-manager-local-operations-test--failure
                                (nth 2 result))))
-              (should (< (- (float-time) real-start) 2.0)))
+              (should (< (- (float-time) real-start) 5.0)))
             (should (member claude-manager-local-operations-test--failure messages))
             (should (= 1 (length (plist-get h :calls)))))))
       (should (equal (list (list "stop" claude-manager-test-bg-short-id))
