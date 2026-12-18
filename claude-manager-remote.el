@@ -185,19 +185,6 @@ REMOTE signals a `user-error' before anything is started."
         (process-send-eof proc))
       proc)))
 
-(defun claude-manager-remote--run (remote command &optional input)
-  "Run COMMAND on REMOTE through ssh and wait for it.
-It waits at most `claude-manager-remote--preflight-timeout' seconds.
-INPUT, when non-nil, is sent on stdin.  Return (EXIT STDOUT STDERR), where
-EXIT is nil when the call timed out and the process was killed."
-  (let ((result nil))
-    (claude-manager-remote--run-async
-     remote command input claude-manager-remote--preflight-timeout
-     (lambda (&rest values) (setq result values)))
-    (while (not result)
-      (accept-process-output nil 0.05))
-    result))
-
 ;;; Preflight
 
 (defconst claude-manager-remote--background-id-regexp

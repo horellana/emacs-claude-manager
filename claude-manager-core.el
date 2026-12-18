@@ -691,64 +691,6 @@ with an error if the group is still there or the call is not done in
            (plist-get remote :host))
    then))
 
-(defun claude-manager-core--run-claude (claude args)
-  "Run CLAUDE with ARGS and return its stdout, or nil.
-Give nil when it cannot start, exits other than 0 or runs longer than
-`claude-manager-core--agents-timeout' seconds, in which case it is killed.
-Stderr is kept apart from stdout."
-  (let ((out (generate-new-buffer " *claude-manager-agents*"))
-        (err (generate-new-buffer " *claude-manager-agents-err*"))
-        proc)
-    (unwind-protect
-        (condition-case nil
-            (let ((deadline (+ (float-time) claude-manager-core--agents-timeout)))
-              (setq proc (make-process
-                          :name "claude-manager-agents"
-                          :buffer out :stderr err :sentinel #'ignore
-                          :command (cons claude args)
-                          :connection-type 'pipe :noquery t))
-              (while (and (process-live-p proc) (< (float-time) deadline))
-                (accept-process-output proc 0.1))
-              (if (process-live-p proc)
-                  (progn (kill-process proc) nil)
-                (while (accept-process-output proc 0.05))
-                (and (eql 0 (process-exit-status proc))
-                     (with-current-buffer out (buffer-string)))))
-          (error nil))
-      (when (and proc (process-live-p proc)) (delete-process proc))
-      (when-let* ((errproc (get-buffer-process err))) (delete-process errproc))
-      (kill-buffer out)
-      (kill-buffer err))))
-
-(defun claude-manager-core--local-agents (claude)
-  "Return the stdout of `CLAUDE agents --json', or nil if it fails or hangs."
-  (claude-manager-core--run-claude claude '("agents" "--json")))
-
-(defun claude-manager-core--local-background (claude claude-id)
-  "Return the short id of the background session of CLAUDE-ID, or nil.
-CLAUDE is the program to ask; nil also when the query fails."
-  (when-let* ((json (claude-manager-core--local-agents claude)))
-    (claude-manager-remote--background-id json claude-id)))
-
-(defun claude-manager-core--stop-local-background (claude short-id claude-id)
-  "Stop the background session SHORT-ID of CLAUDE-ID with CLAUDE and wait.
-Wait up to `claude-manager-core--background-stop-wait' seconds for the list to
-be readable and no longer hold it; a failed query counts as still running.
-Signal a `user-error' if it stays."
-  (claude-manager-core--run-claude claude (list "stop" short-id))
-  (let ((deadline (+ (float-time) claude-manager-core--background-stop-wait)))
-    (while (not (claude-manager-core--background-gone-p claude claude-id))
-      (when (>= (float-time) deadline)
-        (user-error "No se pudo detener la sesión en segundo plano %s"
-                    short-id))
-      (sleep-for claude-manager-core--background-poll))))
-
-(defun claude-manager-core--background-gone-p (claude claude-id)
-  "Return non-nil if CLAUDE lists agents and none is the background CLAUDE-ID."
-  (when-let* ((json (claude-manager-core--local-agents claude)))
-    (and (ignore-errors (vectorp (json-parse-string json)))
-         (not (claude-manager-remote--background-id json claude-id)))))
-
 (defun claude-manager-core--stop-background-script (claude jq timeout short-id claude-id)
   "Return the sh script that stops the background session SHORT-ID.
 It runs CLAUDE stop under TIMEOUT `--stop-script-stop-timeout' seconds, then
@@ -796,17 +738,6 @@ session is still there."
            short-id (plist-get remote :host))
    then))
 
-(defun claude-manager-core--confirm-stop (prompt decline)
-  "Return if the running conversation may be stopped; else signal DECLINE.
-Follow `claude-manager-resume-stop-running': t returns, nil refuses, and `ask'
-or any other value asks PROMPT with `y-or-n-p'.  Refusing is a `user-error'
-with the text DECLINE."
-  (cond ((eq claude-manager-resume-stop-running t))
-        ((null claude-manager-resume-stop-running)
-         (user-error "%s" decline))
-        ((y-or-n-p prompt))
-        (t (user-error "%s" decline))))
-
 (defun claude-manager-core--background-texts (short-id host)
   "Return (QUESTION . REFUSAL) for background session SHORT-ID, on HOST or nil."
   (let ((where (if host (format " en %s" host) "")))
@@ -820,13 +751,6 @@ with the text DECLINE."
   (cons (format "La conversación sigue activa en %s. ¿Terminarla y retomarla aquí? "
                 host)
         (format "La conversación sigue activa en %s" host)))
-
-(defun claude-manager-core--confirm-background (short-id host)
-  "Confirm stopping the background session SHORT-ID, on HOST if non-nil.
-Signal a `user-error' if the user, or the option, declines."
-  (pcase-let ((`(,question . ,decline)
-               (claude-manager-core--background-texts short-id host)))
-    (claude-manager-core--confirm-stop question decline)))
 
 (defun claude-manager-core--await-remote-end (op remote claude-id pre then)
   "Call THEN with PRE, asked again until the killed session of OP has ended.
