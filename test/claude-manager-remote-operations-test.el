@@ -977,7 +977,8 @@ COMMANDS are the argv, flattened, of every process alive at any step."
              (base (length (claude-manager-remote-core-test-preflights))))
         (pcase-let ((`(,status ,_session ,err ,pauses)
                      (claude-manager-core-test-await-answering
-                       (claude-manager-resume id))))
+                       (claude-manager-resume id)
+                       :real-cap 30)))
           (should (eq 'declined status))
           (should (equal claude-manager-remote-operations-test--orphan-refusal err))
           (should (= 0 pauses)))

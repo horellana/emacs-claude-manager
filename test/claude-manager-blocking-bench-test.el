@@ -22,7 +22,7 @@
 ;; sleeps CM_BENCH_DELAY seconds before each call.  Launching Claude Code is
 ;; replaced by a no-op: it is asynchronous and not part of the wait.
 ;;
-;; Run: guix shell -m manifest.scm -- emacs -Q --batch -L . -L test -l ert \
+;; Run: guix shell -m manifest.scm -- nice -n 20 emacs -Q --batch -L . -L test -l ert \
 ;;        -l test/claude-manager-blocking-bench-test.el \
 ;;        --eval "(ert-run-tests-batch-and-exit '(tag :bench))"
 ;; CM_BENCH_REPS (default 5) and CM_BENCH_DELAYS (default "0 2 5") tune it.

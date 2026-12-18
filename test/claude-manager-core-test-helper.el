@@ -221,14 +221,16 @@ The panel is opened if needed and drawn from the registry as it is."
     (should (equal id (tabulated-list-get-id)))
     (funcall command)))
 
-(defun claude-manager-core-test--await-answering (handle)
+(defun claude-manager-core-test--await-answering (handle &rest keys)
   "Drive HANDLE as `claude-manager-test-await-handle' does, answering the pauses.
 Each time the step of the session in `:value' is `confirm', press R on its
-row, which asks the question.  Return (STATUS SESSION ERR PAUSES)."
+row, which asks the question.  KEYS are `:max-steps' and `:real-cap' of
+`claude-manager-test-await-handle'.  Return (STATUS SESSION ERR PAUSES)."
   (require 'claude-manager-commands)
   (let ((pauses 0))
     (append
-     (claude-manager-test-await-handle
+     (apply
+      #'claude-manager-test-await-handle
       handle
       :on-step (lambda (h)
                  (let ((session (plist-get h :value)))
@@ -238,16 +240,19 @@ row, which asks the question.  Return (STATUS SESSION ERR PAUSES)."
                      (cl-incf pauses)
                      (claude-manager-core-test-command-on-row
                       (claude-manager-session-id session)
-                      #'claude-manager-resume-session)))))
+                      #'claude-manager-resume-session))))
+      keys)
      (list pauses))))
 
-(defmacro claude-manager-core-test-await-answering (form)
+(defmacro claude-manager-core-test-await-answering (form &rest keys)
   "Run FORM, a call (FUNCTION ARG...) with a callback appended, to its end.
 Whenever the operation pauses in CONFIRMAR, answer by pressing R on its row
 \(the questions are answered by whatever stubs `y-or-n-p' and the like).
+KEYS (`:max-steps', `:real-cap') go to the await helper.
 Return (STATUS SESSION ERR PAUSES), PAUSES being how many times it paused."
   (declare (indent 0))
-  `(claude-manager-core-test--await-answering (claude-manager-test-start ,form)))
+  `(claude-manager-core-test--await-answering (claude-manager-test-start ,form)
+                                              ,@keys))
 
 (defun claude-manager-core-test--late-error (starter status)
   "Call STARTER for a handle, answer its pauses and check how it ended.
