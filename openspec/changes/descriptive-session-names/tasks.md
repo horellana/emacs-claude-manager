@@ -2,7 +2,7 @@
 
 ## 1. Título y nombre de buffer (funciones puras)
 
-- [ ] 1.1 Añadir `claude-manager-naming-clean-title`: quita la marca de estado inicial (un carácter no alfanumérico seguido de espacio), colapsa espacios y saltos de línea, y devuelve nil si queda vacío (D2). Se verifica con tests unitarios para `"✳ Fix parser"`, `"◑ Fix parser"`, `"✳ "`, `""`, un título sin marca y un título con saltos de línea.
+- [ ] 1.1 Añadir `claude-manager-naming-clean-title`: quita la marca de estado inicial (un carácter no alfanumérico seguido de espacio), colapsa espacios y saltos de línea, quita caracteres de control y bidi, y devuelve nil si queda vacío (D2, D2b). Se verifica con tests unitarios para `"✳ Fix parser"`, `"◑ Fix parser"`, `"✳ "`, `""`, un título sin marca y un título con saltos de línea.
 - [ ] 1.2 Añadir `claude-manager-naming-buffer-name` y el defcustom `claude-manager-buffer-name-max-length` (60): `*claude-manager:<lugar>*` sin nombre, `*claude-manager:<lugar>* <nombre>` con nombre, recortado con `…` y en una línea (D4). Se verifica con tests unitarios de los escenarios "Sesión local", "Sesión remota" y "Nombre largo o con saltos de línea", y de que el resultado no es un nombre que claude-code.el reconozca como propio.
 
 ## 2. Aviso de título del backend
