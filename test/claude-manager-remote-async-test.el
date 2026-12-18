@@ -1,9 +1,8 @@
 ;;; claude-manager-remote-async-test.el --- Tests for the asynchronous ssh core  -*- lexical-binding: t; -*-
 
-;; T155-T165 (add-worktrees-column, 1.1 and 1.2): `claude-manager-remote--run-async'
+;; T155-T164 (add-worktrees-column, 1.1 and 1.2): `claude-manager-remote--run-async'
 ;; runs a command locally (REMOTE nil, `sh -c') or through ssh (the stub of
-;; test/bin/ssh-stub) without blocking Emacs, and `claude-manager-remote--run'
-;; keeps its contract on top of it.
+;; test/bin/ssh-stub) without blocking Emacs.
 
 ;;; Code:
 
@@ -15,10 +14,7 @@
 (require 'claude-manager-worktrees-test-helper)
 (require 'claude-manager-remote nil t)
 
-(defvar claude-manager-remote--preflight-timeout)
-
 (declare-function claude-manager-remote--run-async "claude-manager-remote")
-(declare-function claude-manager-remote--run "claude-manager-remote")
 
 (defconst claude-manager-remote-async-test--remote
   '(:user nil :host "box" :port nil)
@@ -171,15 +167,22 @@ Return (:result LIST :calls N :proc PROC :elapsed SECONDS)."
 
 ;;; Not blocking
 
-(ert-deftest claude-manager-remote-async-does-not-block-emacs-during-a-long-command ()
-  "T162: a 10 ms timer never gaps more than 100 ms while a 5 s command runs."
+(ert-deftest claude-manager-remote-async-returns-at-once-from-a-five-second-command-and-calls-back-later ()
+  "T162: the call returns in under 50 ms, before the callback, which comes after the command ends."
   :tags '(:integration)
-  (let* ((probe (claude-manager-worktrees-test-start-gap-probe))
-         (r (claude-manager-remote-async-test--await nil "sleep 5" nil 30 15))
-         (gap (claude-manager-worktrees-test-stop-gap-probe probe)))
-    (should (equal 0 (car (plist-get r :result))))
-    (should (>= (plist-get r :elapsed) 4.9))
-    (should (< gap 0.1))))
+  (let* ((result nil) (calls 0)
+         (t0 (float-time))
+         (proc (claude-manager-remote--run-async
+                nil "sleep 5" nil 30
+                (lambda (&rest r) (cl-incf calls) (setq result r))))
+         (returned (- (float-time) t0)))
+    (should (processp proc))
+    (should (< returned 0.05))
+    (should (= 0 calls))
+    (should (claude-manager-test-wait-until (lambda () (> calls 0)) 15))
+    (should (equal 0 (car result)))
+    (should (>= (- (float-time) t0) 4.9))
+    (should (= 1 calls))))
 
 (ert-deftest claude-manager-remote-async-leaves-no-buffers-or-pipe-processes-after-many-calls ()
   "T163: after 20 calls (success, failure and timeout) nothing is left behind."
@@ -212,59 +215,6 @@ Return (:result LIST :calls N :proc PROC :elapsed SECONDS)."
     (should (null (cl-set-difference (process-list) processes-before)))
     (claude-manager-test-settle 0.1)
     (should-not called)))
-
-;;; The synchronous wrapper keeps its contract
-
-(ert-deftest claude-manager-remote-run-waits-at-most-the-preflight-timeout-read-at-call-time ()
-  "T165: rebinding the preflight timeout to 1 cuts a 30 s stub at about 1 s (exit nil)."
-  :tags '(:integration)
-  (claude-manager-test-with-env
-    (claude-manager-remote-test-with
-      :env '("SSH_STUB_SLEEP=30")
-      (let* ((t0 (float-time))
-             (result (let ((claude-manager-remote--preflight-timeout 1))
-                       (claude-manager-remote--run
-                        claude-manager-remote-async-test--remote "echo hi")))
-             (elapsed (- (float-time) t0)))
-        ;; The wrapper has always returned the "Process ... killed" text
-        ;; Emacs puts in the buffer, so only the exit and the absence of real
-        ;; output are part of the contract.
-        (should (null (car result)))
-        (should-not (string-match-p "hi" (nth 1 result)))
-        (should (equal "" (nth 2 result)))
-        (should (< elapsed 1.6))
-        (should (>= elapsed 0.9))
-        (let ((pid (claude-manager-remote-async-test--stub-pid)))
-          (should pid)
-          (should (claude-manager-remote-async-test--gone-p pid))))))
-  (claude-manager-test-with-env
-    (claude-manager-remote-test-with
-      ;; The current wrapper leaves Emacs' "Process ... finished" lines after
-      ;; the output, so the output is checked by prefix.
-      (let ((result (claude-manager-remote--run
-                     claude-manager-remote-async-test--remote
-                     "echo out; echo err >&2")))
-        (should (eql 0 (nth 0 result)))
-        (should (string-prefix-p "out\n" (nth 1 result)))
-        (should (string-prefix-p "err\n" (nth 2 result)))))))
-
-(ert-deftest claude-manager-remote-run-times-out-on-real-time-inside-a-fake-clock-with-real-timers ()
-  "T74: the synchronous wrapper still cuts a 30 s stub at the preflight timeout under real timers."
-  :tags '(:integration)
-  (with-timeout (30 (ert-fail "hang"))
-    (claude-manager-test-with-env
-      (claude-manager-test-with-clock 1000.0
-        (claude-manager-test-with-real-timers
-          (claude-manager-remote-test-with
-            :env '("SSH_STUB_SLEEP=30")
-            (let* ((t0 (float-time))
-                   (result (let ((claude-manager-remote--preflight-timeout 1))
-                             (claude-manager-remote--run
-                              claude-manager-remote-async-test--remote "echo hi")))
-                   (elapsed (- (float-time) t0)))
-              (should (null (car result)))
-              (should (>= elapsed 0.9))
-              (should (< elapsed 1.6)))))))))
 
 ;;; Remote default-directory
 

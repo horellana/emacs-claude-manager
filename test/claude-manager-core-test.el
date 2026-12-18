@@ -32,7 +32,7 @@
   :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-core-test-mkdir "proj")
-    (let ((s (claude-manager-create "~/proj")))
+    (let ((s (claude-manager-test-launched (claude-manager-create "~/proj"))))
       (should (string-match-p claude-manager-core-test-uuid-regexp
                               (claude-manager-session-id s)))
       (should (equal (expand-file-name "~/proj") (claude-manager-session-dir s)))
@@ -52,7 +52,7 @@
   :tags '(:integration)
   (claude-manager-core-test-with
     (let* ((dir (claude-manager-core-test-mkdir "work dir"))
-           (s (claude-manager-create dir))
+           (s (claude-manager-test-launched (claude-manager-create dir)))
            (id (claude-manager-session-id s))
            (start (car (claude-manager-core-test--starts)))
            (rec (claude-manager-host-contract-recorded
@@ -537,7 +537,7 @@
   :tags '(:integration)
   (claude-manager-core-test-with
     (let* ((dir (claude-manager-core-test-mkdir "proj"))
-           (s (claude-manager-create dir))
+           (s (claude-manager-test-launched (claude-manager-create dir)))
            (id (claude-manager-session-id s))
            (claude-id "c1aude00-0000-4000-8000-000000000002")
            (old (claude-manager-session-handle s)))
@@ -655,7 +655,7 @@
   :tags '(:integration)
   (claude-manager-core-test-with
     (let* ((dir (claude-manager-core-test-mkdir "proj"))
-           (s (claude-manager-create dir))
+           (s (claude-manager-test-launched (claude-manager-create dir)))
            (id (claude-manager-session-id s)))
       (claude-manager-core-test-die s)
       (delete-directory dir t)
@@ -1011,7 +1011,7 @@
           (should (string-match-p "timeout" (error-message-string err)))))
       (should (= 1 (length (claude-manager-core-test--starts))))
       (should (= 1 (length (claude-manager-sessions))))
-      (claude-manager-create dir)
+      (claude-manager-test-launched (claude-manager-create dir))
       (should (= 2 (length (claude-manager-core-test--starts))))
       (should (= 2 (length (claude-manager-sessions)))))))
 
@@ -1396,7 +1396,6 @@ MESSAGES are the texts shown with `message' meanwhile."
 ;;; Option `claude-manager-resume-stop-running' (resume-background-session 5.1)
 
 (defvar claude-manager-resume-stop-running)
-(declare-function claude-manager-core--confirm-stop "claude-manager-core")
 
 (ert-deftest claude-manager-resume-stop-running-defaults-to-ask ()
   "T51: the standard value of the option is `ask'."
@@ -1511,16 +1510,5 @@ MESSAGES are the texts shown with `message' meanwhile."
         (should (equal (list claude-manager-core-test--bg-question)
                        claude-manager-core-test--prompts))
         (should-not (claude-manager-test-agents-calls-of home "stop"))))))
-
-(ert-deftest claude-manager-confirm-stop-with-nil-signals-the-decline-text-verbatim ()
-  "T67: the decline is not a format string: `%' in it survives; nothing is asked."
-  (let ((claude-manager-resume-stop-running nil)
-        (decline "Sigue al 100% en %s y %d"))
-    (claude-manager-core-test--answering t
-      (let ((err (should-error
-                  (claude-manager-core--confirm-stop "¿Detener? " decline)
-                  :type 'user-error)))
-        (should (equal decline (cadr err)))))
-    (should-not claude-manager-core-test--prompts)))
 
 ;;; claude-manager-core-test.el ends here

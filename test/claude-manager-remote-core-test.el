@@ -210,7 +210,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
         (should (claude-manager-core-test-wait-state s 'dead 10))
         (claude-manager-remote-core-test--wait-group-gone pgid))
       (claude-manager-remote-core-test-reset-pipe)
-      (claude-manager-resume id)
+      (claude-manager-test-launched (claude-manager-resume id))
       (should (= 2 (length (claude-manager-remote-core-test-wait-launches 2))))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (null (tramp-list-connections)))
@@ -242,7 +242,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
 (ert-deftest claude-manager-create-on-a-locked-keychain-asks-once-hidden-and-verifies-over-stdin ()
   "T86: the create pauses; R asks one hidden prompt naming the host; the password reaches security by stdin; session launched."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
       (pcase-let ((`(,status ,s ,_err ,pauses)
                    (claude-manager-core-test-await-answering
@@ -293,7 +293,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
 (ert-deftest claude-manager-a-remembered-keychain-password-is-not-asked-again-by-create-or-resume ()
   "T89: two creates pause together; answering the first caches the password, so the second and a resume do not ask again."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
       (claude-manager-remote-core-test-boot)
       ;; One control directory per session, to read the group of A alone.
@@ -422,7 +422,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
       (claude-manager-remote-core-test-kill-remote-group
        (claude-manager-remote-core-test-pgid))
       (claude-manager-remote-core-test-reset-pipe)
-      (claude-manager-resume id)
+      (claude-manager-test-launched (claude-manager-resume id))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (claude-manager-remote-core-test-wait-label id "ESPERA"))
       (claude-manager-remote-core-test-finish-claude)
@@ -463,7 +463,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
       (claude-manager-remote-core-test-kill-remote-group
        (claude-manager-remote-core-test-pgid))
       (claude-manager-remote-core-test-reset-pipe)
-      (claude-manager-resume id)
+      (claude-manager-test-launched (claude-manager-resume id))
       (should (claude-manager-remote-core-test-wait-ready))
       (let ((args (claude-manager-remote-core-test-stub-args))
             (launches (claude-manager-remote-core-test-wait-launches 2)))
@@ -882,7 +882,7 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
         (should (claude-manager-core-test-wait-state s 'dead 10))
         (claude-manager-remote-core-test--wait-group-gone pgid))
       (claude-manager-remote-core-test-reset-pipe)
-      (claude-manager-resume id)
+      (claude-manager-test-launched (claude-manager-resume id))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (equal "*claude-manager:testhost:proj*"
                      (claude-manager-remote-core-test--buffer-name s))))))
@@ -918,7 +918,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-asks-once-naming-the-host-when-the-conversation-runs-in-background ()
   "T42: one prompt with the short id and the host."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-core-test--bg-seed "background-pretty")))
       (claude-manager-remote-core-test-ui nil nil
         (claude-manager-remote-core-test--late-error id 'declined)
@@ -928,7 +928,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-declined-leaves-the-remote-background-session-and-the-session-untouched ()
   "T43: no: the refusal user-error naming the host; no launch, no stop; MUERTA."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-core-test--bg-seed "background-pretty")))
       (claude-manager-remote-core-test-ui nil nil
         (should (equal claude-manager-remote-core-test--bg-refusal
@@ -942,7 +942,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-accepted-stops-the-remote-background-session-before-launching ()
   "T44: yes: gone at launch, two calls without tty and one launch, --resume, ESPERA."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((id (claude-manager-remote-core-test--bg-seed "background-pretty"))
            (listed-at-start nil)
            (probe (lambda (&rest _)
@@ -970,7 +970,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-makes-no-extra-ssh-call-when-only-other-conversations-run-in-background ()
   "T46 (guard): no prompt; one call without tty (the preflight) and one launch."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-core-test--bg-seed "only-others")))
       (claude-manager-remote-core-test-ui nil t
         (let ((result (claude-manager-core-test-await-answering
@@ -990,7 +990,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
                                       "agents-unsupported"))
                           (lambda () (claude-manager-remote-test-agents-write
                                       "unreadable {not json"))))
-    (claude-manager-remote-core-test-with-async
+    (claude-manager-remote-core-test-with
       (let ((id (claude-manager-remote-core-test--bg-seed "background-pretty")))
         (funcall breakage)
         (claude-manager-remote-core-test-ui nil t
@@ -1007,7 +1007,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-handles-the-background-session-before-the-orphan ()
   "T48: both present, yes to both: two prompts (background first), both ended, launch."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((id (claude-manager-remote-core-test--bg-seed "background-pretty"))
            (pgid (claude-manager-remote-test-spawn-orphan
                   claude-manager-test-bg-claude-id)))
@@ -1028,7 +1028,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-gives-up-within-seventeen-seconds-when-the-remote-stop-hangs ()
   "T50 (real values, the one resume contract test): `claude stop' hangs on the host: the failure user-error in under 17 s, no launch."
   :tags '(:integration :slow)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-core-test--bg-seed "background-pretty")))
       (claude-manager-remote-test-agents-flag "stop-hang")
       (let ((start (float-time)))
@@ -1069,7 +1069,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-with-stop-running-t-stops-the-remote-background-session-without-asking ()
   "T57: option t: no prompt; stopped before launching; two calls without tty; ESPERA."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running t)
            (id (claude-manager-remote-core-test--bg-seed "background-pretty"))
            (listed-at-start nil)
@@ -1097,7 +1097,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-with-stop-running-nil-refuses-a-remote-background-session-without-asking ()
   "T58: option nil: the refusal user-error, no prompt, no stop, no launch; MUERTA."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running nil)
            (id (claude-manager-remote-core-test--bg-seed "background-pretty")))
       (claude-manager-remote-core-test-ui nil t
@@ -1117,7 +1117,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-with-stop-running-t-still-fails-when-the-remote-background-session-does-not-stop ()
   "T59 (stop wait 1 s): option t, stop ignored: no prompt, the failure user-error in under 3 s, no launch."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running t)
            (claude-manager-core--stop-script-wait 1)
            (id (claude-manager-remote-core-test--bg-seed "background-pretty"))
@@ -1137,7 +1137,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-with-an-unknown-stop-running-value-asks-about-a-remote-background-session ()
   "T60 (guard): `always' asks; no declines; nothing stops or launches."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running 'always)
            (id (claude-manager-remote-core-test--bg-seed "background-pretty")))
       (claude-manager-remote-core-test-ui nil nil
@@ -1151,7 +1151,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-with-stop-running-t-ends-the-remote-orphan-without-asking ()
   "T61: option t: no prompt; the orphan's group is gone at launch; one launch; ESPERA."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running t)
            (id (claude-manager-remote-core-test--bg-seed))
            (pgid (claude-manager-remote-core-test--orphan-of-bg))
@@ -1176,7 +1176,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-with-stop-running-nil-refuses-a-remote-orphan-without-asking ()
   "T62: option nil: the orphan refusal user-error, no prompt, group alive, no launch."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running nil)
            (id (claude-manager-remote-core-test--bg-seed))
            (pgid (claude-manager-remote-core-test--orphan-of-bg)))
@@ -1196,7 +1196,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-with-stop-running-t-still-fails-when-the-remote-orphan-ignores-term ()
   "T63 (end-orphan wait 1 s): option t, orphan ignores TERM: no prompt, the failure user-error in [0.8, 3) s."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running t)
            (claude-manager-core--end-orphan-wait 1)
            (id (claude-manager-remote-core-test--bg-seed))
@@ -1221,7 +1221,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-with-an-unknown-stop-running-value-asks-about-a-remote-orphan ()
   "T64 (guard): `always' asks; no declines; the group stays alive; no launch."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running 'always)
            (id (claude-manager-remote-core-test--bg-seed))
            (pgid (claude-manager-remote-core-test--orphan-of-bg)))
@@ -1236,7 +1236,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-with-stop-running-t-handles-background-and-orphan-without-asking ()
   "T65: option t, both present: no prompt, both ended, one launch."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running t)
            (id (claude-manager-remote-core-test--bg-seed "background-pretty"))
            (pgid (claude-manager-remote-core-test--orphan-of-bg)))
@@ -1253,7 +1253,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 (ert-deftest claude-manager-resume-with-stop-running-nil-refuses-the-background-session-first-when-both-are-present ()
   "T66: option nil, both present: the background refusal; nothing stopped or launched."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running nil)
            (id (claude-manager-remote-core-test--bg-seed "background-pretty"))
            (pgid (claude-manager-remote-core-test--orphan-of-bg)))
@@ -1270,11 +1270,17 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
 
 (defvar claude-manager-run-at-time-function)
 
-(ert-deftest claude-manager-remote-core-environment-runs-on-real-timers-with-the-fake-clock ()
-  "T89: the synchronous ssh wait needs real timers; the clock stays at 1000.0."
+(ert-deftest claude-manager-remote-core-environment-runs-on-fake-timers-and-the-fake-clock ()
+  "T86: timers are fake, the clock is 1000.0, and a timer fires only when the clock moves."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
-    (should (eq #'run-at-time claude-manager-run-at-time-function))
-    (should (= 1000.0 (claude-manager-now)))))
+    (should-not (eq #'run-at-time claude-manager-run-at-time-function))
+    (should (= 1000.0 (claude-manager-now)))
+    (let ((fired 0))
+      (claude-manager-run-at 10 (lambda () (cl-incf fired)))
+      (claude-manager-test-settle 0.1)
+      (should (= 0 fired))
+      (claude-manager-test-advance-clock 10)
+      (should (= 1 fired)))))
 
 ;;; claude-manager-remote-core-test.el ends here

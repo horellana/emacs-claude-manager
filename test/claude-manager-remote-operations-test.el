@@ -10,7 +10,7 @@
 ;; Everything runs against the fake remote host of test/bin/ssh-stub (real
 ;; processes, so every test is :integration), on fake timers inside the
 ;; real-timer environment of `claude-manager-remote-core-test-with' (see
-;; `claude-manager-remote-core-test-with-async').  A fake timer that fires while
+;; `claude-manager-remote-core-test-with').  A fake timer that fires while
 ;; the test pumps real processes proves nothing, so "does not block" is
 ;; asserted as "the call returns in < 50 ms while the stub takes 1 s" and the
 ;; timeouts are asserted by moving the fake clock with
@@ -169,7 +169,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 (ert-deftest claude-manager-create-returns-the-provisional-session-at-once-and-saves-it-only-when-launched ()
   "T40: not live and not in the file, row INICIANDO; then ok with the same session, ESPERA, the physical dir in the file."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (let* ((real (claude-manager-remote-core-test-dir "real"))
            (link (claude-manager-remote-test-file "link")))
@@ -195,7 +195,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 (ert-deftest claude-manager-a-registry-save-during-an-in-flight-create-does-not-hold-the-provisional-session ()
   "T41: renaming another session while a creation runs writes the file without the new id."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((other (claude-manager-remote-operations-test--seed "otra")))
       (claude-manager-remote-test-set-delay 1)
       (let* ((h (claude-manager-test-start
@@ -239,7 +239,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
         (lambda (row)
           (pcase-let ((`(,name ,options ,path ,expected) row))
             `(ert-info (,name)
-               (claude-manager-remote-core-test-with-async ,@options
+               (claude-manager-remote-core-test-with ,@options
                  (claude-manager-remote-core-test-boot)
                  (claude-manager-remote-operations-test--check-failed-create
                   ,path ,expected)))))
@@ -270,7 +270,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 (ert-deftest claude-manager-a-failed-create-leaves-no-error-behind-for-its-id ()
   "T66c: the error table has no entry for the session that was removed."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async :hide '("jq")
+  (claude-manager-remote-core-test-with :hide '("jq")
     (claude-manager-remote-core-test-boot)
     (let* ((h (claude-manager-test-start
                 (claude-manager-create (claude-manager-remote-operations-test--path))))
@@ -284,7 +284,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 (ert-deftest claude-manager-k-on-an-iniciando-row-cancels-the-create-and-leaves-nothing ()
   "T43: cancelled, \"Operación cancelada\", row gone, nothing saved, stub and group gone, no helper process."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (claude-manager-remote-test-set-delay 5)
     (let* ((h (claude-manager-test-start
@@ -315,7 +315,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 (ert-deftest claude-manager-create-on-a-slow-host-returns-at-once-and-ends-through-the-callback ()
   "T44: the host takes 1 s; the call returns in < 50 ms; ok later."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (let ((path (claude-manager-remote-operations-test--path)))
       ;; Warm up what the first call loads (TRAMP name parsing, the first row).
@@ -331,7 +331,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 (ert-deftest claude-manager-resume-on-a-slow-host-returns-at-once-and-ends-through-the-callback ()
   "T45: the host takes 1 s; the call returns in < 50 ms; the operation ends later through the callback."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-operations-test--seed)))
       (claude-manager-remote--parse
        (claude-manager-session-dir (claude-manager-session-get id)))
@@ -348,7 +348,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 (ert-deftest claude-manager-a-locked-keychain-pauses-the-resume-and-r-asks-the-password-hidden ()
   "T46: CONFIRMAR, no password asked while paused; R asks once, hidden; verification; launch; password cached."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (let ((id (claude-manager-remote-operations-test--seed)))
       (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
         (let ((h (claude-manager-test-start (claude-manager-resume id))))
@@ -372,7 +372,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 (ert-deftest claude-manager-a-locked-keychain-pauses-the-create-in-its-provisional-row ()
   "T47: INICIANDO becomes CONFIRMAR, nothing saved; after R the session launches and is saved."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (claude-manager-remote-core-test-boot)
     (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
       (claude-manager-core-test-capturing-messages messages
@@ -408,7 +408,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 (ert-deftest claude-manager-k-on-a-keychain-pause-declines-the-resume-with-the-keychain-text ()
   "S3 pin (D11.8): k on the CONFIRMAR row of a locked keychain: declined with the keychain text in the callback and in a message; no password asked, no verify call, nothing cached, no launch; MUERTA."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (let ((id (claude-manager-remote-operations-test--seed)))
       (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
         (claude-manager-core-test-capturing-messages messages
@@ -436,7 +436,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 (ert-deftest claude-manager-k-on-a-keychain-pause-declines-the-create-and-leaves-no-row-or-file-entry ()
   "S3 pin (D11.8): the same for a create: declined with the keychain text, the provisional row and its registry entry gone."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (claude-manager-remote-core-test-boot)
     (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
       (claude-manager-core-test-capturing-messages messages
@@ -487,7 +487,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-the-keychain-password-appears-in-no-argv-message-error-or-tooltip ()
   "T48: it goes over stdin only; the keychain log shows the match; it is in no argv, process command, message or tooltip."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (let* ((id (claude-manager-remote-operations-test--seed))
            (pw claude-manager-remote-core-test--password)
            (needles (list pw (base64-encode-string pw t))))
@@ -527,7 +527,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-r-with-the-password-returns-while-the-verification-runs ()
   "T49: the verification takes 1 s; R returns in < 50 ms; the operation ends later."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (let ((id (claude-manager-remote-operations-test--seed))
           (elapsed nil))
       (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
@@ -546,7 +546,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-a-wrong-keychain-password-fails-the-resume-and-caches-nothing ()
   "T50: the unlock error after one pause and one question; nothing cached; the session stays MUERTA; the password is in no tooltip."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (let ((id (claude-manager-remote-operations-test--seed)))
       (claude-manager-remote-core-test-ui "bad-pw-1" nil
         (claude-manager-core-test-capturing-messages messages
@@ -570,7 +570,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-a-wrong-keychain-password-fails-the-create-and-leaves-no-row-or-file ()
   "T50: the same error; the provisional row and session are gone; nothing saved."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (claude-manager-remote-core-test-boot)
     (claude-manager-remote-core-test-ui "bad-pw-1" nil
       (let* ((h (claude-manager-test-start
@@ -593,7 +593,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-an-empty-keychain-password-fails-without-a-verification-call ()
   "T51: the unlock error after the pause; only the preflight reached the host; no password bytes in the keychain log."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (let ((id (claude-manager-remote-operations-test--seed)))
       (claude-manager-remote-core-test-ui "" nil
         (pcase-let ((`(,status ,_session ,err ,pauses)
@@ -613,7 +613,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-a-remembered-keychain-password-skips-the-pause-in-create-and-resume ()
   "T52: no pause and no question for a create and a resume; both launch."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (let ((id (claude-manager-remote-operations-test--seed)))
       (password-cache-add claude-manager-remote-core-test--password-key
                           (copy-sequence claude-manager-remote-core-test--password))
@@ -633,7 +633,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-a-remembered-keychain-password-that-no-longer-works-ends-late-and-is-forgotten ()
   "T53: no pause, no question; the unlock error; the cache entry is removed."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (let ((id (claude-manager-remote-operations-test--seed)))
       (password-cache-add claude-manager-remote-core-test--password-key
                           (copy-sequence "stale-password"))
@@ -652,7 +652,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-k-during-the-password-verification-cancels-it-and-caches-nothing ()
   "T54: cancelled; nothing cached; the verification stub is gone; no launch."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async-locked-keychain nil
+  (claude-manager-remote-core-test-with-locked-keychain nil
     (let ((id (claude-manager-remote-operations-test--seed)))
       (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
         (let ((h (claude-manager-test-start (claude-manager-resume id))))
@@ -678,7 +678,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-the-row-says-deteniendo-while-the-background-session-is-stopped ()
   "T55: R and yes: DETENIENDO while the stop ssh runs; one stop call, then the launch; the preflight is not repeated."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((id (claude-manager-remote-operations-test--bg-seed))
            (h (claude-manager-test-start (claude-manager-resume id))))
       (claude-manager-remote-core-test-wait-confirm id)
@@ -700,7 +700,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-a-background-session-and-an-orphan-pause-twice-and-a-no-to-the-orphan-declines ()
   "T56: background first; yes then no: declined with the orphan refusal, the background stopped, the orphan alive, no launch."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let* ((id (claude-manager-remote-operations-test--bg-seed))
            (pgid (claude-manager-remote-test-spawn-orphan
                   claude-manager-test-bg-claude-id)))
@@ -728,7 +728,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-the-remote-stop-is-cut-at-the-call-cap-on-the-fake-clock ()
   "T57: the stop hangs; nothing at 14.9 s; at 15 s the stop error; the stub is gone."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     ;; The script outlasts the 15 s cap of the call.
     (let ((claude-manager-core--stop-script-cap 60)
           (claude-manager-core--stop-script-stop-timeout 60)
@@ -757,7 +757,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-the-end-of-an-orphan-is-cut-at-the-call-cap-on-the-fake-clock ()
   "T58: the orphan ignores TERM and the script waits 60 s; nothing at 14.9 s; at 15 s the end-orphan error."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let ((claude-manager-core--end-orphan-wait 60))
       (pcase-let ((`(,id . ,_pgid)
                    (claude-manager-remote-operations-test--orphan-seed
@@ -789,7 +789,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-a-stop-that-does-not-take-ends-with-the-old-error-and-no-launch ()
   "T59 (stop wait 1 s): the failure text in [0.8, 3) s; no launch; MUERTA."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let ((claude-manager-core--stop-script-wait 1)
           (id (claude-manager-remote-operations-test--bg-seed)))
       (claude-manager-remote-test-agents-flag "stop-ignored")
@@ -811,7 +811,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-an-orphan-that-ignores-term-ends-with-the-old-error-and-no-launch ()
   "T60 (end-orphan wait 1 s): the failure text in [0.8, 3) s; the group stays; no launch; MUERTA."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let ((claude-manager-core--end-orphan-wait 1))
       (pcase-let ((`(,id . ,pgid)
                    (claude-manager-remote-operations-test--orphan-seed
@@ -838,7 +838,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-k-during-the-remote-stop-cancels-it-and-leaves-no-process ()
   "T61: the stop hangs; k: cancelled; the ssh stub is gone; no launch; 20 s later nothing more is said."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     ;; Short script, so that a synchronous stop ends by itself.
     (let ((claude-manager-core--stop-script-cap 4)
           (id (claude-manager-remote-operations-test--bg-seed)))
@@ -865,7 +865,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-k-during-the-end-of-the-orphan-cancels-it-and-leaves-no-process ()
   "T61: the orphan ignores TERM; k while the end-orphan ssh runs: cancelled; the stub is gone; no launch; 20 s later nothing more."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let ((claude-manager-core--end-orphan-wait 60))
       (pcase-let ((`(,id . ,_pgid)
                    (claude-manager-remote-operations-test--orphan-seed
@@ -894,7 +894,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-resume-rechecks-every-second-within-the-kill-grace-until-the-orphan-ends ()
   "T62: one preflight; still one at +0.9 s; two at +1 s; once the orphan is gone the launch comes at the next re-check without a pause."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     ;; Short watchers: the group of the killed session is gone within ~2 s, so
     ;; the spawned orphan is the only thing the wait is for.
@@ -933,7 +933,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-the-rechecks-stop-at-the-grace-and-an-orphan-that-stays-pauses-the-resume ()
   "T63: the re-checks stop with the grace (none after 12 s); then CONFIRMAR."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (pcase-let ((`(,s . ,_pgid)
                  (claude-manager-remote-operations-test--kill-and-spawn-orphan)))
@@ -968,7 +968,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-an-orphan-that-stays-after-the-grace-declines-the-resume-when-the-option-is-nil ()
   "T63: option nil: no pause; declined with the orphan refusal; the re-checks stop with the grace."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (pcase-let ((`(,s . ,_pgid)
                  (claude-manager-remote-operations-test--kill-and-spawn-orphan)))
@@ -992,7 +992,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-the-kill-grace-follows-the-injected-clock ()
   "T64: kill, 13 s later on the fake clock, resume: one preflight, then the pause; no re-check."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (pcase-let ((`(,s . ,_pgid)
                  (claude-manager-remote-operations-test--kill-and-spawn-orphan)))
@@ -1010,7 +1010,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-k-during-the-grace-wait-stops-the-rechecks ()
   "T65: cancelled; the clock moves on and no preflight is made."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (pcase-let ((`(,s . ,_pgid)
                  (claude-manager-remote-operations-test--kill-and-spawn-orphan)))
@@ -1042,7 +1042,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-a-backend-that-cannot-start-ends-the-create-late-and-leaves-no-row ()
   "T66: \"Cannot start claude: boom\" through the callback and a message; no row, no session, no file."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (claude-manager-remote-operations-test--with-failing-backend
       (claude-manager-remote-operations-test--check-failed-create
@@ -1052,7 +1052,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-a-backend-that-cannot-start-ends-the-resume-late-and-leaves-it-dead ()
   "T66: the same text through the callback; the session stays MUERTA."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-operations-test--seed)))
       (claude-manager-remote-operations-test--with-failing-backend
         (should (equal "Cannot start claude: boom"
@@ -1068,7 +1068,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 (ert-deftest claude-manager-a-restart-during-a-create-and-a-resume-calls-no-callback-and-says-nothing ()
   "T66b: no callback, no message, the provisional session not saved, no launch, no live helper process."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-async
+  (claude-manager-remote-core-test-with
     (let ((resuming (claude-manager-remote-operations-test--seed)))
       (claude-manager-remote-test-set-delay 1)
       (let* ((hr (claude-manager-test-start (claude-manager-resume resuming)))
@@ -1097,6 +1097,52 @@ COMMANDS are the argv, flattened, of every process alive at any step."
         (should (null (claude-manager-operation-step resuming)))
         (should (eq 'dead (claude-manager-session-state
                            (claude-manager-session-get resuming))))))))
+
+;;; T87-T88 text that holds `%' is never used as a format string
+
+(ert-deftest claude-manager-a-late-error-that-holds-percent-signs-is-reported-verbatim ()
+  "T87: a missing remote dir called `100%s %d': `err' names it and the shown message equals `err'."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((dir (claude-manager-remote-test-file "100%s %d"))
+           (id (claude-manager-uuid)))
+      (claude-manager-remote-core-test-seed
+       (list :id id :dir dir :name "api"))
+      (should-not (file-exists-p dir))
+      (let ((err (claude-manager-core-test-late-error
+                   (claude-manager-resume id))))
+        (should (string-search dir err))
+        (should (string-match-p "no existe" err)))
+      (should (eq 'dead (claude-manager-session-state
+                         (claude-manager-session-get id))))
+      (should (null (claude-manager-remote-test-launch-calls))))))
+
+(ert-deftest claude-manager-a-session-name-with-percent-signs-appears-verbatim-in-the-pause-message ()
+  "T88: the pause message of a session renamed `100% listo %s' is exactly the D11.8 text."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((claude-manager-resume-stop-running 'ask)
+           (id (claude-manager-remote-operations-test--bg-seed))
+           (name "100% listo %s"))
+      (claude-manager-rename id name)
+      (should (equal name (claude-manager-naming-effective-name
+                           (claude-manager-session-get id))))
+      (claude-manager-core-test-capturing-messages messages
+        (let ((h (claude-manager-test-start (claude-manager-resume id))))
+          (should (claude-manager-test-wait-until
+                   (lambda () (eq 'confirm (claude-manager-operation-step id)))
+                   10))
+          (should (cl-some
+                   (lambda (m)
+                     (string-match-p
+                      (claude-manager-remote-operations-test--pause-regexp
+                       name claude-manager-remote-operations-test--bg-question)
+                      m))
+                   messages))
+          ;; Leave nothing running: k on CONFIRMAR declines the operation (D11.3).
+          (claude-manager-kill id)
+          (claude-manager-test-settle 0.1)
+          (should (equal '(declined) (claude-manager-remote-operations-test--status h))))))))
 
 (provide 'claude-manager-remote-operations-test)
 ;;; claude-manager-remote-operations-test.el ends here

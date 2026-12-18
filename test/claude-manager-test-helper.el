@@ -619,5 +619,18 @@ synchronous signal from FORM propagates unchanged."
   (declare (indent 0))
   `(claude-manager-test-await-handle (claude-manager-test-start ,form) ,@keys))
 
+(defmacro claude-manager-test-launched (form)
+  "Run FORM, a create or resume call, drive it and return its session.
+It is `claude-manager-test-await' on FORM that fails (`ert-fail') unless the
+status is `ok'; the failure message holds the status and the error text.  A
+synchronous signal from FORM propagates unchanged."
+  (declare (indent 0))
+  (let ((result (make-symbol "result")))
+    `(let ((,result (claude-manager-test-await ,form)))
+       (unless (eq 'ok (nth 0 ,result))
+         (ert-fail (format "claude-manager-test-launched: status %S, err %S"
+                           (nth 0 ,result) (nth 2 ,result))))
+       (nth 1 ,result))))
+
 (provide 'claude-manager-test-helper)
 ;;; claude-manager-test-helper.el ends here

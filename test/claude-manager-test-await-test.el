@@ -107,5 +107,38 @@
                 :type 'ert-test-failed)))
       (should (string-match-p "2 times" (format "%S" err))))))
 
+;;; T79 (task 5.1, helper `claude-manager-test-launched')
+
+(defun claude-manager-test-await-test--ends (status session err cb)
+  "Call CB with STATUS, SESSION and ERR from a fake timer of 1 second."
+  (claude-manager-run-at 1 cb status session err))
+
+(ert-deftest claude-manager-launched-returns-the-session-the-callback-gave ()
+  (claude-manager-test-with-clock 1000.0
+    (should (equal '(:session "uno")
+                   (claude-manager-test-launched
+                     (claude-manager-test-await-test--ends
+                      'ok '(:session "uno") nil))))))
+
+(ert-deftest claude-manager-launched-fails-naming-status-and-error-when-the-operation-did-not-end-ok ()
+  (dolist (case '((error "se rompió") (declined "no quiso")
+                  (cancelled "Operación cancelada")))
+    (claude-manager-test-with-clock 1000.0
+      (let ((err (should-error
+                  (claude-manager-test-launched
+                    (claude-manager-test-await-test--ends
+                     (nth 0 case) nil (nth 1 case)))
+                  :type 'ert-test-failed)))
+        (should (string-match-p (symbol-name (nth 0 case)) (format "%S" err)))
+        (should (string-match-p (nth 1 case) (format "%S" err)))))))
+
+(ert-deftest claude-manager-launched-propagates-a-synchronous-user-error-unchanged ()
+  (claude-manager-test-with-clock 1000.0
+    (let ((err (should-error
+                (claude-manager-test-launched
+                  (claude-manager-test-await-test--refuse))
+                :type 'user-error)))
+      (should (equal "No se puede empezar" (cadr err))))))
+
 (provide 'claude-manager-test-await-test)
 ;;; claude-manager-test-await-test.el ends here

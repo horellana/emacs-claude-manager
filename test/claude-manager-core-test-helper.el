@@ -205,15 +205,9 @@ Every global the production code may touch is rebound, so tests do not leak."
 
 (defun claude-manager-core-test-create (name)
   "Create a session in a new directory NAME inside the temp HOME; return it.
-Await the operation and fail unless it ended `ok'.  While
-`claude-manager-create' does not take a CALLBACK yet, it is called as it was."
+Await the operation and fail unless it ended `ok'."
   (let ((dir (claude-manager-core-test-mkdir name)))
-    (if (let ((arity (func-arity 'claude-manager-create)))
-          (and (numberp (cdr arity)) (< (cdr arity) 2)))
-        (claude-manager-create dir)
-      (let ((result (claude-manager-test-await (claude-manager-create dir))))
-        (should (eq 'ok (nth 0 result)))
-        (nth 1 result)))))
+    (claude-manager-test-launched (claude-manager-create dir))))
 
 (defun claude-manager-core-test-command-on-row (id command)
   "Call panel COMMAND with point on the row of session ID, in the panel buffer.

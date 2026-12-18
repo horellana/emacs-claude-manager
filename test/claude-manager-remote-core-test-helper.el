@@ -67,9 +67,8 @@ killed and awaited before the environment is torn down."
     `(claude-manager-core-test-with
        (claude-manager-remote-test-with
          ,@(nreverse options)
-         (claude-manager-test-with-real-timers
-           (unwind-protect (progn ,@body)
-             (ignore-errors (claude-manager-remote-core-test--quiesce))))))))
+         (unwind-protect (progn ,@body)
+           (ignore-errors (claude-manager-remote-core-test--quiesce)))))))
 
 (defmacro claude-manager-remote-core-test-ui (password confirm &rest body)
   "Run BODY with `read-passwd' returning PASSWORD and `y-or-n-p' CONFIRM.
@@ -232,27 +231,6 @@ Return the text."
           (err (claude-manager-core-test-late-error ,form)))
      (claude-manager-remote-core-test--left-nothing buffers ,max-calls)
      err))
-
-;;; Fake timers and operations (non-blocking-session-ops, S2)
-
-(defmacro claude-manager-remote-core-test-with-async (&rest body)
-  "Like `claude-manager-remote-core-test-with', on fake timers.
-The keywords of `claude-manager-remote-test-with' may come first.  Real
-processes still run in real time; the expiry of a pause and the timeouts of
-the ssh calls move with `claude-manager-test-advance-clock'."
-  (declare (indent 0))
-  (let (options)
-    (while (keywordp (car body))
-      (push (pop body) options)
-      (push (pop body) options))
-    `(claude-manager-remote-core-test-with ,@(nreverse options)
-       (claude-manager-test-with-fake-timers ,@body))))
-
-(defmacro claude-manager-remote-core-test-with-async-locked-keychain (extra-env &rest body)
-  "Like `claude-manager-remote-core-test-with-locked-keychain', on fake timers."
-  (declare (indent 1))
-  `(claude-manager-remote-core-test-with-locked-keychain ,extra-env
-     (claude-manager-test-with-fake-timers ,@body)))
 
 (defvar claude-manager-remote-core-test--prompted nil
   "Names of the question functions called while prompts were forbidden.")
