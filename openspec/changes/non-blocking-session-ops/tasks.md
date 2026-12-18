@@ -26,8 +26,8 @@ Requisito previo: `speed-up-ci-tests` fusionado en `dev` (planificador inyectabl
 
 ## 4. Operaciones locales (slice 3)
 
-- [ ] 4.1 Hacer asíncronos `claude agents --json` y `claude stop` al retomar en local, con polling por timers y sin superponer consultas (D7). Se verifica con tests en reloj falso: se rinde a los `--background-stop-wait` s, y una consulta colgada se mata al agotar su tope.
-- [ ] 4.2 Añadir el test de "Emacs sigue respondiendo" en local (escenario "Retomar una sesión con `claude` lento"): con un `claude` que tarda 1 s, la llamada vuelve en menos de 50 ms y la operación termina después por el CALLBACK. Se verifica con ese test en verde y viendo que falla contra el código síncrono.
+- [x] 4.1 Hacer asíncronos `claude agents --json` y `claude stop` al retomar en local, con polling por timers y sin superponer consultas (D7). Se verifica con tests en reloj falso: se rinde a los `--background-stop-wait` s, y una consulta colgada se mata al agotar su tope.
+- [x] 4.2 Añadir el test de "Emacs sigue respondiendo" en local (escenario "Retomar una sesión con `claude` lento"): con un `claude` que tarda 1 s, la llamada vuelve en menos de 50 ms y la operación termina después por el CALLBACK. Se verifica con ese test en verde y viendo que falla contra el código síncrono.
 
 ## 5. Limpieza (slice 4)
 
