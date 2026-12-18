@@ -154,4 +154,4 @@ Sin migración de datos: el registro no cambia. El rollback es revertir el merge
 
 ## Open Questions
 
-- Valor por defecto de `claude-manager-core--confirm-timeout`. Se propone 5 minutos y se fija con la prueba manual.
+- Valor por defecto de `claude-manager-core--confirm-timeout`: resuelto, 300 s (5 minutos), confirmado por el usuario el 2026-12-18 tras la prueba manual.

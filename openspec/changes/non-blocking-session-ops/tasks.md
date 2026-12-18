@@ -40,4 +40,5 @@ Requisito previo: `speed-up-ci-tests` fusionado en `dev` (planificador inyectabl
     - Segundo plano (`claude --bg` real): pausa con «La conversación sigue en segundo plano (4ceac595) en mac. ¿Detenerla y retomarla aquí?». `k` terminó `declined` con el texto de `claude attach` y la sesión siguió en segundo plano. `R` y sí: DETENIENDO, `claude stop` la detuvo y la conversación siguió como sesión interactiva en Emacs (`ok`, 0.9 s tras `R`).
     - `k` durante RETOMANDO: `cancelled` con «Operación cancelada» y sin procesos ssh vivos.
     - Además, `CLAUDE_MANAGER_TEST_SSH_HOST=mac`: el test contra el host real pasó (2 de 2).
-    - Pendiente: el caso del llavero bloqueado (aplazado por el usuario) y fijar `claude-manager-core--confirm-timeout` (hoy 300 s).
+    - `claude-manager-core--confirm-timeout` queda en 300 s (decisión del usuario).
+    - Pendiente: el caso del llavero bloqueado, aplazado por el usuario.

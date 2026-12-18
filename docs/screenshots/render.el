@@ -50,6 +50,9 @@
       :state (nth 0 s) :changed-at (- shot-now (nth 4 s)) :created (- shot-now 9000 n)
       :tool (nth 5 s) :subagents (nth 6 s) :context (nth 7 s)
       :lost-connection (and (nth 8 s) t)))))
+;; Two dead sessions being resumed: one paused on a question, one working.
+(claude-manager-operation-set-step "demo-8" 'confirm)
+(claude-manager-operation-set-step "demo-7" 'resuming)
 (claude-manager-worktrees-refresh)
 (defun shot-export (name)
   (redisplay t)
