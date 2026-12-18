@@ -34,15 +34,15 @@ SSH perdida y no porque Claude saliera (ver [Sesiones remotas](#sesiones-remotas
 
 ### Operaciones en curso
 
-Crear, retomar y terminar una sesión remota no bloquean Emacs: el comando
-vuelve al instante y la fila muestra el paso de la operación en lugar del
+Crear, retomar y terminar una sesión remota, y retomar una sesión local, no
+bloquean Emacs: el comando vuelve al instante y la fila muestra el paso de la operación en lugar del
 estado.
 
 | Paso         | Significado                                                              |
 |--------------|--------------------------------------------------------------------------|
 | `INICIANDO`  | Se está creando la sesión.                                               |
-| `RETOMANDO`  | Se está retomando la conversación.                                       |
-| `DETENIENDO` | Al retomar, se detiene la sesión en segundo plano o el proceso huérfano, ya confirmado. |
+| `RETOMANDO`  | Se está retomando la conversación (en una sesión local, incluye consultar `claude agents`). |
+| `DETENIENDO` | Al retomar, se detiene la sesión en segundo plano (y se espera a que desaparezca) o el proceso huérfano, ya confirmado. |
 | `CONFIRMAR`  | La operación está en pausa esperando tu respuesta (ver abajo).           |
 
 El paso no es un estado y no se guarda en el registro: si Emacs se cierra a
@@ -58,7 +58,9 @@ eco dice qué se pregunta (`«NOMBRE»: PREGUNTA Pulsa R en el panel para respon
 o k para cancelar.`).
 
 - `R` sobre la fila hace la pregunta y la operación sigue con tu respuesta.
-- `k` la cancela con el mismo mensaje de rechazo que si respondieras que no.
+- `k` la cancela con el mismo mensaje de rechazo que si respondieras que no. En
+  la pausa del llavero de macOS, que no pregunta sí o no, termina con
+  `No se desbloqueó el llavero de HOST`.
 - Si no respondes, la pausa caduca a los 300 s y la operación se cancela con
   `La confirmación caducó; no se retomó la sesión`. El plazo es interno
   (`claude-manager-core--confirm-timeout`), no una opción de usuario.
@@ -74,9 +76,6 @@ sesión viva sin operación sigue pidiéndola. `RET` abre el buffer como siempre
 Un error que llega después de que el comando volvió se muestra en el área de eco
 y queda en el tooltip del estado de la fila hasta la siguiente operación sobre
 ella.
-
-Por ahora solo las operaciones remotas son asíncronas; retomar una sesión local
-sigue esperando a `claude agents`.
 
 Cada fila muestra estado, nombre, tags, el tiempo desde el último cambio de
 estado (`10s`, `5m`, `2h`, `3d`) y las columnas de [Columnas](#columnas). Pasar
@@ -355,7 +354,8 @@ conversación (`claude --resume`) conservando nombre y tags. Con `x` se elimina
 una sesión muerta del panel y del archivo.
 
 Si la conversación sigue viva en una sesión en segundo plano de Claude Code
-(local o en el host remoto), al retomar se pregunta `La conversación sigue en
+(local o en el host remoto), al pulsar `R` la fila pasa a `CONFIRMAR` y, al
+pulsar `R` otra vez sobre ella, se pregunta `La conversación sigue en
 segundo plano (ID)[ en HOST]. ¿Detenerla y retomarla aquí? `. Si aceptas, se
 detiene con `claude stop` y se retoma en Emacs. Si la rechazas, no se lanza
 nada y el mensaje indica cómo abrirla a mano: `La conversación sigue en segundo
@@ -368,12 +368,13 @@ La opción `claude-manager-resume-stop-running` (grupo `claude-manager`, con
 `M-x customize-option`) decide qué hacer en ese caso, y también con el proceso
 que sigue vivo en el host remoto:
 
-- `ask` (por defecto): pregunta, como se describe arriba.
+- `ask` (por defecto): la operación se pausa en `CONFIRMAR` y pregunta cuando
+  pulsas `R` sobre la fila, como se describe arriba.
 - `t`: detiene sin preguntar. Si no se detiene, no se lanza nada y sale el
   mismo error que al aceptar la pregunta: `No se pudo detener la sesión en
   segundo plano ID[ en HOST]` para la sesión en segundo plano, o `No se pudo
   terminar la conversación activa en HOST` para el proceso del host remoto.
-- `nil`: nunca detiene y muestra el mensaje de rechazo.
+- `nil`: nunca detiene y muestra el mensaje de rechazo, sin pausar.
 
 ```elisp
 (setopt claude-manager-resume-stop-running t)
@@ -474,7 +475,8 @@ entonces a `MUERTA (conexión)`, que se distingue de la salida normal de Claude
 conservando nombre y tags.
 
 Si tras el corte el `claude` remoto sigue vivo (`sshd` puede tardar en notarlo),
-`R` pregunta si terminar ese proceso. Si respondes que no, no se lanza un
+`R` deja la fila en `CONFIRMAR` y, con otra `R`, pregunta si terminar ese
+proceso. Si respondes que no, no se lanza un
 segundo proceso y la sesión sigue `MUERTA`; si respondes que sí, se le manda
 TERM, se espera hasta 10 s y solo entonces se relanza. Si no termina, hay un
 error y la sesión sigue `MUERTA`.
