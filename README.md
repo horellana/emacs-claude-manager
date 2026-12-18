@@ -596,8 +596,17 @@ CLAUDE_MANAGER_TEST_SSH_HOST=mac guix shell --pure -m manifest.scm -- make test
   timers falsa. Los timers de un solo disparo de producción deben pasar por
   `claude-manager-run-at`, `claude-manager-cancel-timer` y
   `claude-manager-timer-pending-p`. Los tests avanzan el tiempo con
-  `claude-manager-test-advance-clock`; el código que espera de forma síncrona
-  usa `claude-manager-test-with-real-timers`.
+  `claude-manager-test-advance-clock`. `claude-manager-test-with-real-timers`
+  queda para los tests que miden un timeout real (`:slow`) o que lanzan un
+  Emacs hijo.
+- `claude-manager-create` y `claude-manager-resume` terminan por CALLBACK: un
+  test que necesita la sesión lanzada usa `claude-manager-test-launched`, que
+  espera la operación y falla si no acaba en `ok`. Un test estático rechaza
+  usar el valor de retorno como sesión.
+- Otro test estático prohíbe en producción las llamadas que bloquean Emacs
+  (`sleep-for`, `sit-for`, `accept-process-output`, `call-process`,
+  `process-file`, `shell-command`…) y los prompts del minibuffer fuera de los
+  comandos del usuario.
 - Un archivo de test no hace `require` de otro. El código compartido va en
   `test/*-helper.el`; un test lo comprueba.
 
