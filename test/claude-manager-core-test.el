@@ -1971,3 +1971,98 @@ VARS is (SAVES RENAMES REDRAWS), symbols bound to the running counts."
       (should-not (claude-manager-core-test--session-buffers "*claude-manager:proj*")))))
 
 ;;; claude-manager-core-test.el ends here
+
+;;; descriptive-session-names: handler robustness and transcript cleaning
+
+(defun claude-manager-core-test--title-transcript (title)
+  "Write a transcript holding one `ai-title' TITLE; return its path."
+  (claude-manager-test-write-transcript
+   (expand-file-name (format "title-%d.jsonl" (random 1000000))
+                     claude-manager-test-root)
+   (claude-manager-test-title-line title)))
+
+(ert-deftest claude-manager-a-failing-buffer-rename-does-not-escape-the-title-handler-and-warns ()
+  "F1a: an error while applying a title never reaches the terminal's process filter."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (handle (claude-manager-session-handle s))
+           (warnings nil))
+      (advice-add 'rename-buffer :before
+                  (lambda (&rest _) (error "Rename exploded"))
+                  '((name . cm-test-failing-rename)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'display-warning)
+                     (lambda (type &rest args) (push (cons type args) warnings))))
+            (should (condition-case err
+                        (progn (claude-manager-host-fake-emit-title handle "✳ Fix parser")
+                               t)
+                      (error (ert-fail (format "escaped: %S" err)))))
+            (claude-manager-core-test-flush))
+        (advice-remove 'rename-buffer 'cm-test-failing-rename))
+      (should (cl-some (lambda (w)
+                         (let ((type (car w)))
+                           (or (eq type 'claude-manager)
+                               (and (consp type) (eq (car type) 'claude-manager)))))
+                       warnings)))))
+
+(ert-deftest claude-manager-titles-keep-applying-after-the-handler-hit-an-error ()
+  "F1b: once the failure is gone, the next title is applied and renames the buffer."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (handle (claude-manager-session-handle s)))
+      (advice-add 'rename-buffer :before
+                  (lambda (&rest _) (error "Rename exploded"))
+                  '((name . cm-test-failing-rename)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'display-warning) #'ignore))
+            (ignore-errors
+              (claude-manager-host-fake-emit-title handle "✳ Primero")))
+        (advice-remove 'rename-buffer 'cm-test-failing-rename))
+      (claude-manager-core-test--emit s "✳ Segundo")
+      (claude-manager-core-test-flush)
+      (should (equal "Segundo" (claude-manager-session-title s)))
+      (should (equal "*claude-manager:proj* Segundo"
+                     (claude-manager-core-test--bufname s))))))
+
+(ert-deftest claude-manager-transcript-title-is-cleaned-of-control-and-bidi-characters ()
+  "F2a: a Stop stores the transcript title without control or bidi characters."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (path (claude-manager-core-test--title-transcript
+                  (concat "Fix" (string #x202e) " parser" (string ?\e)))))
+      (claude-manager-core-test--stop s path)
+      (should (equal "Fix parser" (claude-manager-session-title s))))))
+
+(ert-deftest claude-manager-transcript-title-equal-to-the-cleaned-terminal-title-changes-nothing ()
+  "F2b: no save and no rename when the transcript only repeats the applied title."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (path (claude-manager-core-test--title-transcript "Fix parser")))
+      (claude-manager-core-test--emit s "✳ Fix parser")
+      (claude-manager-core-test-flush)
+      (claude-manager-core-test--counting (saves renames _redraws)
+        (claude-manager-core-test--stop s path)
+        (should (= 0 saves))
+        (should (= 0 renames)))
+      (should (equal "Fix parser" (claude-manager-session-title s))))))
+
+(ert-deftest claude-manager-transcript-title-that-cleans-to-nothing-keeps-the-previous-title ()
+  "F2c: a title made only of control characters does not erase the current one."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (path (claude-manager-core-test--title-transcript
+                  (concat (string 1 2 #x202e ?\e)))))
+      (claude-manager-core-test--emit s "✳ Fix parser")
+      (claude-manager-core-test-flush)
+      (claude-manager-core-test--stop s path)
+      (should (equal "Fix parser" (claude-manager-session-title s))))))
