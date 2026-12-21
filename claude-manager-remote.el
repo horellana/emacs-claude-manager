@@ -223,7 +223,7 @@ dropped; anything unreadable gives nil without signaling."
      "esac"
      "os=$(uname -s 2>/dev/null)"
      "echo \"os=$os\""
-     "for p in claude jq base64 timeout nc security; do"
+     "for p in claude jq timeout nc security; do"
      "  v=$(command -v \"$p\" 2>/dev/null)"
      "  case $v in /*) echo \"$p=$v\" ;; esac"
      "done"
@@ -336,7 +336,7 @@ conversation whose background session `:background' reports."
   (let* ((get (lambda (key) (alist-get key alist nil nil #'equal)))
          (os (funcall get "os"))
          (darwin (equal os "Darwin"))
-         (names (append '("claude" "jq" "base64" "timeout" "nc")
+         (names (append '("claude" "jq" "timeout" "nc")
                         (and darwin '("security"))))
          (missing (cl-remove-if
                    (lambda (name)
@@ -363,7 +363,7 @@ conversation whose background session `:background' reports."
       (user-error "Respuesta no válida de %s" host))
     (list :os os
           :claude (funcall get "claude") :jq (funcall get "jq")
-          :base64 (funcall get "base64") :timeout (funcall get "timeout")
+          :timeout (funcall get "timeout")
           :nc (funcall get "nc")
           :security (and darwin (funcall get "security"))
           :home home :dir real
@@ -395,17 +395,17 @@ conversation whose background session `:background' reports."
 (defun claude-manager-remote--settings (emacs-id socket preflight)
   "Return the `--settings' JSON of remote session EMACS-ID reporting to SOCKET.
 PREFLIGHT is the plist of `claude-manager-remote--preflight': its jq,
-base64, timeout and nc paths are given to the embedded hook script."
+timeout and nc paths are given to the embedded hook script."
   (claude-manager-hooks-settings-for-command
    (concat "sh -c "
            (claude-manager-remote--quote (claude-manager-remote--script))
            " claude-manager-hook "
            (mapconcat #'claude-manager-remote--quote
                       (list emacs-id socket) " ")
-           " --nc "
+           " "
            (mapconcat (lambda (key)
                         (claude-manager-remote--quote (plist-get preflight key)))
-                      '(:jq :base64 :timeout :nc) " "))))
+                      '(:jq :timeout :nc) " "))))
 
 ;;; Keychain password
 
@@ -419,13 +419,12 @@ base64, timeout and nc paths are given to the embedded hook script."
                          (lambda ()
                            (remhash nonce claude-manager-remote--passwords))))
 
-(defun claude-manager-remote-password (nonce)
-  "Return the base64 of the UTF-8 password of registered NONCE, once.
+(defun claude-manager-remote-take-password (nonce)
+  "Return the password of registered NONCE as a string, once.
 Return nil for an unknown NONCE, one without password or already collected."
   (let ((password (gethash nonce claude-manager-remote--passwords)))
     (remhash nonce claude-manager-remote--passwords)
-    (and (stringp password)
-         (base64-encode-string (encode-coding-string password 'utf-8) t))))
+    (and (stringp password) password)))
 
 (defun claude-manager-remote--verify-password (remote password callback)
   "Check in the background that PASSWORD unlocks the keychain of REMOTE.

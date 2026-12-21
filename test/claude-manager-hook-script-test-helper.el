@@ -1,15 +1,14 @@
 ;;; claude-manager-hook-script-test-helper.el --- Server and script helpers for hook tests  -*- lexical-binding: t; -*-
 
-;; Helpers shared by claude-manager-hook-script-test.el and
-;; claude-manager-hooks-test.el: a real Emacs server, a capturing receiver and
-;; a runner for bin/claude-manager-hook.
+;; Helpers for claude-manager-hook-script-test.el: a raw listener on a Unix
+;; socket that records what the script sends, and a runner for
+;; bin/claude-manager-hook.
 
 ;;; Code:
 
 (require 'ert)
 (require 'cl-lib)
 (require 'json)
-(require 'server)
 (require 'subr-x)
 (require 'claude-manager-test-helper)
 
@@ -22,37 +21,81 @@
 (defconst claude-manager-hook-test-id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"
   "A valid Emacs session id (UUID).")
 
-(defvar claude-manager-hook-test-captured nil
-  "List of (EMACS-ID . DECODED-JSON) received, newest first.")
+(defvar claude-manager-hook-test-lines nil
+  "Lines (unibyte, with their trailing newline) the recorder received, oldest first.")
+
+(defvar claude-manager-hook-test--clients nil
+  "Connections the recorder accepted and has not closed.")
 
 (defun claude-manager-hook-test--bytes (string)
   "Return STRING as unibyte UTF-8."
   (if (multibyte-string-p string) (encode-coding-string string 'utf-8) string))
 
-(defmacro claude-manager-hook-test-with-server (socket-var &rest body)
-  "Run BODY with a server of this Emacs on a short socket path bound to SOCKET-VAR.
-Must run inside `claude-manager-test-with-env'."
-  (declare (indent 1))
-  `(let* ((server-socket-dir (claude-manager-test-make-socket-dir))
-          (server-name "cmht")
-          (server-use-tcp nil)
-          (server-process nil)
-          (,socket-var (expand-file-name server-name server-socket-dir)))
-     (unwind-protect (progn (server-start) ,@body)
-       (when (processp server-process)
-         (ignore-errors (delete-process server-process))))))
+(defun claude-manager-hook-test--record (proc string)
+  "Filter of the recorder: accumulate STRING for PROC; at the first newline
+record the line and close the connection."
+  (let ((acc (concat (or (process-get proc 'cm-acc) "") string)))
+    (if-let* ((nl (string-search "\n" acc)))
+        (progn
+          (setq claude-manager-hook-test-lines
+                (append claude-manager-hook-test-lines
+                        (list (substring acc 0 (1+ nl)))))
+          (process-put proc 'cm-acc nil)
+          (delete-process proc))
+      (process-put proc 'cm-acc acc))))
 
-(defmacro claude-manager-hook-test-capturing (&rest body)
-  "Run BODY with `claude-manager-hook-receive' replaced by a capturing function."
-  (declare (indent 0))
-  `(let ((claude-manager-hook-test-captured nil))
-     (cl-letf (((symbol-function 'claude-manager-hook-receive)
-                (lambda (id b64)
-                  (push (cons id (decode-coding-string
-                                  (base64-decode-string b64) 'utf-8))
-                        claude-manager-hook-test-captured)
-                  nil)))
-       ,@body)))
+(defun claude-manager-hook-test--start-recorder (socket)
+  "Listen on the Unix SOCKET; return the listener process."
+  (setq claude-manager-hook-test--clients nil)
+  (make-network-process
+   :name "cm-recorder" :server t :family 'local :service socket :noquery t
+   :coding 'no-conversion :filter #'claude-manager-hook-test--record
+   :sentinel #'ignore
+   :log (lambda (_server client _msg)
+          (set-process-coding-system client 'no-conversion 'no-conversion)
+          (set-process-query-on-exit-flag client nil)
+          (push client claude-manager-hook-test--clients))))
+
+(defun claude-manager-hook-test--stop-recorder (listener)
+  "Close LISTENER and every connection it accepted."
+  (dolist (c claude-manager-hook-test--clients) (ignore-errors (delete-process c)))
+  (ignore-errors (delete-process listener)))
+
+(defmacro claude-manager-hook-test-with-recorder (socket-var &rest body)
+  "Run BODY with a raw listener on a short socket path bound to SOCKET-VAR.
+The listener records the bytes of each connection up to and including the
+first newline in `claude-manager-hook-test-lines' (oldest first) and then
+closes that connection.  Must run inside `claude-manager-test-with-env'."
+  (declare (indent 1))
+  (let ((listener (make-symbol "listener")))
+    `(let* ((claude-manager-hook-test-lines nil)
+            (,socket-var (expand-file-name
+                          "rec" (claude-manager-test-make-socket-dir)))
+            (,listener (claude-manager-hook-test--start-recorder ,socket-var)))
+       (unwind-protect (progn ,@body)
+         (claude-manager-hook-test--stop-recorder ,listener)))))
+
+(defun claude-manager-hook-test-wait-lines (&optional n timeout)
+  "Wait (bounded by TIMEOUT, default 5 s) for N (default 1) recorded lines.
+Return the list of lines."
+  (claude-manager-test-wait-until
+   (lambda () (>= (length claude-manager-hook-test-lines) (or n 1)))
+   timeout)
+  claude-manager-hook-test-lines)
+
+(defun claude-manager-hook-test-line-text (line)
+  "Return the recorded unibyte LINE decoded as UTF-8 text."
+  (decode-coding-string line 'utf-8))
+
+(defun claude-manager-hook-test-line-json (line)
+  "Parse the recorded LINE as a JSON object with symbol keys."
+  (json-parse-string (claude-manager-hook-test-line-text line)
+                     :object-type 'alist :null-object :null))
+
+(defun claude-manager-hook-test-programs ()
+  "Return the real (JQ TIMEOUT NC) paths, as `executable-find' gives them."
+  (mapcar (lambda (n) (or (executable-find n) (error "Test setup: no %s" n)))
+          '("jq" "timeout" "nc")))
 
 (defun claude-manager-hook-test-run (program args stdin &optional env)
   "Run PROGRAM with ARGS feeding STDIN, synchronously (Emacs cannot serve meanwhile).
@@ -76,10 +119,13 @@ Return (:code N :out S :err S :elapsed SECONDS)."
                 :elapsed (- (float-time) start)))
       (kill-buffer out))))
 
-(defun claude-manager-hook-test-run-script (id socket stdin &optional env)
-  "Run the hook script with ID and SOCKET feeding STDIN."
-  (claude-manager-hook-test-run claude-manager-hook-test-script
-                                (list id socket) stdin env))
+(defun claude-manager-hook-test-run-script (id socket stdin &optional env programs)
+  "Run the hook script as ID SOCKET JQ TIMEOUT NC feeding STDIN.
+PROGRAMS (JQ TIMEOUT NC) defaults to the real ones."
+  (claude-manager-hook-test-run
+   claude-manager-hook-test-script
+   (append (list id socket) (or programs (claude-manager-hook-test-programs)))
+   stdin env))
 
 (defun claude-manager-hook-test-should-be-silent (result)
   "Assert RESULT (from `-run') is exit 0, no output, within 1 s."
@@ -102,12 +148,6 @@ Return (:code N :out S :err S :elapsed SECONDS)."
                         al)
           (lambda (a b) (string< (symbol-name (car a)) (symbol-name (car b)))))))
 
-(defun claude-manager-hook-test-wait-captured (&optional n)
-  "Wait for N (default 1) captured events; return the list."
-  (claude-manager-test-wait-until
-   (lambda () (>= (length claude-manager-hook-test-captured) (or n 1))))
-  claude-manager-hook-test-captured)
-
 (defun claude-manager-hook-test-read-fixture-bytes (name)
   "Return the raw bytes of fixture file NAME (with extension)."
   (with-temp-buffer
@@ -121,5 +161,6 @@ Return (:code N :out S :err S :elapsed SECONDS)."
                                  :service path :noquery t)))
     (delete-process p)
     (should (file-exists-p path))))
+
 (provide 'claude-manager-hook-script-test-helper)
 ;;; claude-manager-hook-script-test-helper.el ends here

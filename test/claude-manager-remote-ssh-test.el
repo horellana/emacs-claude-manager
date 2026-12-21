@@ -21,6 +21,7 @@
 (require 'claude-manager-core-test-helper)
 (require 'claude-manager-remote-core-test-helper)
 (require 'claude-manager-remote nil t)
+(require 'claude-manager-channel nil t)
 
 (defconst claude-manager-remote-ssh-test--real-ssh
   (let ((override (getenv "CLAUDE_MANAGER_TEST_SSH_PROGRAM")))
@@ -61,7 +62,7 @@ Emacs keeps serving its sockets meanwhile.  Return (EXIT . OUTPUT)."
       (kill-buffer buf))))
 
 (ert-deftest claude-manager-real-host-preflight-and-remote-events-reach-the-local-server ()
-  "T120: real preflight; the generated hook command over a real -R socket delivers an event; the socket is 0600 in a 0700 directory; no claude is launched."
+  "T115: real preflight; the generated hook command over a real -R socket delivers an event; the socket is 0600 in a 0700 directory; no claude is launched."
   :tags '(:ssh :integration)
   (let ((host (claude-manager-remote-ssh-test--host)))
     (skip-unless host)
@@ -71,7 +72,7 @@ Emacs keeps serving its sockets meanwhile.  Return (EXIT . OUTPUT)."
       (let* ((claude-manager-ssh-program claude-manager-remote-ssh-test--real-ssh)
              (s (claude-manager-core-test-create "proj"))
              (id (claude-manager-session-id s))
-             (local-socket (claude-manager-hooks-socket))
+             (local-socket (claude-manager-channel-socket))
              ;; (1) The real preflight passes.
              (pre (let ((calls nil))
                     (claude-manager-remote--preflight
@@ -87,11 +88,11 @@ Emacs keeps serving its sockets meanwhile.  Return (EXIT . OUTPUT)."
         (unwind-protect
             (progn
               (should (string-prefix-p "/" (plist-get pre :home)))
-              (dolist (key '(:claude :jq :base64 :timeout :nc))
+              (dolist (key '(:claude :jq :timeout :nc))
                 (should (string-prefix-p "/" (plist-get pre key))))
               (should (memq (plist-get pre :auth) '(ok locked)))
               ;; (2) The hook command of the remote settings, run on the host
-              ;; with a fixture on stdin, reaches this Emacs.  The session
+              ;; with a fixture on stdin, reaches the channel of this Emacs.  The session
               ;; stays open a little: the hook script delivers detached.
               (let* ((settings (claude-manager-remote--settings id sock1 pre))
                      (obj (json-parse-string settings :object-type 'alist))

@@ -490,7 +490,8 @@ COMMANDS are the argv, flattened, of every process alive at any step."
   (claude-manager-remote-core-test-with-locked-keychain nil
     (let* ((id (claude-manager-remote-operations-test--seed))
            (pw claude-manager-remote-core-test--password)
-           (needles (list pw (base64-encode-string pw t))))
+           (needles (list pw (json-encode-string pw)
+                          (substring (json-encode-string pw) 1 -1))))
       (claude-manager-remote-core-test-ui pw nil
         (claude-manager-core-test-capturing-messages messages
           (let ((h (claude-manager-test-start (claude-manager-resume id))))

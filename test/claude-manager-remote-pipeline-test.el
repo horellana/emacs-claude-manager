@@ -1,12 +1,13 @@
 ;;; claude-manager-remote-pipeline-test.el --- End-to-end tests of remote sessions  -*- lexical-binding: t; -*-
 
-;; T87, T90, T91, T103, T112-T118 (end to end) and T113 (the generated hook
-;; command delivering by --nc).  An end-to-end case drives the real
+;; End-to-end cases (T99-T108 of private-event-channel and the older T91,
+;; T103, T115-T118).  An end-to-end case drives the real
 ;; eat backend -> test/bin/ssh-stub -> a fake remote shell ->
-;; test/bin/claude-pipeline-stub -> the real bin/claude-manager-hook in --nc mode
-;; -> the Emacs server of this test -> the panel, as T113 of
-;; claude-manager-pipeline-test.el does for local sessions.  No real `claude',
-;; no real ssh and no network are involved.
+;; test/bin/claude-pipeline-stub -> the real bin/claude-manager-hook ->
+;; `nc -U' through the -R socket (a symlink to the private event channel of
+;; this test's Emacs) -> the panel, as claude-manager-pipeline-test.el does for
+;; local sessions.  No real `claude', no real ssh, no server.el and no network
+;; are involved.
 ;;
 ;; The helpers (environment, stub control, panel and stub log readers) are in
 ;; claude-manager-remote-core-test-helper.el.
@@ -16,12 +17,15 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'subr-x)
+(require 'server)
 (require 'json)
 (require 'password-cache)
 (require 'claude-manager-test-helper)
 (require 'claude-manager-core-test-helper)
 (require 'claude-manager-remote-test-helper)
 (require 'claude-manager-remote-core-test-helper)
+(require 'claude-manager-channel-test-helper)
+(require 'claude-manager-channel nil t)
 (require 'claude-manager-remote nil t)
 (require 'claude-manager-commands nil t)
 
@@ -74,10 +78,15 @@ The remote script is generated at create time, so BODY must contain the creates.
 (defun claude-manager-remote-pipeline-test--file-text (file)
   (claude-manager-remote-test--read-file file))
 
-;;; T87 the password reaches the remote over the forwarded socket
+;;; T102 the password reaches the remote over the forwarded socket
 
-(ert-deftest claude-manager-the-launch-fetches-the-keychain-password-over-the-socket-by-nonce ()
-  "T87 (depends on S7): locked keychain, correct password: claude runs authenticated; the launch command asks for the password by nonce and pipes it into security."
+(defun claude-manager-remote-pipeline-test--launch-nonce (cmd)
+  "The 8 hex digit nonce of the password request in launch command CMD, or nil."
+  (and (string-match "nonce\\W+\\([0-9a-f]\\{8\\}\\)" cmd)
+       (match-string 1 cmd)))
+
+(ert-deftest claude-manager-the-launch-fetches-the-keychain-password-by-nonce-over-the-channel ()
+  "T102: locked keychain, correct password: claude runs authenticated; the launch asks the channel for the password by nonce (JSON), and unlocks exactly once."
   :tags '(:integration)
   (claude-manager-remote-core-test-with-locked-keychain nil
     (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
@@ -86,20 +95,98 @@ The remote script is generated at create time, so BODY must contain the creates.
       (should (equal "ok" (claude-manager-remote-core-test-ctl-read "auth")))
       (let* ((cmd (claude-manager-remote-core-test--command
                    (car (claude-manager-remote-core-test-wait-launches 1))))
+             (log (claude-manager-remote-core-test-keychain-log))
+             (matches (cl-remove-if-not
+                       (lambda (l) (string-match-p " match unlocked=1" l)) log))
              (conns (delete-dups
-                     (cl-loop for line in (claude-manager-remote-core-test-keychain-log)
-                              when (string-match "conn=\\([^ ]+\\) .* match " line)
+                     (cl-loop for line in matches
+                              when (string-match "conn=\\([^ ]+\\) " line)
                               collect (match-string 1 line)))))
-        (should (string-match-p "claude-manager-remote-password" cmd))
+        (should (claude-manager-remote-pipeline-test--launch-nonce cmd))
+        (should (string-match-p "\"op\\\\?\":\\\\?\"password" cmd))
+        (should-not (string-match-p "claude-manager-remote-password\\|-eval\\|base64" cmd))
         (should-not (string-match-p
                      (regexp-quote claude-manager-remote-core-test--password) cmd))
-        ;; One connection verified it, another one (the launch) unlocked for claude.
-        (should (>= (length conns) 2))))))
+        ;; One connection verified the password, one (the launch) unlocked for
+        ;; claude: the launch unlocked once, with the password, never without.
+        (should (= 2 (length matches)))
+        (should (= 2 (length conns)))
+        (should-not (cl-some (lambda (l) (and (string-match-p " no-match \\| none " l)
+                                          (not (string-match-p "stdin-bytes=0 " l))))
+                             log))))))
+
+(ert-deftest claude-manager-the-nonce-is-spent-before-claude-starts ()
+  "T103: when claude runs, its password nonce has been taken from this Emacs and cannot be asked again."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with-locked-keychain nil
+    (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
+      (claude-manager-remote-core-test-create "proj")
+      (should (claude-manager-remote-core-test-wait-ready))
+      (should (equal "ok" (claude-manager-remote-core-test-ctl-read "auth")))
+      (let* ((cmd (claude-manager-remote-core-test--command
+                   (car (claude-manager-remote-core-test-wait-launches 1))))
+             (nonce (claude-manager-remote-pipeline-test--launch-nonce cmd)))
+        (should nonce)
+        (should-not (claude-manager-remote-take-password nonce))
+        ;; Asking the channel again gets `null', not the password.
+        (let ((reply (claude-manager-channel-test-request
+                      (claude-manager-channel-socket)
+                      (format "{\"v\":1,\"op\":\"password\",\"nonce\":\"%s\"}\n"
+                              nonce))))
+          (should (car reply))
+          (should-not (string-search claude-manager-remote-core-test--password
+                                     (cdr reply))))))))
+
+(ert-deftest claude-manager-a-null-password-reply-gives-security-empty-input-not-null ()
+  "T108: the launch script never feeds the text `null' to security when the reply is {\"password\":null}."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let* ((dir (claude-manager-test-make-socket-dir))
+           (rec (expand-file-name "rec" dir))
+           (bin (expand-file-name "bin" dir)))
+      (make-directory rec)
+      (make-directory bin)
+      (cl-flet ((fake (name text)
+                  (let ((f (expand-file-name name bin)))
+                    (with-temp-file f (insert "#!/bin/sh\n" text "\n"))
+                    (set-file-modes f #o755)
+                    f)))
+        (let* ((nc (fake "nc" "cat >/dev/null; printf '%s\\n' \"$FAKE_REPLY\""))
+               (security (fake "security" "cat > \"$REC/security-stdin\""))
+               (claude (fake "claude"
+                             (concat "if [ \"$1\" = auth ]; then "
+                                     "echo '{\"loggedIn\": true}'; exit 0; fi; "
+                                     ": > \"$REC/claude-ran\"")))
+               (pre (list :security security :nc nc :claude claude
+                          :jq (executable-find "jq")
+                          :timeout (executable-find "timeout")))
+               (script (claude-manager-core--remote-script
+                        (expand-file-name "chan.sock" dir) pre dir
+                        '("--session-id" "x") "deadbeef" t)))
+          (dolist (case '(("{\"password\":null}" . "")
+                          ("{\"password\":\"hunter2\"}" . "hunter2")))
+            (ert-info ((car case))
+              (let ((process-environment
+                     (append (list (concat "REC=" rec)
+                                   (concat "FAKE_REPLY=" (car case)))
+                             process-environment)))
+                (ignore-errors (delete-file (expand-file-name "security-stdin" rec)))
+                (call-process "sh" nil nil nil "-c" script)
+                (let ((got (and (file-exists-p (expand-file-name "security-stdin" rec))
+                                (with-temp-buffer
+                                  (insert-file-contents
+                                   (expand-file-name "security-stdin" rec))
+                                  (string-trim (buffer-string))))))
+                  (should-not (equal "null" got))
+                  (when (equal "hunter2" (cdr case))
+                    (should (equal "hunter2" got)))
+                  (when (equal "" (cdr case))
+                    (should (member got '(nil "")))))))))))))
 
 ;;; T90 the password leaks nowhere
 
 (ert-deftest claude-manager-the-keychain-password-appears-in-no-argv-buffer-message-or-file ()
-  "T90: after a launch with a typed password it is in no ssh argv, terminal buffer, message or file."
+  "T104: after a launch with a typed password it is in no ssh argv, terminal buffer, message or file."
   :tags '(:integration)
   (claude-manager-remote-core-test-with-locked-keychain nil
     (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
@@ -110,7 +197,8 @@ The remote script is generated at create time, so BODY must contain the creates.
         (should (equal "ok" (claude-manager-remote-core-test-ctl-read "auth")))
         (claude-manager-test-settle 0.5)
         (let* ((pw claude-manager-remote-core-test--password)
-               (needles (list pw (base64-encode-string pw t))))
+               (needles (list pw (json-encode-string pw)
+                              (substring (json-encode-string pw) 1 -1))))
           (dolist (needle needles)
             (dolist (call (claude-manager-remote-test-calls))
               (dolist (arg (plist-get call :argv))
@@ -159,7 +247,7 @@ The remote script is generated at create time, so BODY must contain the creates.
 ;;; T103 leftovers of a previous run
 
 (ert-deftest claude-manager-resume-launches-and-gets-events-despite-a-stale-socket-in-the-remote-cache ()
-  "T103: a leftover ID-OLD.sock in the remote cache does not stop the resume; events reach the panel."
+  "T101: a leftover ID-OLD.sock in the remote cache does not stop the resume; events reach the panel."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((id (claude-manager-uuid))
@@ -180,7 +268,7 @@ The remote script is generated at create time, so BODY must contain the creates.
 ;;; T112 the whole pipeline
 
 (ert-deftest claude-manager-remote-pipeline-follows-hook-events-from-a-claude-in-a-hard-directory ()
-  "T112: in a directory with a space, quote and $ inside a repo: ESPERA, TRABAJANDO, PERMISO, TRABAJANDO, TERMINO, each within 1 s; no emacs on the remote."
+  "T99: in a directory with a space, quote and $ inside a repo: ESPERA, TRABAJANDO, PERMISO, TRABAJANDO, TERMINO, each within 1 s; no emacs on the remote and no Emacs server here."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -188,7 +276,8 @@ The remote script is generated at create time, so BODY must contain the creates.
     (dolist (dir (split-string (getenv "SSH_STUB_PATH") ":" t))
       (should-not (file-exists-p (expand-file-name "emacsclient" dir)))
       (should-not (file-exists-p (expand-file-name "emacs" dir))))
-    (let* ((root (claude-manager-remote-test-make-repo "pro yecto's $x" '("lisp")))
+    (let* ((server-process nil)
+           (root (claude-manager-remote-test-make-repo "pro yecto's $x" '("lisp")))
            (dir (expand-file-name "lisp" root))
            (local (claude-manager-core-test-create "local"))
            (s (claude-manager-remote-core-test-create-at
@@ -226,22 +315,22 @@ The remote script is generated at create time, so BODY must contain the creates.
            (should (< (cl-position id ids :test #'equal)
                       (cl-position (claude-manager-session-id local) ids
                                    :test #'equal))))))
+      (should-not (and (processp server-process) (process-live-p server-process)))
       (claude-manager-remote-core-test-touch "exit")
       (should (claude-manager-core-test-wait-state s 'dead 10)))))
 
-;;; T113 the generated command delivers by --nc
+;;; T107 the generated command delivers through nc -U
 
-(ert-deftest claude-manager-the-generated-remote-hook-command-delivers-by-nc-to-an-emacs-server ()
-  "T113: the hook command of the remote settings, run with sh -c and a Stop fixture on stdin, reaches the server."
+(ert-deftest claude-manager-the-generated-remote-hook-command-delivers-by-nc-to-the-channel ()
+  "T107: the hook command of the remote settings, run with sh -c and a Stop fixture on stdin, reaches the channel."
   :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-remote-core-test-boot)
     (let* ((s (claude-manager-core-test-create "proj"))
            (id (claude-manager-session-id s))
            (settings (claude-manager-remote--settings
-                      id (claude-manager-hooks-socket)
+                      id (claude-manager-channel-socket)
                       (list :jq (executable-find "jq")
-                            :base64 (executable-find "base64")
                             :timeout (executable-find "timeout")
                             :nc (executable-find "nc"))))
            (obj (json-parse-string settings :object-type 'alist))
@@ -255,10 +344,53 @@ The remote script is generated at create time, so BODY must contain the creates.
       (should (claude-manager-core-test-wait-state s 'done 5))
       (claude-manager-remote-core-test--quiesce))))
 
+;;; T106 hostile input through the forwarded socket
+
+(defvar claude-manager-remote-pipeline-test--pwned)
+
+(ert-deftest claude-manager-lisp-or-server-el-protocol-sent-through-the-forwarded-socket-has-no-effect ()
+  "T106: a process of the host writing Lisp or server.el requests to the forwarded socket changes nothing; the channel still serves valid events."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (claude-manager-remote-core-test-boot)
+    (let* ((s (claude-manager-remote-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (call (car (claude-manager-remote-core-test-wait-launches 1)))
+           (forwarded (claude-manager-remote-core-test--socket-of call))
+           (killed nil))
+      (should (claude-manager-remote-core-test-wait-ready))
+      ;; Guard: nothing hostile is sent unless the forwarded socket is
+      ;; this Emacs's own private channel (never some other server).
+      (should (stringp (claude-manager-channel-socket)))
+      (should (equal (claude-manager-channel-socket) (file-symlink-p forwarded)))
+      (makunbound 'claude-manager-remote-pipeline-test--pwned)
+      (cl-letf (((symbol-function 'kill-emacs)
+                 (lambda (&rest _) (setq killed t))))
+        (dolist (line '("(setq claude-manager-remote-pipeline-test--pwned t)\n"
+                        "-eval (setq claude-manager-remote-pipeline-test--pwned t) \n"
+                        "-nowait -eval (kill-emacs) \n"
+                        "(kill-emacs)\n"))
+          (ert-info (line)
+            (let ((reply (claude-manager-channel-test-request forwarded line)))
+              (should (car reply))
+              (should (equal "" (cdr reply)))))))
+      (claude-manager-core-test-flush)
+      (should-not killed)
+      (should-not (boundp 'claude-manager-remote-pipeline-test--pwned))
+      (should (eq 'idle (claude-manager-session-state s)))
+      ;; The channel is still alive and applies a valid event from the host.
+      (let ((reply (claude-manager-channel-test-request
+                    forwarded
+                    (claude-manager-test-event-line
+                     id `((hook_event_name . "UserPromptSubmit")
+                          (session_id . ,id))))))
+        (should (car reply)))
+      (should (claude-manager-core-test-wait-state s 'working 5)))))
+
 ;;; T114 two sessions, one host and directory
 
 (ert-deftest claude-manager-two-remote-sessions-in-one-directory-each-follow-only-their-own-events ()
-  "T114: same host and directory, different sockets; each event changes only its own row."
+  "T100: same host and directory, different sockets; each event changes only its own row."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -274,7 +406,13 @@ The remote script is generated at create time, so BODY must contain the creates.
       (should (claude-manager-remote-core-test-wait-ready ib))
       (let ((launches (claude-manager-remote-core-test-wait-launches 2)))
         (should-not (equal (claude-manager-remote-core-test--socket-of (nth 0 launches))
-                           (claude-manager-remote-core-test--socket-of (nth 1 launches)))))
+                           (claude-manager-remote-core-test--socket-of (nth 1 launches))))
+        ;; Both forward to the one private channel of this Emacs.
+        (dolist (launch launches)
+          (should (equal (claude-manager-channel-socket)
+                         (cadr (split-string
+                                (cadr (member "-R" (plist-get launch :argv)))
+                                ":"))))))
       (cl-flet ((labels-are (la lb)
                   (claude-manager-test-settle 0.3)
                   (claude-manager-core-test-flush)
@@ -346,7 +484,7 @@ The remote script is generated at create time, so BODY must contain the creates.
           (unless (string-prefix-p (claude-manager-remote-test-file "pipe/") f)
             (let ((text (or (claude-manager-remote-pipeline-test--file-text f) "")))
               (should-not (string-match-p
-                           (regexp-quote (claude-manager-hooks-socket)) text))
+                           (regexp-quote (claude-manager-channel-socket)) text))
               (should-not (string-match-p
                            (regexp-quote (concat "claude-manager/" id)) text))
               (should-not (string-match-p (regexp-quote script) text)))))))))

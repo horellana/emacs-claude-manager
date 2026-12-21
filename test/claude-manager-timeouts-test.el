@@ -40,7 +40,7 @@
         (claude-manager-core--remote-script
          socket
          '(:security "/usr/bin/security" :timeout "/p/timeout" :nc "/p/nc"
-                     :base64 "/p/base64" :claude "/p/cl aude")
+                     :jq "/p/jq" :claude "/p/cl aude")
          "/h/proj dir" '("--session-id" "x y") "deadbeef" t)
       (claude-manager-core--remote-script
        socket '(:claude "/p/cl aude") "/h/proj dir"
@@ -60,11 +60,32 @@
   (should (equal (claude-manager-timeouts-test--remote-script)
                  "sock='/h/.cache/claude-manager/s.sock'\ng=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')\ncase $g in ''|*[!0-9]*) g=$$ ;; esac\np=$(ps -o ppid= -p \"$g\" 2>/dev/null | tr -d ' ')\ncase $p in ''|*[!0-9]*) p=$PPID ;; esac\n( trap 'kill $s 2>/dev/null; exit 0' TERM; while kill -0 \"$p\" 2>/dev/null; do sleep 5 & s=$!; wait \"$s\"; done; rm -f \"$sock\"; trap '' HUP; kill -HUP -$g; sleep 5; kill -KILL -$g ) &\nw=$!\ntrap 'kill \"$w\" 2>/dev/null; rm -f \"$sock\"' EXIT\ncd '/h/proj dir' && TERM='xterm-256color' COLORTERM=truecolor '/p/cl aude' '--session-id' 'x y'")))
 
-(ert-deftest claude-manager-timeouts-the-remote-script-with-default-timings-is-unchanged-with-keychain-and-password ()
-  "T11b: security and a waiting password: the whole script is unchanged."
+(ert-deftest claude-manager-timeouts-the-remote-script-with-keychain-and-password-requests-it-by-nonce-over-the-channel ()
+  "T109: security and a waiting password: a JSON password request over nc -U, read with jq -r, no base64, -eval or sed; the rest is unchanged."
   :tags '(:unit)
-  (should (equal (claude-manager-timeouts-test--remote-script t)
-                 "sock='/h/.cache/claude-manager/s.sock'\ng=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')\ncase $g in ''|*[!0-9]*) g=$$ ;; esac\np=$(ps -o ppid= -p \"$g\" 2>/dev/null | tr -d ' ')\ncase $p in ''|*[!0-9]*) p=$PPID ;; esac\n( trap 'kill $s 2>/dev/null; exit 0' TERM; while kill -0 \"$p\" 2>/dev/null; do sleep 5 & s=$!; wait \"$s\"; done; rm -f \"$sock\"; trap '' HUP; kill -HUP -$g; sleep 5; kill -KILL -$g ) &\nw=$!\ntrap 'kill \"$w\" 2>/dev/null; rm -f \"$sock\"' EXIT\nnt() { if command -v perl >/dev/null 2>&1; then perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' \"$@\"; else \"$@\"; fi; }\nb=$(printf '%s\\n' '-eval (claude-manager-remote-password&_\"deadbeef\") ' | '/p/timeout' 10 '/p/nc' -U \"$sock\" | sed -n 's|^-print \"\\([A-Za-z0-9+/=]*\\)\".*$|\\1|p')\nd=$(printf '%s' \"$b\" | '/p/base64' -d 2>/dev/null || printf '%s' \"$b\" | '/p/base64' -D)\nprintf '%s\\n' \"$d\" | nt '/usr/bin/security' unlock-keychain >/dev/null 2>&1\nunset b d\n'/p/cl aude' auth status </dev/null 2>/dev/null | grep -Eq '\"loggedIn\"[[:space:]]*:[[:space:]]*true' || { echo 'claude-manager: keychain-unlock-failed'; exit 3; }\ncd '/h/proj dir' && TERM='xterm-256color' COLORTERM=truecolor '/p/cl aude' '--session-id' 'x y'")))
+  (let ((script (claude-manager-timeouts-test--remote-script t)))
+    ;; The watcher and the launch line keep their exact text.
+    (dolist (part '("sock='/h/.cache/claude-manager/s.sock'\n"
+                    "( trap 'kill $s 2>/dev/null; exit 0' TERM; while kill -0 \"$p\" 2>/dev/null; do sleep 5 & s=$!; wait \"$s\"; done; rm -f \"$sock\"; trap '' HUP; kill -HUP -$g; sleep 5; kill -KILL -$g ) &\n"
+                    "trap 'kill \"$w\" 2>/dev/null; rm -f \"$sock\"' EXIT\n"
+                    "nt() { if command -v perl >/dev/null 2>&1; then perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' \"$@\"; else \"$@\"; fi; }\n"
+                    "'/p/cl aude' auth status </dev/null 2>/dev/null | grep -Eq '\"loggedIn\"[[:space:]]*:[[:space:]]*true' || { echo 'claude-manager: keychain-unlock-failed'; exit 3; }\n"
+                    "cd '/h/proj dir' && TERM='xterm-256color' COLORTERM=truecolor '/p/cl aude' '--session-id' 'x y'"))
+      (ert-info (part)
+        (should (string-search part script))))
+    ;; The request: one JSON line with the nonce, sent with the resolved nc and timeout.
+    (should (string-match-p "\"v\\\\?\":1" script))
+    (should (string-match-p "\"op\\\\?\":\\\\?\"password" script))
+    (should (string-match-p "\"nonce\\\\?\":\\\\?\"deadbeef" script))
+    (should (string-match-p "'/p/timeout' [0-9]+ '/p/nc' -U \"\\$sock\"" script))
+    ;; The reply is read with the resolved jq -r and goes to security.
+    (should (string-match-p "'/p/jq' -r" script))
+    (should (string-match-p "'/usr/bin/security' unlock-keychain" script))
+    ;; None of the old machinery remains.
+    (dolist (gone '("base64" "-eval" "sed " "claude-manager-remote-password"
+                    "emacsclient" "-print"))
+      (ert-info (gone)
+        (should-not (string-search gone script))))))
 
 (ert-deftest claude-manager-timeouts-the-end-orphan-script-with-default-timings-is-unchanged ()
   "T12: byte for byte the text produced before the wait was a variable."
