@@ -433,5 +433,184 @@
   (should (custom-variable-p 'claude-manager-context-windows))
   (should (custom-variable-p 'claude-manager-context-window-default)))
 
+;;; Terminal title cleaning (descriptive-session-names, task 1.1)
+
+(ert-deftest claude-manager-naming-clean-title-drops-the-status-mark-at-the-start ()
+  "T1: the idle mark and a spinner glyph are removed, whatever the glyph."
+  (should (equal "Fix parser" (claude-manager-naming-clean-title "✳ Fix parser")))
+  (should (equal "Fix parser" (claude-manager-naming-clean-title "◑ Fix parser")))
+  (should (equal "Fix parser" (claude-manager-naming-clean-title "◐ Fix parser")))
+  (should (equal "Lentitud del CI en synapse"
+                 (claude-manager-naming-clean-title
+                  "✳ Lentitud del CI en synapse"))))
+
+(ert-deftest claude-manager-naming-clean-title-of-nothing-but-a-mark-or-blanks-is-nil ()
+  "T2: an empty title, a lone mark, a mark with a space and only blanks give nil."
+  (should-not (claude-manager-naming-clean-title ""))
+  (should-not (claude-manager-naming-clean-title "✳ "))
+  (should-not (claude-manager-naming-clean-title "✳"))
+  (should-not (claude-manager-naming-clean-title "   "))
+  (should-not (claude-manager-naming-clean-title "✳ \n\t ")))
+
+(ert-deftest claude-manager-naming-clean-title-keeps-a-title-without-a-mark ()
+  "T3: with no mark nothing is removed; a letter that is not ASCII is no mark."
+  (should (equal "Fix parser" (claude-manager-naming-clean-title "Fix parser")))
+  (should (equal "Ñandú roto" (claude-manager-naming-clean-title "Ñandú roto")))
+  (should (equal "日本語 notas" (claude-manager-naming-clean-title "日本語 notas")))
+  (should (equal "42 cosas" (claude-manager-naming-clean-title "42 cosas"))))
+
+(ert-deftest claude-manager-naming-clean-title-puts-the-title-on-one-line ()
+  "T4: newlines, CRLF, tabs and repeated spaces collapse to one space; the ends are trimmed."
+  (should (equal "Fix parser"
+                 (claude-manager-naming-clean-title "✳ Fix\n  parser\r\n")))
+  (should (equal "Fix parser" (claude-manager-naming-clean-title "✳ Fix\tparser")))
+  (should (equal "Fix parser" (claude-manager-naming-clean-title "✳    Fix     parser   ")))
+  (should (equal "a b c" (claude-manager-naming-clean-title "✳ a\r\nb\n\nc"))))
+
+(ert-deftest claude-manager-naming-clean-title-removes-control-characters ()
+  "T4b: C0, DEL and C1 controls are removed (not turned into spaces) from a title."
+  (should (equal "ab" (claude-manager-naming-clean-title "✳ a\eb")))
+  (should (equal "ab" (claude-manager-naming-clean-title (concat "✳ a" (string 0) "b"))))
+  (should (equal "ab" (claude-manager-naming-clean-title (concat "✳ a" (string ?\x7f) "b"))))
+  (should (equal "ab" (claude-manager-naming-clean-title (concat "✳ a" (string #x85) "b"))))
+  (should (equal "ab" (claude-manager-naming-clean-title (concat "✳ a" (string #x9b) "b")))))
+
+(ert-deftest claude-manager-naming-clean-title-removes-bidirectional-controls ()
+  "T4b: the bidi embedding, override and isolate controls are removed."
+  (should (equal "ab" (claude-manager-naming-clean-title (concat "✳ a" (string #x202e) "b"))))
+  (dolist (c (append (number-sequence #x202a #x202e) (number-sequence #x2066 #x2069)))
+    (should (equal "ab" (claude-manager-naming-clean-title
+                         (concat "✳ a" (string c) "b"))))))
+
+(ert-deftest claude-manager-naming-clean-title-of-only-controls-is-nil ()
+  "T4b: a title that is nothing but removable characters gives nil."
+  (should-not (claude-manager-naming-clean-title (concat "✳ " (string #x202e) "\e")))
+  (should-not (claude-manager-naming-clean-title (string 0 #x85))))
+
+(ert-deftest claude-manager-naming-clean-title-strips-only-one-mark ()
+  "T5: a second mark is part of the title."
+  (should (equal "◑ X" (claude-manager-naming-clean-title "✳ ◑ X"))))
+
+(ert-deftest claude-manager-naming-clean-title-of-nil-is-nil-and-does-not-signal ()
+  "T5: a nil title is no title."
+  (should-not (condition-case err
+                  (claude-manager-naming-clean-title nil)
+                (error (list 'signaled err)))))
+
+;;; Buffer name (task 1.2)
+
+(defconst claude-manager-naming-test--long-name
+  (concat "Lentitud del CI en synapse-platform con un nombre muy largo "
+          "que no cabe en sesenta caracteres")
+  "A name of more than 60 characters.")
+
+(defun claude-manager-naming-test--name-part (buffer-name place)
+  "Return what BUFFER-NAME has after the prefix of PLACE and a space, or nil."
+  (let ((prefix (format "*claude-manager:%s* " place)))
+    (and (string-prefix-p prefix buffer-name)
+         (substring buffer-name (length prefix)))))
+
+(ert-deftest claude-manager-naming-buffer-name-of-a-local-session-without-a-name-is-the-bare-prefix ()
+  "T6: no name, or an empty one, leaves *claude-manager:PLACE* with nothing after it."
+  (should (equal "*claude-manager:cv-maker*"
+                 (claude-manager-naming-buffer-name "cv-maker" nil)))
+  (should (equal "*claude-manager:cv-maker*"
+                 (claude-manager-naming-buffer-name "cv-maker" ""))))
+
+(ert-deftest claude-manager-naming-buffer-name-appends-the-name-after-the-prefix ()
+  "T6: with a name, it follows the prefix after one space."
+  (should (equal "*claude-manager:cv-maker* Fix parser"
+                 (claude-manager-naming-buffer-name "cv-maker" "Fix parser")))
+  (should (equal "*claude-manager:cv-maker* diseño-estados"
+                 (claude-manager-naming-buffer-name "cv-maker" "diseño-estados"))))
+
+(ert-deftest claude-manager-naming-buffer-name-of-a-remote-session-carries-the-host ()
+  "T7: the place of a remote session is HOST:DIR, with or without a name."
+  (should (equal "*claude-manager:mac:synapse-platform*"
+                 (claude-manager-naming-buffer-name "mac:synapse-platform" nil)))
+  (should (equal "*claude-manager:mac:synapse-platform* Lentitud del CI en synapse"
+                 (claude-manager-naming-buffer-name
+                  "mac:synapse-platform" "Lentitud del CI en synapse"))))
+
+(ert-deftest claude-manager-naming-buffer-name-puts-a-multiline-name-on-one-line ()
+  "T8: newlines and tabs of the name never reach the buffer name."
+  (let ((name (claude-manager-naming-buffer-name "cv-maker" "Fix\nparser\r\n\tnow")))
+    (should (equal "*claude-manager:cv-maker* Fix parser now" name))
+    (should-not (string-match-p "[\n\r\t]" name))))
+
+(ert-deftest claude-manager-naming-buffer-name-cuts-a-long-name-with-an-ellipsis ()
+  "T8: a name over 60 characters is cut to 60 (ellipsis included), keeping its start."
+  (let* ((long claude-manager-naming-test--long-name)
+         (result (claude-manager-naming-buffer-name "cv-maker" long))
+         (part (claude-manager-naming-test--name-part result "cv-maker")))
+    (should (> (length long) 60))
+    (should part)
+    (should (<= (length result) (+ (length "*claude-manager:cv-maker* ") 60)))
+    (should (string-suffix-p "…" result))
+    (should (string-prefix-p (string-remove-suffix "…" part) long))
+    (should (> (length part) 40))))
+
+(ert-deftest claude-manager-naming-buffer-name-keeps-a-name-of-exactly-the-limit ()
+  "T8: 60 characters fit as they are, without an ellipsis; 61 do not."
+  (let* ((sixty (make-string 60 ?x))
+         (kept (claude-manager-naming-buffer-name "cv-maker" sixty))
+         (cut (claude-manager-naming-buffer-name "cv-maker" (concat sixty "y"))))
+    (should (equal (concat "*claude-manager:cv-maker* " sixty) kept))
+    (should-not (string-search "…" kept))
+    (should (string-suffix-p "…" cut))
+    (should (<= (length cut) (+ (length "*claude-manager:cv-maker* ") 60)))))
+
+(ert-deftest claude-manager-naming-buffer-name-cuts-a-long-multiline-name-on-one-line ()
+  "T8: a name that is both long and multiline is one line and within the limit."
+  (let* ((name (concat "uno\ndos\n" claude-manager-naming-test--long-name))
+         (result (claude-manager-naming-buffer-name "cv-maker" name)))
+    (should-not (string-match-p "[\n\r]" result))
+    (should (<= (length result) (+ (length "*claude-manager:cv-maker* ") 60)))
+    (should (string-prefix-p "*claude-manager:cv-maker* uno dos " result))))
+
+(ert-deftest claude-manager-naming-buffer-name-limit-is-a-customizable-length ()
+  "T9: `claude-manager-buffer-name-max-length' moves the cut; its default is 60."
+  (should (custom-variable-p 'claude-manager-buffer-name-max-length))
+  (should (= 60 (default-value 'claude-manager-buffer-name-max-length)))
+  (let* ((claude-manager-buffer-name-max-length 10)
+         (result (claude-manager-naming-buffer-name "p" "abcdefghijklmnop"))
+         (part (claude-manager-naming-test--name-part result "p")))
+    (should (<= (length part) 10))
+    (should (string-suffix-p "…" part))
+    (should (string-prefix-p (string-remove-suffix "…" part) "abcdefghijklmnop"))
+    (should (equal "*claude-manager:p* abcdefghij"
+                   (let ((claude-manager-buffer-name-max-length 10))
+                     (claude-manager-naming-buffer-name "p" "abcdefghij")))))
+  (let ((claude-manager-buffer-name-max-length 100))
+    (should (equal (concat "*claude-manager:p* " claude-manager-naming-test--long-name)
+                   (claude-manager-naming-buffer-name
+                    "p" claude-manager-naming-test--long-name)))))
+
+(ert-deftest claude-manager-naming-buffer-name-removes-control-characters-of-a-manual-name ()
+  "T4b: a manual name with an escape or a bidi override gets them removed."
+  (should (equal "*claude-manager:cv-maker* ab"
+                 (claude-manager-naming-buffer-name "cv-maker" "a\eb")))
+  (should (equal "*claude-manager:cv-maker* ab"
+                 (claude-manager-naming-buffer-name
+                  "cv-maker" (concat "a" (string #x202e) "b"))))
+  (should (equal "*claude-manager:cv-maker* ab"
+                 (claude-manager-naming-buffer-name
+                  "cv-maker" (concat "a" (string #x85) "b")))))
+
+(ert-deftest claude-manager-naming-buffer-name-never-matches-the-prefix-of-the-old-terminal-package-buffers ()
+  "T10: whatever the name or place, the result does not start with *claude: (the prefix an earlier terminal package recognises), even ignoring case."
+  (let ((case-fold-search t))
+    (dolist (args '(("cv-maker" nil)
+                    ("cv-maker" "")
+                    ("cv-maker" "Fix parser")
+                    ("cv-maker" "Claude: x")
+                    ("mac:synapse-platform" nil)
+                    ("mac:synapse-platform" "Lentitud del CI")
+                    ("CLAUDE:odd" "Claude: x")))
+      (let ((result (apply #'claude-manager-naming-buffer-name args)))
+        (should (stringp result))
+        (should-not (string-match-p "\\`\\*claude:" result))
+        (should (string-prefix-p "*claude-manager:" result))))))
+
 (provide 'claude-manager-naming-test)
 ;;; claude-manager-naming-test.el ends here

@@ -281,5 +281,47 @@
       (should (> received 20))
       (should (< max-gap 0.1))))))
 
+;;; Buffer name follows the title (descriptive-session-names, T27)
+
+(ert-deftest claude-manager-a-real-terminal-title-renames-the-buffer-and-leaves-the-process-running ()
+  "T27: the title the program prints becomes the buffer name; the terminal and the hooks still work."
+  :tags '(:integration)
+  (claude-manager-pipeline-test-with
+    (let ((title-file (claude-manager-pipeline-test--ctl "title"))
+          (coding-system-for-write 'utf-8-unix))
+      (make-directory (file-name-directory title-file) t)
+      (write-region "✳ Lentitud del CI en synapse" nil title-file nil 'silent)
+      (let* ((s (claude-manager-core-test-create "proj"))
+             (id (claude-manager-session-id s))
+             (buf (claude-manager-host-buffer (claude-manager-session-handle s))))
+        (should (claude-manager-test-wait-until
+                 (lambda () (claude-manager-pipeline-test--exists "ready")) 10))
+        (should (claude-manager-test-wait-until
+                 (lambda ()
+                   (claude-manager-core-test-flush 1)
+                   (equal "Lentitud del CI en synapse"
+                          (claude-manager-session-title s)))
+                 10))
+        (should (equal "*claude-manager:proj* Lentitud del CI en synapse"
+                       (buffer-name buf)))
+        (should (eq buf (claude-manager-host-buffer (claude-manager-session-handle s))))
+        (should (claude-manager-host-live-p (claude-manager-session-handle s)))
+        (with-current-buffer buf
+          (should (derived-mode-p 'eat-mode))
+          (should (process-live-p (get-buffer-process buf))))
+        ;; The hooks still reach the manager after the rename.
+        (claude-manager-pipeline-test--touch "go-1")
+        (should (claude-manager-test-wait-until
+                 (lambda () (claude-manager-pipeline-test--exists "done-1")) 10))
+        (should (claude-manager-test-wait-until
+                 (lambda ()
+                   (claude-manager-core-test-flush 1)
+                   (and (eq 'working (claude-manager-session-state s))
+                        (equal "TRABAJANDO"
+                               (nth 0 (claude-manager-core-test-row id)))))
+                 5))
+        (claude-manager-pipeline-test--touch "exit")
+        (should (claude-manager-core-test-wait-state s 'dead 10))))))
+
 (provide 'claude-manager-pipeline-test)
 ;;; claude-manager-pipeline-test.el ends here

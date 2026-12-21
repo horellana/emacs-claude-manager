@@ -16,7 +16,7 @@
 
 (cl-defstruct (claude-manager-host-fake-handle
                (:constructor claude-manager-host-fake-handle--create))
-  id process record-dir exited exit-code on-exit-fns)
+  id process record-dir exited exit-code on-exit-fns title-fns)
 
 (defun claude-manager-host-fake--finish (handle)
   "Mark HANDLE exited and run its on-exit functions once."
@@ -86,7 +86,26 @@
 (cl-defmethod claude-manager-host-exit-status ((h claude-manager-host-fake-handle))
   (claude-manager-host-fake-handle-exit-code h))
 
+;;; Titles
+
+(cl-defmethod claude-manager-host-on-title
+  ((h claude-manager-host-fake-handle) fn)
+  (setf (claude-manager-host-fake-handle-title-fns h)
+        (append (claude-manager-host-fake-handle-title-fns h) (list fn))))
+
+(defun claude-manager-host-fake-emit-title (handle title)
+  "Make HANDLE's terminal report TITLE: call its on-title functions, in order.
+Synchronous, like a terminal that sets its title while Emacs reads output.
+The functions stay registered after the process ended, so a test can emit
+through a stale handle."
+  (dolist (fn (copy-sequence (claude-manager-host-fake-handle-title-fns handle)))
+    (funcall fn title)))
+
 ;;; Contract support
+
+(cl-defmethod claude-manager-host-contract-emit-title
+  ((_b claude-manager-host-fake) (h claude-manager-host-fake-handle) title)
+  (claude-manager-host-fake-emit-title h title))
 
 (cl-defmethod claude-manager-host-contract-start-exiting
   ((_b claude-manager-host-fake) id dir args)

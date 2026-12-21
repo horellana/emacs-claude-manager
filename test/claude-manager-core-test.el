@@ -334,7 +334,8 @@
       (claude-manager-core-test-flush 1)
       (should (equal "" (nth 4 (claude-manager-core-test-row id)))))))
 
-(ert-deftest claude-manager-core-stop-of-a-manually-named-session-updates-context-but-not-title ()
+(ert-deftest claude-manager-core-stop-of-a-manually-named-session-updates-context-and-stores-the-title-but-keeps-the-name ()
+  "T22: the transcript title is kept even with a manual name; the name shown stays the manual one."
   :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-startup)
@@ -343,7 +344,9 @@
       (claude-manager-rename id "mio")
       (claude-manager-core-test--stop s claude-manager-core-test-usage-transcript)
       (should (= 25 (claude-manager-session-context s)))
-      (should-not (claude-manager-session-title s))
+      (should (equal "Titulo con uso" (claude-manager-session-title s)))
+      (should (equal "Titulo con uso"
+                     (plist-get (claude-manager-core-test-saved-entry id) :title)))
       (should (equal "mio" (claude-manager-naming-effective-name s))))))
 
 (ert-deftest claude-manager-core-unreadable-usage-keeps-the-last-context ()
@@ -1510,5 +1513,461 @@ MESSAGES are the texts shown with `message' meanwhile."
         (should (equal (list claude-manager-core-test--bg-question)
                        claude-manager-core-test--prompts))
         (should-not (claude-manager-test-agents-calls-of home "stop"))))))
+
+;;; descriptive-session-names: title from the terminal, buffer name
+
+(defun claude-manager-core-test--emit (session title)
+  "Make the terminal of SESSION's current process report TITLE."
+  (claude-manager-host-fake-emit-title (claude-manager-session-handle session) title))
+
+(defun claude-manager-core-test--bufname (session)
+  "Name of the terminal buffer of SESSION, or nil."
+  (when-let* ((h (claude-manager-session-handle session))
+              (b (claude-manager-host-buffer h)))
+    (buffer-name b)))
+
+(defun claude-manager-core-test--session-buffers (prefix)
+  "Live buffers whose name starts with PREFIX."
+  (cl-remove-if-not (lambda (b) (string-prefix-p prefix (buffer-name b)))
+                    (buffer-list)))
+
+(defmacro claude-manager-core-test--counting (vars &rest body)
+  "Run BODY counting registry saves, buffer renames and redraws.
+VARS is (SAVES RENAMES REDRAWS), symbols bound to the running counts."
+  (declare (indent 1))
+  (pcase-let ((`(,saves ,renames ,redraws) vars))
+    `(let ((,saves 0) (,renames 0) (,redraws 0)
+           (redraw-fn (lambda (&rest _) (cl-incf ,redraws))))
+       (advice-add 'claude-manager-registry-save :before
+                   (lambda (&rest _) (cl-incf ,saves))
+                   '((name . cm-test-title-save-spy)))
+       (advice-add 'rename-buffer :before
+                   (lambda (&rest _) (cl-incf ,renames))
+                   '((name . cm-test-title-rename-spy)))
+       (add-hook 'claude-manager-redraw-functions redraw-fn)
+       (unwind-protect (progn ,@body)
+         (remove-hook 'claude-manager-redraw-functions redraw-fn)
+         (advice-remove 'rename-buffer 'cm-test-title-rename-spy)
+         (advice-remove 'claude-manager-registry-save 'cm-test-title-save-spy)))))
+
+(defmacro claude-manager-core-test--never-asking (&rest body)
+  "Run BODY failing the test if anything asks the user for input."
+  `(cl-letf (((symbol-function 'read-string)
+              (lambda (&rest a) (ert-fail (format "read-string %S" a))))
+             ((symbol-function 'y-or-n-p)
+              (lambda (&rest a) (ert-fail (format "y-or-n-p %S" a))))
+             ((symbol-function 'yes-or-no-p)
+              (lambda (&rest a) (ert-fail (format "yes-or-no-p %S" a))))
+             ((symbol-function 'completing-read)
+              (lambda (&rest a) (ert-fail (format "completing-read %S" a))))
+             ((symbol-function 'read-from-minibuffer)
+              (lambda (&rest a) (ert-fail (format "read-from-minibuffer %S" a)))))
+     ,@body))
+
+(ert-deftest claude-manager-terminal-title-becomes-the-name-before-the-turn-ends ()
+  "T16: a title emitted while TRABAJANDO is the name at once and in the panel after a flush; no Stop."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-core-test-hook s "user-prompt-submit")
+      (claude-manager-core-test-flush)
+      (should (eq 'working (claude-manager-session-state s)))
+      (claude-manager-core-test--emit s "◑ Lentitud del CI en synapse")
+      (should (equal "Lentitud del CI en synapse" (claude-manager-session-title s)))
+      (should (equal "Lentitud del CI en synapse"
+                     (claude-manager-naming-effective-name s)))
+      (claude-manager-core-test-flush)
+      (should (equal "Lentitud del CI en synapse"
+                     (nth 1 (claude-manager-core-test-row id))))
+      (should (equal "TRABAJANDO" (nth 0 (claude-manager-core-test-row id))))
+      (should (eq 'working (claude-manager-session-state s))))))
+
+(ert-deftest claude-manager-terminal-title-is-saved-in-the-registry ()
+  "T17: after a flush the saved entry carries the cleaned title."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-core-test--emit s "✳ Lentitud del CI en synapse")
+      (claude-manager-core-test-flush)
+      (should (equal "Lentitud del CI en synapse"
+                     (plist-get (claude-manager-core-test-saved-entry id) :title))))))
+
+(ert-deftest claude-manager-spinner-marks-cost-no-save-no-rename-and-no-redraw ()
+  "T18: only the mark changes: nothing is written, renamed or redrawn, and the registry was written once overall."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-core-test-flush)
+      (claude-manager-core-test--counting (saves renames redraws)
+        (claude-manager-core-test--emit s "◑ Lentitud del CI en synapse")
+        (claude-manager-core-test-flush)
+        (should (= 1 saves))
+        (let ((renames-after-first renames) (redraws-after-first redraws))
+          (should (>= redraws-after-first 1))
+          (dolist (title '("◐ Lentitud del CI en synapse" "✳ Lentitud del CI en synapse"
+                           "◑ Lentitud del CI en synapse" "◒ Lentitud del CI en synapse"
+                           "✳ Lentitud del CI en synapse"))
+            (claude-manager-core-test--emit s title))
+          (claude-manager-core-test-flush)
+          (should (= 1 saves))
+          (should (= renames-after-first renames))
+          (should (= redraws-after-first redraws))))
+      (should (equal "Lentitud del CI en synapse" (claude-manager-session-title s)))
+      (should (equal "*claude-manager:proj* Lentitud del CI en synapse"
+                     (claude-manager-core-test--bufname s)))
+      (should (equal "Lentitud del CI en synapse"
+                     (nth 1 (claude-manager-core-test-row id)))))))
+
+(ert-deftest claude-manager-a-new-terminal-title-never-writes-the-registry-inside-the-handler ()
+  "T19: the registry is written by a timer, not while the title is delivered."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (before (claude-manager-core-test-file-signature)))
+      (should before)
+      (claude-manager-core-test-flush)
+      (claude-manager-core-test--counting (saves _renames _redraws)
+        (claude-manager-core-test--emit s "✳ Fix parser")
+        (should (= 0 saves))
+        (should (equal before (claude-manager-core-test-file-signature)))
+        (should (equal "Fix parser" (claude-manager-session-title s)))
+        (claude-manager-core-test-flush)
+        (should (= 1 saves)))
+      (should-not (equal before (claude-manager-core-test-file-signature))))))
+
+(ert-deftest claude-manager-an-empty-terminal-title-keeps-the-previous-name ()
+  "T20: empty, mark-only and mark-with-space titles change nothing: no save, no rename."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-core-test--emit s "✳ Fix parser")
+      (claude-manager-core-test-flush)
+      (claude-manager-core-test--counting (saves renames _redraws)
+        (dolist (title '("" "✳ " "✳" "   "))
+          (claude-manager-core-test--emit s title))
+        (claude-manager-core-test-flush)
+        (should (= 0 saves))
+        (should (= 0 renames)))
+      (should (equal "Fix parser" (claude-manager-session-title s)))
+      (should (equal "Fix parser" (claude-manager-naming-effective-name s)))
+      (should (equal "*claude-manager:proj* Fix parser"
+                     (claude-manager-core-test--bufname s)))
+      (should (equal "Fix parser" (nth 1 (claude-manager-core-test-row id)))))))
+
+(ert-deftest claude-manager-a-terminal-title-never-replaces-the-manual-name-but-is-kept ()
+  "T21: with a manual name, name, row and buffer stay; the title is stored and saved."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-rename id "diseño-estados")
+      (claude-manager-core-test--emit s "✳ Fix parser")
+      (claude-manager-core-test--emit s "✳ Otro")
+      (claude-manager-core-test-flush)
+      (should (equal "diseño-estados" (claude-manager-naming-effective-name s)))
+      (should (equal "diseño-estados" (nth 1 (claude-manager-core-test-row id))))
+      (should (equal "*claude-manager:proj* diseño-estados"
+                     (claude-manager-core-test--bufname s)))
+      (should (equal "Otro" (claude-manager-session-title s)))
+      (should (equal "Otro" (plist-get (claude-manager-core-test-saved-entry id) :title)))
+      (should (equal "diseño-estados"
+                     (plist-get (claude-manager-core-test-saved-entry id) :name))))))
+
+(ert-deftest claude-manager-clearing-the-manual-name-falls-back-to-the-title-that-arrived-from-the-terminal ()
+  "T23: a title that came while a manual name was set shows once the name is cleared."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-rename id "diseño-estados")
+      (claude-manager-core-test--emit s "✳ Fix parser")
+      (claude-manager-rename id "")
+      (claude-manager-core-test-flush)
+      (should (equal "Fix parser" (claude-manager-naming-effective-name s)))
+      (should (equal "Fix parser" (nth 1 (claude-manager-core-test-row id))))
+      (should (equal "*claude-manager:proj* Fix parser"
+                     (claude-manager-core-test--bufname s))))))
+
+(ert-deftest claude-manager-clearing-the-manual-name-falls-back-to-the-title-that-arrived-from-the-transcript ()
+  "T24: the same through a Stop transcript read while the manual name was set."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-rename id "diseño-estados")
+      (claude-manager-core-test--stop s claude-manager-core-test-transcript)
+      (claude-manager-rename id "")
+      (should (equal "Unico titulo" (claude-manager-naming-effective-name s)))
+      (should (equal "*claude-manager:proj* Unico titulo"
+                     (claude-manager-core-test--bufname s))))))
+
+(ert-deftest claude-manager-the-buffer-follows-the-manual-name-and-then-the-title ()
+  "T25: rename sets the buffer name, clearing it returns to the title; same buffer, same process."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "cv-maker"))
+           (id (claude-manager-session-id s))
+           (buf (claude-manager-host-buffer (claude-manager-session-handle s))))
+      (claude-manager-core-test--emit s "✳ Fix parser")
+      (should (equal "*claude-manager:cv-maker* Fix parser" (buffer-name buf)))
+      (claude-manager-rename id "diseño-estados")
+      (should (equal "*claude-manager:cv-maker* diseño-estados" (buffer-name buf)))
+      (claude-manager-rename id "")
+      (should (equal "*claude-manager:cv-maker* Fix parser" (buffer-name buf)))
+      (should (eq buf (claude-manager-host-buffer (claude-manager-session-handle s))))
+      (should (claude-manager-host-live-p (claude-manager-session-handle s)))
+      (should (process-live-p (get-buffer-process buf))))))
+
+(ert-deftest claude-manager-the-buffer-follows-the-title-the-terminal-reports ()
+  "T26: the title of the terminal renames the buffer, which stays the same live one."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (buf (claude-manager-host-buffer (claude-manager-session-handle s))))
+      (claude-manager-core-test--emit s "✳ Fix parser")
+      (should (equal "*claude-manager:proj* Fix parser"
+                     (claude-manager-core-test--bufname s)))
+      (should (eq buf (claude-manager-host-buffer (claude-manager-session-handle s))))
+      (should (claude-manager-host-live-p (claude-manager-session-handle s))))))
+
+(ert-deftest claude-manager-two-sessions-with-the-same-title-get-distinct-buffers-without-asking ()
+  "T28: both names start with the same prefix, differ, and nothing is asked."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-core-test--never-asking
+     (let* ((a (claude-manager-core-test-create "proj"))
+            (b (claude-manager-core-test-create "proj")))
+       (claude-manager-core-test--emit a "✳ Fix parser")
+       (claude-manager-core-test--emit b "✳ Fix parser")
+       (let ((name-a (claude-manager-core-test--bufname a))
+             (name-b (claude-manager-core-test--bufname b)))
+         (should (equal "*claude-manager:proj* Fix parser" name-a))
+         (should (string-prefix-p "*claude-manager:proj* Fix parser" name-b))
+         (should-not (equal name-a name-b))
+         ;; Repeating the title and syncing again does not move the name.
+         (claude-manager-core-test--emit b "◑ Fix parser")
+         (claude-manager-rename (claude-manager-session-id b) "")
+         (claude-manager-core-test-flush)
+         (should (equal name-b (claude-manager-core-test--bufname b)))
+         (should (equal name-a (claude-manager-core-test--bufname a))))))))
+
+(ert-deftest claude-manager-an-unrelated-buffer-with-the-wanted-name-is-left-alone ()
+  "T29: a plain buffer already called like the session wants keeps its name, text and mode."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (plain (generate-new-buffer "*claude-manager:proj* Fix parser")))
+      (unwind-protect
+          (progn
+            (with-current-buffer plain
+              (text-mode)
+              (insert "mis notas"))
+            (claude-manager-core-test--emit s "✳ Fix parser")
+            (should (buffer-live-p plain))
+            (should (equal "*claude-manager:proj* Fix parser" (buffer-name plain)))
+            (with-current-buffer plain
+              (should (eq 'text-mode major-mode))
+              (should (equal "mis notas" (buffer-string))))
+            (let ((name (claude-manager-core-test--bufname s)))
+              (should (string-prefix-p "*claude-manager:proj* Fix parser" name))
+              (should-not (equal "*claude-manager:proj* Fix parser" name))))
+        (kill-buffer plain)))))
+
+(ert-deftest claude-manager-a-buffer-the-user-renamed-is-named-after-the-session-at-the-next-change ()
+  "T30: the next new title renames it again, whatever the user called it."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (buf (claude-manager-host-buffer (claude-manager-session-handle s))))
+      (claude-manager-core-test--emit s "✳ Fix parser")
+      (with-current-buffer buf (rename-buffer "mine"))
+      (claude-manager-core-test--emit s "✳ Otro tema")
+      (should (equal "*claude-manager:proj* Otro tema" (buffer-name buf)))
+      (with-current-buffer buf (rename-buffer "mine"))
+      (claude-manager-rename (claude-manager-session-id s) "manual")
+      (should (equal "*claude-manager:proj* manual" (buffer-name buf))))))
+
+(ert-deftest claude-manager-repeating-the-same-title-leaves-a-buffer-the-user-renamed ()
+  "T30: with no change of name there is no rename, so the user's name stays."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (buf (claude-manager-host-buffer (claude-manager-session-handle s))))
+      (claude-manager-core-test--emit s "✳ Fix parser")
+      (with-current-buffer buf (rename-buffer "mine"))
+      (claude-manager-core-test--emit s "◑ Fix parser")
+      (claude-manager-core-test--emit s "✳ Fix parser")
+      (claude-manager-core-test-flush)
+      (should (equal "mine" (buffer-name buf))))))
+
+(ert-deftest claude-manager-rename-with-a-long-multiline-name-gives-a-one-line-limited-buffer-name ()
+  "T31: newlines never reach the buffer name and it stays within the limit."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (name (concat "uno\ndos\n" (make-string 80 ?x)))
+           (prefix "*claude-manager:proj* "))
+      (claude-manager-rename (claude-manager-session-id s) name)
+      (let ((buffer-name (claude-manager-core-test--bufname s)))
+        (should (string-prefix-p prefix buffer-name))
+        (should-not (string-match-p "[\n\r]" buffer-name))
+        (should (<= (length buffer-name) (+ (length prefix) 60)))
+        (should (string-prefix-p (concat prefix "uno dos ") buffer-name))))))
+
+(ert-deftest claude-manager-resuming-names-the-buffer-after-the-stored-title-at-once ()
+  "T32: before any new title, the resumed buffer already carries the stored one."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let* ((dir (claude-manager-core-test-mkdir "proj"))
+           (id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"))
+      (claude-manager-registry-save
+       (list (make-claude-manager-session
+              :id id :claude-session-id "c1aude00-0000-4000-8000-000000000002"
+              :dir dir :title "Fix parser" :tags '("proj") :created 5.0
+              :state 'idle)))
+      (claude-manager-startup)
+      (claude-manager-test-await (claude-manager-resume id))
+      (let ((s (claude-manager-session-get id)))
+        (should (equal "*claude-manager:proj* Fix parser"
+                       (claude-manager-core-test--bufname s)))))))
+
+(ert-deftest claude-manager-resuming-with-a-manual-name-names-the-buffer-after-it ()
+  "T33: the manual name wins over the stored title for the resumed buffer."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let* ((dir (claude-manager-core-test-mkdir "proj"))
+           (id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"))
+      (claude-manager-registry-save
+       (list (make-claude-manager-session
+              :id id :claude-session-id "c1aude00-0000-4000-8000-000000000002"
+              :dir dir :name "diseño-estados" :title "Fix parser"
+              :tags '("proj") :created 5.0 :state 'idle)))
+      (claude-manager-startup)
+      (claude-manager-test-await (claude-manager-resume id))
+      (should (equal "*claude-manager:proj* diseño-estados"
+                     (claude-manager-core-test--bufname
+                      (claude-manager-session-get id)))))))
+
+(ert-deftest claude-manager-a-new-session-without-a-name-has-the-bare-buffer-name ()
+  "T34: *claude-manager:proj*, with no trailing space."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let ((s (claude-manager-core-test-create "proj")))
+      (should (equal "*claude-manager:proj*" (claude-manager-core-test--bufname s))))))
+
+(ert-deftest claude-manager-a-late-title-for-a-forgotten-session-is-dropped ()
+  "T38: after kill and forget, a title from the old handle changes and creates nothing."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (handle (claude-manager-session-handle s)))
+      (claude-manager-core-test-die s)
+      (claude-manager-forget id)
+      (claude-manager-core-test-flush)
+      (claude-manager-core-test--counting (saves renames _redraws)
+        (claude-manager-host-fake-emit-title handle "✳ Fix parser")
+        (claude-manager-core-test-flush)
+        (should (= 0 saves))
+        (should (= 0 renames)))
+      (should-not (claude-manager-session-title s))
+      (should-not (claude-manager-session-get id))
+      (should-not (claude-manager-core-test--session-buffers "*claude-manager:proj*")))))
+
+(ert-deftest claude-manager-a-late-title-for-a-dead-session-changes-nothing ()
+  "T39: a dead (still listed) session ignores a title from its old handle."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (handle (claude-manager-session-handle s)))
+      (claude-manager-core-test-die s)
+      (claude-manager-core-test-flush)
+      (claude-manager-core-test--counting (saves renames _redraws)
+        (claude-manager-host-fake-emit-title handle "✳ Fix parser")
+        (claude-manager-core-test-flush)
+        (should (= 0 saves))
+        (should (= 0 renames)))
+      (should-not (claude-manager-session-title s))
+      (should (equal "proj" (claude-manager-naming-effective-name s)))
+      (should-not (plist-get (claude-manager-core-test-saved-entry id) :title))
+      (should-not (claude-manager-core-test--session-buffers "*claude-manager:proj*")))))
+
+(ert-deftest claude-manager-a-title-from-the-handle-of-an-earlier-run-is-ignored-after-resume ()
+  "T40: after resume only the new handle's titles apply."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (old (claude-manager-session-handle s)))
+      (claude-manager-core-test--emit s "✳ Uno")
+      (claude-manager-core-test-die s)
+      (claude-manager-test-await (claude-manager-resume id))
+      (should-not (eq old (claude-manager-session-handle s)))
+      (claude-manager-host-fake-emit-title old "✳ Viejo")
+      (claude-manager-core-test-flush)
+      (should (equal "Uno" (claude-manager-session-title s)))
+      (should (equal "*claude-manager:proj* Uno" (claude-manager-core-test--bufname s)))
+      (claude-manager-core-test--emit s "✳ Nuevo")
+      (should (equal "Nuevo" (claude-manager-session-title s)))
+      (should (equal "*claude-manager:proj* Nuevo" (claude-manager-core-test--bufname s))))))
+
+(ert-deftest claude-manager-a-title-after-the-user-killed-the-terminal-buffer-signals-nothing-and-creates-no-buffer ()
+  "T41: with the buffer killed, a title right away and another once dead do no harm."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (buf (claude-manager-host-buffer (claude-manager-session-handle s))))
+      (kill-buffer buf)
+      (claude-manager-core-test--emit s "✳ Fix parser")
+      (should (claude-manager-core-test-wait-state s 'dead))
+      (claude-manager-core-test--emit s "✳ Otro")
+      (claude-manager-core-test-flush)
+      (should-not (claude-manager-core-test--session-buffers "*claude-manager:proj*"))
+      (should-not (buffer-live-p buf)))))
+
+(ert-deftest claude-manager-renaming-a-dead-session-saves-the-name-and-creates-no-buffer ()
+  "T42: there is no buffer to rename: no error, no new buffer, and the name is kept."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-core-test-die s)
+      (claude-manager-rename id "diseño-estados")
+      (claude-manager-core-test-flush)
+      (should (equal "diseño-estados"
+                     (plist-get (claude-manager-core-test-saved-entry id) :name)))
+      (should (equal "diseño-estados" (claude-manager-naming-effective-name s)))
+      (should-not (claude-manager-core-test--session-buffers "*claude-manager:proj*")))))
 
 ;;; claude-manager-core-test.el ends here
