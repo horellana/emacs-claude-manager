@@ -1536,7 +1536,7 @@ MESSAGES are the texts shown with `message' meanwhile."
 VARS is (SAVES RENAMES REDRAWS), symbols bound to the running counts."
   (declare (indent 1))
   (pcase-let ((`(,saves ,renames ,redraws) vars))
-    `(let ((,saves 0) (,renames 0) (,redraws 0)
+    `(let* ((,saves 0) (,renames 0) (,redraws 0)
            (redraw-fn (lambda (&rest _) (cl-incf ,redraws))))
        (advice-add 'claude-manager-registry-save :before
                    (lambda (&rest _) (cl-incf ,saves))

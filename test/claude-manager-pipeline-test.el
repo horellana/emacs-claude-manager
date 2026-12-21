@@ -320,6 +320,13 @@
                         (equal "TRABAJANDO"
                                (nth 0 (claude-manager-core-test-row id)))))
                  5))
+        ;; The stub reaches its exit loop only after steps 2-4.
+        (dolist (step '(2 3 4))
+          (claude-manager-pipeline-test--touch (format "go-%d" step))
+          (should (claude-manager-test-wait-until
+                   (lambda () (claude-manager-pipeline-test--exists
+                               (format "done-%d" step)))
+                   10)))
         (claude-manager-pipeline-test--touch "exit")
         (should (claude-manager-core-test-wait-state s 'dead 10))))))
 
