@@ -21,7 +21,7 @@ Emacs SHALL recibir los eventos de las sesiones por un canal propio que solo int
 - **AND** sus eventos llegan al panel aunque el servidor de Emacs no esté arrancado
 
 ### Requirement: Formato de los mensajes
-Cada petición SHALL ser una única línea con un objeto JSON terminada en salto de línea, de 16 KiB como máximo, y una sola por conexión. El objeto MUST tener `v` igual a `1` y `op` igual a `event` o `password`, con exactamente los campos de esa operación. Un mensaje que no cumpla el formato MUST descartarse sin respuesta y sin cambiar ningún estado.
+Cada petición SHALL ser una única línea con un objeto JSON terminada en salto de línea, de 16 KiB (16384 bytes, salto de línea incluido) como máximo, y una sola por conexión. El objeto MUST tener `v` igual a `1` y `op` igual a `event` o `password`, con exactamente los campos de esa operación. Un mensaje que no cumpla el formato MUST descartarse sin respuesta y sin cambiar ningún estado.
 
 #### Scenario: Versión desconocida
 - **WHEN** llega un mensaje de evento por lo demás válido con `v` igual a `2`

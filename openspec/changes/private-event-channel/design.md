@@ -33,8 +33,8 @@ Alternativas: seguir con `server.el` restringiendo funciones (imposible: `server
 Alternativas: sexps (`read` interna símbolos, admite `#1=`, invita a `eval`, difícil de escribir en `sh`); línea ad-hoc con JSON en base64 (validable con una regex, pero dos formatos; el base64 solo existía para el `-eval` de `server.el`).
 
 ### D3. Validación en capas
-1. Tope de 16 KiB antes de parsear y una sola línea por conexión.
-2. `json-parse-string` (`:object-type 'alist`, `:null-object nil`, `:false-object :false`) dentro de `condition-case`.
+1. Tope de 16 KiB (16384 bytes UTF-8, contando el `\n` final) antes de parsear y una sola línea por conexión.
+2. `json-parse-string` (`:object-type 'hash-table`, `:null-object nil`, `:false-object :false`) dentro de `condition-case`. Con tablas hash las claves quedan como cadenas: con `'alist` Emacs 31.1 interna cada clave (medido), y un emisor podría hacer crecer el obarray con claves inventadas.
 3. Sobre estricto: objeto; conjunto de claves exacto por operación; `v` = 1 (entero); `op` ∈ {event, password}.
 4. `event`: `emacs_id` y `session_id` con regex UUID anclada; `hook_event_name` ∈ lista de eventos registrados en `claude-manager-hooks`; opcionales (`notification_type`, `reason`, `transcript_path`, `tool_name`, `agent_id`) cadenas de 4096 caracteres como máximo, de lo contrario se descarta el evento; claves extra ignoradas.
 5. El resultado es el mismo plist que hoy produce `claude-manager-events--parse`, de modo que `claude-manager-events-apply` y lo que sigue no cambian.
@@ -47,7 +47,7 @@ Plazo de 5 s por conexión (timer por conexión, cancelado al cerrar), tope de 3
 Se mantiene la tabla nonce → contraseña con caducidad; la lectura borra la entrada. El orden de lanzamiento no cambia: el script remoto pide la contraseña y desbloquea el llavero antes de ejecutar `claude`, de modo que el nonce visible en `ps` ya está consumido cuando arranca el agente.
 
 ### D6. Socket local
-Directorio `$XDG_RUNTIME_DIR/claude-manager/` o, sin esa variable, `/tmp/claude-manager-<uid>/`. Se crea con modo 0700; si existe, se exige dueño = uid de Emacs y modo sin bits de grupo ni otros, o se niega a lanzar nombrando el directorio. Socket `<16 hex aleatorios>.sock`, `set-file-modes` 0600 tras crearlo. Se abre perezosamente desde la verificación de dependencias de crear/retomar y se cierra (y se borra) en `kill-emacs-hook`. Al abrirlo se borran los `*.sock` del directorio que rechazan la conexión (un intento de conexión no bloqueante por socket, con `:nowait`).
+Directorio `$XDG_RUNTIME_DIR/claude-manager/` o, sin esa variable, `/tmp/claude-manager-<uid>/`. Se crea con modo 0700; si existe, se exige dueño = uid de Emacs y modo sin bits de grupo ni otros, o se niega a lanzar nombrando el directorio. Socket `<16 hex aleatorios>.sock`, `set-file-modes` 0600 tras crearlo. Se abre perezosamente desde la verificación de dependencias de crear/retomar y se cierra (y se borra) en `kill-emacs-hook`. En cada crear/retomar se comprueba que el listener sigue vivo y el archivo del socket existe (p. ej. `/run/user/UID` borrado al cerrar sesión con un Emacs daemon vivo); si no, se cierra lo que quede y se abre un socket nuevo. Al abrirlo se borran los `*.sock` del directorio que rechazan la conexión (un intento de conexión no bloqueante por socket, con `:nowait`).
 
 ### D7. Script de hook con un solo modo
 `claude-manager-hook EMACS-ID SOCKET JQ TIMEOUT NC`: valida el UUID, construye el mensaje con `jq -c --arg id` y lo envía con `timeout 60 nc -U` desacoplado (stdio a `/dev/null`, en segundo plano), saliendo siempre con 0. `base64` y `emacsclient` dejan de ser dependencias, en local y en el remoto: el script de lanzamiento remoto lee la contraseña con `jq -r` en vez de `sed` + `base64 -d`, y el preflight remoto deja de exigir `base64`.
