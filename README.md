@@ -594,9 +594,11 @@ conversación que retoma `R`.
 
 ## Actualizar desde una versión anterior
 
-Sin versión de transición. Las sesiones que sigan corriendo mientras actualizas
-o recargas el paquete usan el script de hooks anterior (`emacsclient`), así que
-dejan de actualizar su estado hasta que las retomes con `R`.
+Sin versión de transición. Las sesiones, locales o remotas, que sigan corriendo
+mientras actualizas o recargas el paquete usan el script de hooks anterior
+(`emacsclient`). Ese script ya no llega a ningún servidor, así que dejan de
+reportar su estado por completo. `R` rechaza una sesión que sigue viva: termínala
+con `k` y luego retómala con `R`.
 
 ## Limitaciones
 
@@ -607,10 +609,9 @@ dejan de actualizar su estado hasta que las retomes con `R`.
   Code (el título de terminal y la entrada `ai-title` del transcript). Es mejor
   esfuerzo: si fallan, se usa el nombre de la carpeta. El título se fija al
   principio de la conversación y no sigue los cambios de tema; usa `r`.
-- Las sesiones lanzadas antes de actualizar no muestran subagentes hasta que se
-  retoman, porque su `--settings` no incluye los eventos `SubagentStart` y
-  `SubagentStop`. Las remotas tampoco muestran la herramienta hasta retomarlas,
-  porque llevan embebido el script de hooks anterior.
+- Las sesiones lanzadas antes de actualizar no reportan estado hasta que se
+  terminan con `k` y se retoman con `R` (ver
+  [Actualizar desde una versión anterior](#actualizar-desde-una-versión-anterior)).
 - Un evento que espera más de 60 s a que un Emacs ocupado lo atienda se pierde.
   El siguiente evento corrige el estado.
 - Dos eventos muy seguidos pueden llegar desordenados, porque cada uno viaja en
