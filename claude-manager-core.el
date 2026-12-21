@@ -240,8 +240,16 @@ Ignored when SESSION is gone or HANDLE is not its current, live process."
                           (claude-manager-session-id session)))
              (eq handle (claude-manager-session-handle session))
              (claude-manager-host-live-p handle))
-    (claude-manager-core--set-title
-     session (claude-manager-naming-clean-title title))))
+    (condition-case err
+        (claude-manager-core--set-title
+         session (claude-manager-naming-clean-title title))
+      (error
+       (display-warning
+        'claude-manager
+        (format "Title update of session %s failed: %s"
+                (claude-manager-session-id session)
+                (error-message-string err))
+        :warning)))))
 
 (defun claude-manager-core--start (session backend dir args)
   "Start SESSION's process with BACKEND in DIR with ARGS and wire its exit.
@@ -1121,7 +1129,8 @@ registered."
     (let ((title (plist-get transcript :title))
           (context (claude-manager-naming-context-percent
                     (plist-get transcript :usage))))
-      (claude-manager-core--set-title session title)
+      (claude-manager-core--set-title
+       session (and (stringp title) (claude-manager-naming-clean-title title)))
       (when (and context
                  (not (equal context (claude-manager-session-context session))))
         (setf (claude-manager-session-context session) context)
