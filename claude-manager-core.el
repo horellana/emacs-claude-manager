@@ -14,7 +14,6 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'server)
 (require 'password-cache)
 (require 'claude-manager-model)
 (require 'claude-manager-host)
@@ -23,6 +22,7 @@
 (require 'claude-manager-naming)
 (require 'claude-manager-registry)
 (require 'claude-manager-hooks)
+(require 'claude-manager-channel)
 (require 'claude-manager-panel)
 (require 'claude-manager-remote)
 
@@ -170,12 +170,6 @@ LABEL names its terminal buffer."
   (let ((name (claude-manager-session-name session)))
     (and (stringp name) (not (string-empty-p name)))))
 
-(defun claude-manager-ensure-server ()
-  "Make sure this Emacs runs a server, saying so when it starts one."
-  (unless (process-live-p server-process)
-    (server-start)
-    (message "Started the Emacs server (servidor) for Claude hooks")))
-
 (defun claude-manager-core--on-exit (session handle)
   "Follow the end of HANDLE, the process of SESSION.
 A remote session whose ssh exited 255 lost its connection; one that exited 3
@@ -276,7 +270,7 @@ Wire its exit; signal `user-error' if it cannot start."
      session (claude-manager-core--backend) (claude-manager-session-dir session)
      (append args (list "--settings"
                         (claude-manager-hooks-settings-json
-                         id (claude-manager-hooks-socket) programs))
+                         id (claude-manager-channel-ensure) programs))
              extra))))
 
 ;;; Operations
@@ -608,18 +602,16 @@ password that PASSWORD (non-nil: one is waiting) is fetched by."
         (t
          (string-join
           (list
-           (format "b=$(printf '%%s\\n' %s | %s 10 %s -U \"$sock\" | sed -n %s)"
-                   (funcall q (format "-eval (claude-manager-remote-password&_\"%s\") "
+           (format "d=$(printf '%%s\\n' %s | %s 10 %s -U \"$sock\" 2>/dev/null | %s -r %s 2>/dev/null)"
+                   (funcall q (format "{\"v\":1,\"op\":\"password\",\"nonce\":\"%s\"}"
                                       nonce))
                    (funcall q (plist-get pre :timeout))
                    (funcall q (plist-get pre :nc))
-                   (funcall q "s|^-print \"\\([A-Za-z0-9+/=]*\\)\".*$|\\1|p"))
-           (format "d=$(printf '%%s' \"$b\" | %s -d 2>/dev/null || printf '%%s' \"$b\" | %s -D)"
-                   (funcall q (plist-get pre :base64))
-                   (funcall q (plist-get pre :base64)))
+                   (funcall q (plist-get pre :jq))
+                   (funcall q ".password // empty"))
            (format "printf '%%s\\n' \"$d\" | nt %s unlock-keychain >/dev/null 2>&1"
                    (funcall q security))
-           "unset b d"
+           "unset d"
            (format "%s auth status </dev/null 2>/dev/null | grep -Eq %s || { echo 'claude-manager: keychain-unlock-failed'; exit 3; }"
                    (funcall q (plist-get pre :claude))
                    (funcall q "\"loggedIn\"[[:space:]]*:[[:space:]]*true")))
@@ -635,7 +627,8 @@ password that PASSWORD (non-nil: one is waiting) is fetched by."
 REMOTE is the plist of `claude-manager-remote--parse', PRE that of the
 preflight, ARGS the arguments of claude before `--settings' and EXTRA those
 after.  PASSWORD, when non-nil, is handed to the remote once, by nonce."
-  (let* ((id (claude-manager-session-id session))
+  (let* ((channel (claude-manager-channel-ensure))
+         (id (claude-manager-session-id session))
          (nonce (claude-manager-core--nonce))
          (socket (format "%s/.cache/claude-manager/%s-%s.sock"
                          (plist-get pre :home) id nonce))
@@ -646,7 +639,6 @@ after.  PASSWORD, when non-nil, is handed to the remote once, by nonce."
                   nonce password))
          (user (plist-get remote :user))
          (port (plist-get remote :port)))
-    (claude-manager-ensure-server)
     (when password
       (claude-manager-remote-register-password nonce password))
     (claude-manager-core--start
@@ -662,7 +654,7 @@ after.  PASSWORD, when non-nil, is handed to the remote once, by nonce."
                    "-o" "ServerAliveCountMax=3"
                    "-o" (format "ConnectTimeout=%d"
                                 claude-manager-core--ssh-connect-timeout)
-                   "-R" (concat socket ":" (claude-manager-hooks-socket)))
+                   "-R" (concat socket ":" channel))
              (and port (list "-p" port))
              (and user (list "-l" user))
              (list (plist-get remote :host) "--"
@@ -922,7 +914,6 @@ error or nil.  Whatever can be detected at once signals a `user-error'."
                      :id id :claude-session-id id :dir dir
                      :tags (claude-manager-naming-tags dir)
                      :state 'idle :changed-at now :created now)))
-      (claude-manager-ensure-server)
       (claude-manager-core--launch session programs (list "--session-id" id))
       (claude-manager-session-register session)
       (claude-manager-core--save)

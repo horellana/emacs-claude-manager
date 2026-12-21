@@ -426,13 +426,6 @@ Return nil for an unknown NONCE, one without password or already collected."
     (remhash nonce claude-manager-remote--passwords)
     (and (stringp password) password)))
 
-(defun claude-manager-remote-password (nonce)
-  "Return the base64 of the UTF-8 password of registered NONCE, once.
-Return nil for an unknown NONCE, one without password or already collected."
-  (let ((password (claude-manager-remote-take-password nonce)))
-    (and password
-         (base64-encode-string (encode-coding-string password 'utf-8) t))))
-
 (defun claude-manager-remote--verify-password (remote password callback)
   "Check in the background that PASSWORD unlocks the keychain of REMOTE.
 Return the process at once.  CALLBACK is called once with (OK), OK non-nil when

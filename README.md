@@ -232,27 +232,27 @@ que explica su valor (por ejemplo, el porcentaje de contexto usado, o que el
 - Emacs 31.1 o superior.
 - `eat` (terminal en la que corre `claude`) y `transient` (menú `?`). No hace
   falta ningún otro paquete de Emacs.
-- `jq`, `emacsclient`, `base64` y `timeout`, que usa el script de hooks.
+- `jq`, `timeout` y `nc` con soporte de sockets Unix (`-U`, por ejemplo
+  `netcat-openbsd`), que usa el script de hooks. Un GNU netcat sin `-U` no
+  sirve. `emacsclient` y `base64` ya no hacen falta.
 - La CLI `claude`, con sesión iniciada con tu propia cuenta. Funciona con la
   suscripción; no hace falta una clave de API.
-- El servidor de Emacs: lo reciben los hooks por `emacsclient`. Si no está
-  activo, se arranca solo al crear la primera sesión y se avisa con un mensaje.
 
 Para sesiones remotas, los requisitos del host remoto están en
 [Sesiones remotas](#sesiones-remotas); `ssh` (`claude-manager-ssh-program`) es
 local.
 
 Antes de crear o retomar una sesión local se comprueba que `claude`, `jq`,
-`emacsclient`, `base64` y `timeout` estén en `exec-path`. Si falta alguno, se
-rechaza la acción con un error que nombra los que faltan y no se lanza nada.
+`timeout` y `nc` (con `-U`) estén en `exec-path`. Si falta alguno, se rechaza la
+acción con un error que nombra los que faltan y no se lanza nada.
 
 ## Instalación
 
 ### Con Guix
 
 Para desarrollo o para probarlo sin instalar nada, el `manifest.scm` del
-repositorio reúne Emacs, `eat`, `transient`, `jq`, `git` y `coreutils` (`base64`,
-`timeout`); `emacsclient` viene con Emacs. También incluye `netcat-openbsd` y `openssh`, que solo usan los tests de
+repositorio reúne Emacs, `eat`, `transient`, `jq`, `git`, `coreutils` (`timeout`) y
+`netcat-openbsd` (`nc -U`). También incluye `openssh`, que solo usan los tests de
 sesiones remotas:
 
 ```sh
@@ -430,14 +430,14 @@ registro se vuelve a leer recién al reiniciar Emacs.
 Con un directorio `/ssh:host:/ruta` en lugar de uno local, `claude` corre en
 ese host por SSH y se ve en una terminal `eat` de tu Emacs. El host remoto no
 necesita Emacs ni `emacsclient`: los eventos de los hooks vuelven por un socket
-Unix que `ssh -R` reenvía hasta el servidor de Emacs local, y solo existe
-mientras vive la sesión. El panel las muestra junto a las locales, con los
+Unix que `ssh -R` reenvía hasta el canal de eventos privado de tu Emacs (ver
+[Seguridad del canal de eventos](#seguridad-del-canal-de-eventos)), y solo existe mientras vive la sesión. El panel las muestra junto a las locales, con los
 mismos estados y el mismo orden.
 
 ### Requisitos del host remoto
 
 - `claude`, con sesión iniciada con tu cuenta en ese host.
-- `jq`, `base64`, `timeout` y `nc` con soporte de sockets Unix (`-U`). Un GNU
+- `jq`, `timeout` y `nc` con soporte de sockets Unix (`-U`). Un GNU
   netcat sin `-U` no sirve; el `nc` de macOS sí.
 - Una shell POSIX (`sh`).
 - Opcionales, para la columna `WT`: `git` 2.31 o superior y `du`. Sin ellos,
@@ -526,10 +526,12 @@ siga activa; mientras tanto la fila muestra `RETOMANDO` y Emacs sigue libre.
 
 ### Seguridad
 
-Mientras vive una sesión remota, el socket reenviado es el socket del servidor
-de este Emacs en el host remoto (directorio 0700, socket 0600). Cualquier
-proceso que corra con tu mismo usuario en ese host puede evaluar Lisp en tu
-Emacs local. Usa solo hosts en cuya cuenta confíes.
+Mientras vive una sesión remota, el socket reenviado con `ssh -R` es el del
+canal de eventos de este Emacs (no el servidor de Emacs, que ya no se usa), en
+`~/.cache/claude-manager` del host remoto. Ese canal solo acepta mensajes JSON de
+una línea y nunca evalúa nada: un proceso del host remoto que lo alcance no
+puede ejecutar código en tu Emacs. Lo que sí puede, igual que en local, es
+enviar eventos falsos (ver [Seguridad del canal de eventos](#seguridad-del-canal-de-eventos)).
 
 ### Configuración de Claude en el remoto
 
@@ -544,18 +546,19 @@ Un `claude` lanzado a mano en el host no aparece en el panel.
 - Sin multi-hop ni métodos distintos de `ssh` (ver arriba).
 - Sin persistencia tras un corte: la sesión remota vive y muere con su conexión
   SSH. No hay `tmux` ni `dtach`; `R` retoma la conversación, no el proceso.
-- El canal de eventos usa el protocolo interno de `server.el` de Emacs
-  (`emacs --server`); un cambio en él dejaría de entregar eventos remotos.
 
 ## Cómo funciona
 
 Al lanzar cada sesión se pasa a `claude` un `--settings` con hooks propios de
 esa sesión. Cada hook ejecuta `bin/claude-manager-hook`, que recorta el
-payload con `jq` y lo envía a este Emacs con `emacsclient --no-wait`, sin
-esperar respuesta. El estado se deduce de esos eventos y de la muerte del
-proceso, no de interpretar el texto de la terminal.
+payload con `jq -c` hasta dejar un mensaje JSON de una línea y lo envía con
+`timeout 60 nc -U SOCKET` al canal de eventos de este Emacs. El envío corre
+desacoplado y no espera respuesta, así que Claude nunca espera a Emacs. El canal
+valida la línea, la encola y el trabajo se difiere con timers, de modo que
+recibir eventos no bloquea Emacs. El estado se deduce de esos eventos y de la
+muerte del proceso, no de interpretar el texto de la terminal.
 
-Las rutas absolutas de `jq`, `emacsclient`, `base64` y `timeout` que Emacs
+Las rutas absolutas de `jq`, `timeout` y `nc` que Emacs
 encontró se pasan al script, que usa exactamente esos binarios aunque el `PATH`
 de Claude sea distinto. Si una de esas rutas desaparece después (por ejemplo,
 con `guix gc` de una ruta que no está en un perfil), esa sesión deja de
@@ -567,6 +570,33 @@ también cuando lo muestras con `C-x b`.
 Tu `~/.claude/settings.json` no se modifica nunca. Como los hooks viajan solo
 en las sesiones lanzadas por el paquete, las sesiones de otras terminales ni
 siquiera llaman a Emacs, y tampoco aparecen en el panel.
+
+### Seguridad del canal de eventos
+
+Los eventos llegan por un socket Unix propio de este Emacs, no por el servidor
+de Emacs (`server.el`), que ya no se arranca ni se necesita:
+
+- El socket vive en `$XDG_RUNTIME_DIR/claude-manager/<16 hex>.sock` (o en
+  `/tmp/claude-manager-<uid>/` si no hay `XDG_RUNTIME_DIR`). El directorio es
+  0700, el socket 0600 y el nombre es aleatorio por instancia de Emacs. Se abre
+  al crear la primera sesión y se cierra al salir de Emacs.
+- Solo acepta mensajes JSON de una línea (versión 1, tope de 16 KiB con el
+  salto de línea) y **nunca evalúa** lo que recibe. Lo que no cumple el formato
+  se descarta en silencio. El `session_id` se valida como UUID antes de
+  guardarlo.
+- La contraseña del llavero de macOS se entrega una sola vez por nonce.
+
+Riesgo aceptado: cualquier proceso de tu mismo usuario, incluido el propio
+agente (ve la ruta del socket en su `--settings`), puede enviar eventos falsos
+de una sesión cuyo identificador conozca. El efecto se limita al estado, el
+orden y el título que muestra el panel; no ejecuta código ni cambia la
+conversación que retoma `R`.
+
+## Actualizar desde una versión anterior
+
+Sin versión de transición. Las sesiones que sigan corriendo mientras actualizas
+o recargas el paquete usan el script de hooks anterior (`emacsclient`), así que
+dejan de actualizar su estado hasta que las retomes con `R`.
 
 ## Limitaciones
 
@@ -584,7 +614,7 @@ siquiera llaman a Emacs, y tampoco aparecen en el panel.
 - Un evento que espera más de 60 s a que un Emacs ocupado lo atienda se pierde.
   El siguiente evento corrige el estado.
 - Dos eventos muy seguidos pueden llegar desordenados, porque cada uno viaja en
-  su propio `emacsclient` desacoplado. Por ejemplo, un `PostToolUse` tardío
+  su propio `nc` desacoplado. Por ejemplo, un `PostToolUse` tardío
   tras `Stop` dejaría la fila en `TRABAJANDO` hasta el siguiente evento.
 - Tras `/clear`, si Emacs muere antes del siguiente prompt, `R` retoma la
   conversación anterior.

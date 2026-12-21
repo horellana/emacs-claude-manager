@@ -53,7 +53,7 @@ Directorio `$XDG_RUNTIME_DIR/claude-manager/` o, sin esa variable, `/tmp/claude-
 `claude-manager-hook EMACS-ID SOCKET JQ TIMEOUT NC`: valida el UUID, construye el mensaje con `jq -c --arg id` y lo envía con `timeout 60 nc -U` desacoplado (stdio a `/dev/null`, en segundo plano), saliendo siempre con 0. `base64` y `emacsclient` dejan de ser dependencias, en local y en el remoto: el script de lanzamiento remoto lee la contraseña con `jq -r` en vez de `sed` + `base64 -d`, y el preflight remoto deja de exigir `base64`.
 
 ### D8. Dependencias locales
-La resolución de programas locales sustituye `emacsclient` y `base64` por `nc` y comprueba `-U` con la misma prueba que el preflight remoto (`nc -h` muestra `-U`). Ruta absoluta pasada al script, sin búsqueda en PATH.
+La resolución de programas locales sustituye `emacsclient` y `base64` por `nc` y comprueba `-U` con la misma prueba que el preflight remoto (`nc -h` muestra `-U`). Ruta absoluta pasada al script, sin búsqueda en PATH. La prueba de `-U` es la única espera síncrona del paquete: se ejecuta una sola vez por binario de `nc` (ruta y fecha de modificación) con un tope de 5 s y su resultado se guarda; la función queda en la lista permitida de la prueba de no bloqueo con su motivo. Alternativas: prueba asíncrona dentro de una operación (cambia el flujo y el momento de los errores de crear en local); prueba al cargar (el primer crear tras arrancar podría negarse).
 
 ### D9. Corte limpio
 Se eliminan `claude-manager-hook-receive`, `claude-manager-remote-password`, `claude-manager-ensure-server`, `claude-manager-hooks-socket` y los modos `emacsclient`/`--nc` del script. Sin alias obsoletos.

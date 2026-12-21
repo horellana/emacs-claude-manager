@@ -16,7 +16,6 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'json)
-(require 'server)
 (require 'claude-manager-test-helper)
 (require 'claude-manager-host-fake)
 (require 'claude-manager-model nil t)
@@ -26,6 +25,7 @@
 (require 'claude-manager-naming nil t)
 (require 'claude-manager-registry nil t)
 (require 'claude-manager-hooks nil t)
+(require 'claude-manager-channel nil t)
 (require 'claude-manager-panel nil t)
 (require 'claude-manager-core nil t)
 
@@ -40,6 +40,7 @@
 (defvar claude-manager-redraw-functions)
 (defvar claude-manager-session-event-functions)
 (defvar claude-manager--registry)
+(defvar claude-manager-channel--state)
 
 ;;; Spy backend: the fake backend that remembers what it was asked to start.
 
@@ -85,8 +86,7 @@
           (delete-directory (claude-manager-host-fake-handle-record-dir h) t)))))
   (dolist (tm (append timer-list timer-idle-list))
     (unless (memq tm timers-before) (cancel-timer tm)))
-  (when (processp server-process)
-    (ignore-errors (delete-process server-process)))
+  (ignore-errors (claude-manager-channel-close))
   (when-let* ((b (get-buffer "*claude-manager*"))) (kill-buffer b)))
 
 (defmacro claude-manager-core-test-with (&rest body)
@@ -109,10 +109,7 @@ Every global the production code may touch is rebound, so tests do not leak."
             (window-selection-change-functions window-selection-change-functions)
             (claude-manager-events--redraw-timer nil)
             (claude-manager-panel--tick-timer nil)
-            (server-socket-dir (claude-manager-test-make-socket-dir))
-            (server-name "cmcore")
-            (server-use-tcp nil)
-            (server-process nil)
+            (claude-manager-channel--state nil)
             (kill-buffer-query-functions nil))
        (unwind-protect
            (save-window-excursion
@@ -146,11 +143,12 @@ Every global the production code may touch is rebound, so tests do not leak."
     d))
 
 (defun claude-manager-core-test-hook (session fixture &optional claude-id)
-  "Send hook FIXTURE for SESSION through the receiver, as the script would."
-  (claude-manager-hook-receive
-   (claude-manager-session-id session)
-   (claude-manager-test-fixture-encoded
-    fixture (or claude-id (claude-manager-session-id session)))))
+  "Deliver hook FIXTURE for SESSION synchronously, as the script's line would.
+CLAUDE-ID defaults to the session's own id and must be a UUID."
+  (claude-manager-test-deliver
+   (claude-manager-test-fixture-line
+    fixture (claude-manager-session-id session)
+    (or claude-id (claude-manager-session-id session)))))
 
 (defun claude-manager-core-test-die (session)
   "Kill SESSION's process and wait until the manager sees it dead."

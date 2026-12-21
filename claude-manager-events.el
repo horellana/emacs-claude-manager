@@ -195,44 +195,6 @@ Unknown sessions and invalid input are dropped.  Never signals; return nil."
         (claude-manager-events-apply session event))))
   nil)
 
-(defun claude-manager-events--parse (base64)
-  "Decode BASE64 into an event plist with the Claude session id, or nil.
-Return nil for anything but a JSON object whose `hook_event_name' and
-`session_id' are strings."
-  (let* ((obj (json-parse-string
-               (decode-coding-string (base64-decode-string base64) 'utf-8)
-               :object-type 'alist))
-         (name (alist-get 'hook_event_name obj))
-         (sid (alist-get 'session_id obj))
-         (type (alist-get 'notification_type obj))
-         (reason (alist-get 'reason obj))
-         (path (alist-get 'transcript_path obj))
-         (tool (alist-get 'tool_name obj))
-         (agent (alist-get 'agent_id obj)))
-    (and (stringp name) (stringp sid)
-         (list :name name :session-id sid
-               :notification-type (and (stringp type) type)
-               :reason (and (stringp reason) reason)
-               :transcript-path (and (stringp path) path)
-               :tool-name (and (stringp tool) tool)
-               :agent-id (and (stringp agent) agent)))))
-
-(defun claude-manager-hook-receive (id base64)
-  "Handle a hook event for the session with Emacs-side ID.
-BASE64 is the base64 of the UTF-8 JSON payload.  Invalid input is
-dropped.  Never signals; always return nil."
-  (ignore-errors
-    (let ((session (and (stringp id) (claude-manager-session-get id)))
-          (event (and (stringp base64) (claude-manager-events--parse base64))))
-      (when (and session event)
-        (unless (equal (claude-manager-session-claude-session-id session)
-                       (plist-get event :session-id))
-          (setf (claude-manager-session-claude-session-id session)
-                (plist-get event :session-id)
-                event (plist-put event :claude-id-changed t)))
-        (claude-manager-events-apply session event))))
-  nil)
-
 (defun claude-manager-events-window-change (&optional _window-or-frame)
   "Mark visited `done' sessions as `idle'.
 For `window-buffer-change-functions' and `window-selection-change-functions'."

@@ -10,6 +10,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'claude-manager-test-helper)
+(require 'claude-manager-channel nil t)
 
 (defun claude-manager-test-isolation--forms (file)
   "All the top-level forms of FILE, read without evaluating them."
@@ -94,6 +95,33 @@ provided by a different file of FILES."
         (should (= 1 (length violations)))
         (should (string-match-p "claude-manager-bar-test\\.el" (car violations)))
         (should (string-match-p "claude-manager-foo-test" (car violations)))))))
+
+(ert-deftest claude-manager-test-env-points-xdg-runtime-dir-at-a-short-temp-dir ()
+  "T116: inside the test env XDG_RUNTIME_DIR is a private short temp dir, seen by children too."
+  (let ((outside (getenv "XDG_RUNTIME_DIR")))
+    (claude-manager-test-with-env
+      (let ((xdg (getenv "XDG_RUNTIME_DIR")))
+        (should (stringp xdg))
+        (should (file-name-absolute-p xdg))
+        (should (file-directory-p xdg))
+        (should-not (equal xdg outside))
+        (should (string-prefix-p (file-name-as-directory claude-manager-test-root)
+                                 (file-name-as-directory xdg)))
+        (should (string-prefix-p "/tmp/" xdg))
+        (should (equal "rwx------" (substring (file-attribute-modes
+                                               (file-attributes xdg))
+                                              1)))
+        ;; Short enough that the channel socket path fits a Unix socket address.
+        (should (< (length (expand-file-name
+                            "claude-manager/0123456789abcdef.sock" xdg))
+                   100))
+        (should (equal (expand-file-name "claude-manager" xdg)
+                       (claude-manager-channel-directory)))
+        (should (equal xdg
+                       (with-temp-buffer
+                         (call-process "sh" nil t nil "-c"
+                                       "printf %s \"$XDG_RUNTIME_DIR\"")
+                         (buffer-string))))))))
 
 (provide 'claude-manager-test-isolation-test)
 ;;; claude-manager-test-isolation-test.el ends here

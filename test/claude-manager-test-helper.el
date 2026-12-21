@@ -220,7 +220,7 @@ Must run inside `claude-manager-test-with-env'; the stub state is in HOME."
 ;; `executable-find' is never stubbed: the test builds real directories of
 ;; symlinks, so the code under test sees a genuinely different `exec-path'.
 
-(defconst claude-manager-test-programs '("claude" "jq" "emacsclient" "base64" "timeout")
+(defconst claude-manager-test-programs '("claude" "jq" "timeout" "nc")
   "The external programs the manager needs, by name.")
 
 (defun claude-manager-test-exec-path-without (hidden)
@@ -247,7 +247,7 @@ except the names in HIDDEN.  Must run inside `claude-manager-test-with-env'."
      ,@body))
 
 (defun claude-manager-test-link-programs (dir &optional names)
-  "Create DIR holding a symlink to each program in NAMES (default: all five).
+  "Create DIR holding a symlink to each program in NAMES (default: all four).
 The targets are what `executable-find' returns now.  Return DIR."
   (make-directory dir t)
   (dolist (name (or names claude-manager-test-programs))
@@ -449,24 +449,6 @@ Return nil."
       (claude-manager-events-receive (plist-get msg :emacs-id)
                                      (plist-get msg :event))))
   nil)
-
-(defun claude-manager-test-encode-payload (payload)
-  "Return the BASE64 argument the hook script would send for PAYLOAD.
-PAYLOAD is a JSON string or an alist with symbol keys."
-  (let* ((alist (if (stringp payload)
-                    (json-parse-string payload :object-type 'alist)
-                  payload))
-         (kept (cl-remove-if-not
-                (lambda (kv) (memq (car kv) claude-manager-test--kept-fields))
-                alist))
-         (json (json-serialize kept)))
-    (base64-encode-string
-     (if (multibyte-string-p json) (encode-coding-string json 'utf-8) json)
-     t)))
-
-(defun claude-manager-test-fixture-encoded (name &optional session-id)
-  "Return the BASE64 payload for fixture NAME."
-  (claude-manager-test-encode-payload (claude-manager-test-fixture name session-id)))
 
 ;;; Synthetic transcripts for the 2 MiB window (add-panel-columns, D5)
 ;;

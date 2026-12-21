@@ -411,9 +411,9 @@ The stub writes its record some tens of ms after it starts."
 (defun claude-manager-remote-core-test-event (session name &optional transcript)
   "Send hook event NAME (a string such as \"Stop\") for SESSION."
   (let ((id (claude-manager-session-id session)))
-    (claude-manager-hook-receive
-     id
-     (claude-manager-test-encode-payload
+    (claude-manager-test-deliver
+     (claude-manager-test-event-line
+      id
       (append (list (cons 'hook_event_name name) (cons 'session_id id))
               (and transcript (list (cons 'transcript_path transcript))))))))
 

@@ -169,7 +169,8 @@
     (setf (claude-manager-channel--inst-listener inst)
           (with-file-modes #o600
             (make-network-process
-             :name "claude-manager-channel" :family 'local :service socket
+             ;; Not `claude-manager-*': that prefix names helper programs.
+             :name "cm-event-channel" :family 'local :service socket
              :server t :noquery t :coding 'binary
              :filter #'claude-manager-channel--filter
              :sentinel #'claude-manager-channel--sentinel

@@ -9,7 +9,6 @@
 
 (require 'json)
 (require 'subr-x)
-(require 'server)
 
 (defconst claude-manager-hooks--events
   '("UserPromptSubmit" "PreToolUse" "PostToolUse" "PostToolUseFailure"
@@ -25,16 +24,36 @@
                      (or load-file-name buffer-file-name default-directory)))
   "Absolute path of the hook script.")
 
-(defun claude-manager-hooks-socket ()
-  "Return the socket path of this Emacs's server."
-  (expand-file-name server-name server-socket-dir))
+(defvar claude-manager-hooks--nc-cache nil
+  "Alist ((NC . MTIME) . UNIX-P) of the `nc -h' probes already made.")
+
+(defun claude-manager-hooks--nc-unix-p (nc timeout)
+  "Return non-nil if the program NC mentions `-U' (Unix sockets) in `-h'.
+This is the package's only synchronous wait (design D8): create and resume
+must refuse an unusable `nc' before launching anything.  It is made at most
+once per binary (path and modification time, yes or no) and capped at 5 s by
+the program TIMEOUT."
+  (let* ((key (cons nc (file-attribute-modification-time
+                        (file-attributes nc))))
+         (hit (assoc key claude-manager-hooks--nc-cache)))
+    (if hit
+        (cdr hit)
+      (let ((unix-p (with-temp-buffer
+                      (ignore-errors
+                        (call-process timeout nil t nil "5" "sh" "-c"
+                                      "exec \"$0\" -h 2>&1" nc))
+                      (goto-char (point-min))
+                      (and (re-search-forward "-U\\_>" nil t) t))))
+        (push (cons key unix-p) claude-manager-hooks--nc-cache)
+        unix-p))))
 
 (defun claude-manager-hooks-programs ()
   "Return a plist of the absolute paths of the programs the manager needs.
-Keys are `:claude', `:jq', `:emacsclient', `:base64' and `:timeout'; they are
-looked up on every call.  Signal one `user-error' naming every missing one."
+Keys are `:claude', `:jq', `:timeout' and `:nc'; they are looked up on every
+call.  Signal one `user-error' naming every missing one, or naming `nc' when it
+cannot connect to Unix sockets (its `-h' does not mention `-U')."
   (let (programs missing)
-    (dolist (name '("claude" "jq" "emacsclient" "base64" "timeout"))
+    (dolist (name '("claude" "jq" "timeout" "nc"))
       (let ((path (executable-find name)))
         (if path
             (setq programs (append programs
@@ -43,19 +62,22 @@ looked up on every call.  Signal one `user-error' naming every missing one."
     (when missing
       (user-error "Programs not found in exec-path: %s"
                   (string-join (nreverse missing) ", ")))
+    (unless (claude-manager-hooks--nc-unix-p (plist-get programs :nc)
+                                           (plist-get programs :timeout))
+      (user-error "The program nc (%s) does not support Unix sockets (-U); install netcat-openbsd"
+                  (plist-get programs :nc)))
     programs))
 
 (defun claude-manager-hooks-settings-json (emacs-id socket programs)
   "Return the `--settings' JSON for session EMACS-ID reporting to SOCKET.
 PROGRAMS is a plist as returned by `claude-manager-hooks-programs'; the hook
-script receives the paths of jq, emacsclient, base64 and timeout from it."
+script receives the paths of jq, timeout and nc from it."
   (claude-manager-hooks-settings-for-command
    (mapconcat #'shell-quote-argument
               (list claude-manager-hooks-script emacs-id socket
                     (plist-get programs :jq)
-                    (plist-get programs :emacsclient)
-                    (plist-get programs :base64)
-                    (plist-get programs :timeout))
+                    (plist-get programs :timeout)
+                    (plist-get programs :nc))
               " ")))
 
 (defun claude-manager-hooks-settings-for-command (command)
