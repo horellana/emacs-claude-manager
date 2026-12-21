@@ -170,10 +170,79 @@
       (should (file-exists-p stale))
       (should-error (claude-manager-channel-test-connect stale))
       (let ((socket (claude-manager-channel-ensure)))
-        (should-not (file-exists-p stale))
+        ;; The sweep probes without blocking, so the deletion may come later.
+        (should (claude-manager-test-wait-until
+                 (lambda () (not (file-exists-p stale))) 3))
         (should (file-exists-p socket))
         (should (equal (list (file-name-nondirectory socket))
-                       (claude-manager-channel-test-socket-files dir)))))))
+                       (claude-manager-channel-test-socket-files dir)))
+        ;; No probe is left behind: every claude-manager- process still alive
+        ;; belongs to the channel's own socket.
+        (should (claude-manager-test-wait-until
+                 (lambda ()
+                   (cl-every
+                    (lambda (p)
+                      (or (not (string-prefix-p "claude-manager-" (process-name p)))
+                          (equal socket (process-contact p :service))))
+                    (cl-remove-if-not #'process-live-p (process-list))))
+                 3))))))
+
+(ert-deftest claude-manager-channel-ensure-returns-promptly-and-keeps-a-socket-that-accepts-nothing ()
+  "D6: a listener with a full backlog must not freeze `ensure' (no timeout, no blocking connect) and its socket is not deleted."
+  :tags '(:integration)
+  (claude-manager-channel-test-with-channel
+    (let* ((dir (claude-manager-channel-test--private-dir))
+           (full (expand-file-name "feedfacefeedface.sock" dir))
+           ;; A listener in another Emacs, backlog 1, that never accepts: it spins
+           ;; without ever reading process output.
+           (listener (make-process
+                      :name "cm-test-deaf-listener" :noquery t
+                      :connection-type 'pipe
+                      :command (list "timeout" "40"
+                                     (expand-file-name invocation-name
+                                                       invocation-directory)
+                                     "-Q" "--batch" "--eval"
+                                     (format "(progn (make-network-process :name \"l\" :family 'local :service %S :server 1 :noquery t) (let ((i 0)) (while t (setq i (1+ i)))))" full)))))
+      (unwind-protect
+          (progn
+            (should (claude-manager-test-wait-until
+                     (lambda () (file-exists-p full)) 10))
+            ;; Fill the queue: two connections wait unaccepted.
+            (claude-manager-channel-test-connect full)
+            (claude-manager-channel-test-connect full)
+            ;; Precondition: one more connection can no longer be made at once.
+            (let ((probe (make-network-process
+                          :name "cm-test-precondition" :family 'local
+                          :service full :nowait t :noquery t
+                          :sentinel #'ignore)))
+              (claude-manager-channel-test-pump 0.3)
+              (should-not (eq 'open (process-status probe)))
+              (delete-process probe))
+            ;; `ensure' in a child Emacs under a hard timeout: a blocking
+            ;; sweep never returns and the child is killed (status 124).
+            (let* ((forms (format "(progn (require 'claude-manager-channel)
+                                    (let ((t0 (float-time)))
+                                      (claude-manager-channel-ensure)
+                                      (message \"ELAPSED: %%.3f\" (- (float-time) t0)))
+                                    (let ((end (+ (float-time) 1.0)))
+                                      (while (< (float-time) end) (accept-process-output nil 0.05)))
+                                    (message \"KEPT: %%S\" (file-exists-p %S))
+                                    (claude-manager-channel-close))" full))
+                   (cmd (copy-sequence
+                         (claude-manager-channel-test--child-command forms)))
+                   (_ (setcar (cdr cmd) "15"))
+                   (res (with-temp-buffer
+                          (let ((status (apply #'call-process (car cmd) nil t nil
+                                               (cdr cmd))))
+                            (cons status (buffer-string)))))
+                   (elapsed (claude-manager-channel-test-child-field
+                             (cdr res) "ELAPSED:"))
+                   (kept (claude-manager-channel-test-child-field
+                          (cdr res) "KEPT:")))
+              (unless elapsed (ert-fail (list "ensure never returned" res)))
+              (should (< (string-to-number elapsed) 1.0))
+              (should (equal "t" kept))))
+        (when (process-live-p listener) (delete-process listener))))))
 
 (ert-deftest claude-manager-channel-ensure-keeps-a-live-socket-of-another-instance-and-non-socket-files ()
   "T38."
@@ -188,6 +257,8 @@
       (claude-manager-channel-test-with-instance
         (let ((mine (claude-manager-channel-ensure)))
           (should-not (equal other mine))
+          ;; Let any asynchronous probe of the sweep finish before looking.
+          (claude-manager-test-settle 0.5)
           (should (file-exists-p other))
           (should (file-exists-p note))
           (should (file-exists-p fake))

@@ -38,14 +38,20 @@ the program TIMEOUT."
          (hit (assoc key claude-manager-hooks--nc-cache)))
     (if hit
         (cdr hit)
-      (let ((unix-p (with-temp-buffer
-                      (ignore-errors
-                        (call-process timeout nil t nil "5" "sh" "-c"
-                                      "exec \"$0\" -h 2>&1" nc))
-                      (goto-char (point-min))
-                      (and (re-search-forward "-U\\_>" nil t) t))))
-        (push (cons key unix-p) claude-manager-hooks--nc-cache)
-        unix-p))))
+      (with-temp-buffer
+        (let* ((status (condition-case nil
+                           (call-process timeout nil t nil "5" "sh" "-c"
+                                         "exec \"$0\" -h 2>&1" nc)
+                         (error nil)))
+               (unix-p (progn (goto-char (point-min))
+                              (and (re-search-forward "-U\\_>" nil t) t))))
+          ;; Only a definite answer is kept: the probe ran, did not time out
+          ;; (124) and either exited 0 or printed its help (OpenBSD nc exits
+          ;; non-zero then).  A failure without output is asked again.
+          (when (and (integerp status) (/= status 124)
+                     (or (eql status 0) (> (buffer-size) 0)))
+            (push (cons key unix-p) claude-manager-hooks--nc-cache))
+          unix-p)))))
 
 (defun claude-manager-hooks-programs ()
   "Return a plist of the absolute paths of the programs the manager needs.

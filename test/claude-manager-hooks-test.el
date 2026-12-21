@@ -230,6 +230,40 @@
         (should (= 3 (claude-manager-hooks-test--runs counter)))
         (ignore nc-b)))))
 
+(ert-deftest claude-manager-hooks-programs-does-not-cache-a-failed-nc-probe ()
+  "D8: only a definite answer (normal exit) is cached; a failing probe refuses and the next call probes again."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let* ((claude-manager-hooks--nc-cache nil)
+           (counter (expand-file-name "runs" claude-manager-test-root))
+           (dir (expand-file-name "nc-flaky" claude-manager-test-root))
+           (nc (expand-file-name "nc" dir))
+           (exec-path (cons dir exec-path)))
+      (make-directory dir t)
+      ;; Fails transiently: exits non-zero without any output.
+      (with-temp-file nc
+        (insert "#!/bin/sh\necho run >> " (shell-quote-argument counter)
+                "\nexit 3\n"))
+      (set-file-modes nc #o755)
+      (let ((err (should-error (claude-manager-hooks-programs)
+                               :type 'user-error)))
+        (should (claude-manager-hooks-test--mentions-p
+                 (error-message-string err) "nc")))
+      (should (= 1 (claude-manager-hooks-test--runs counter)))
+      ;; The same binary, now healthy (same path; keep the mtime to prove the
+      ;; failure was not cached under it).
+      (let ((mtime (file-attribute-modification-time (file-attributes nc))))
+        (with-temp-file nc
+          (insert "#!/bin/sh\necho run >> " (shell-quote-argument counter)
+                  "\necho 'usage: nc [-U] [-h]'\n"))
+        (set-file-modes nc #o755)
+        (set-file-times nc mtime))
+      (should (equal nc (plist-get (claude-manager-hooks-programs) :nc)))
+      (should (= 2 (claude-manager-hooks-test--runs counter)))
+      ;; The definite answer is now cached.
+      (claude-manager-hooks-programs)
+      (should (= 2 (claude-manager-hooks-test--runs counter))))))
+
 (ert-deftest claude-manager-removed-server-entry-points-are-gone ()
   "T117: the server.el based entry points no longer exist."
   (dolist (sym '(claude-manager-hook-receive claude-manager-remote-password

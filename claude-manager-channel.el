@@ -145,15 +145,46 @@
   (let ((modes (file-attribute-modes (file-attributes path))))
     (and modes (eq ?s (aref modes 0)))))
 
+(defconst claude-manager-channel--probe-lifetime 3
+  "Seconds a sweep probe may stay pending before it is closed.")
+
+(defun claude-manager-channel--probe (file)
+  "Probe the socket FILE without waiting; delete it only if it refuses.
+Any other outcome keeps the file: an accepted connection, a full backlog
+\(EAGAIN) or an error we do not know.  The probe is closed as soon as it has
+an outcome, or after `claude-manager-channel--probe-lifetime' seconds."
+  (let ((timer nil))
+    (cl-labels
+        ((settle (proc)
+           ;; A failed connect keeps its error in the exit status; a refusal
+           ;; is the only outcome that deletes the file.
+           (unless (eq (process-status proc) 'connect)
+             (claude-manager-cancel-timer timer)
+             (when (and (eq (process-status proc) 'failed)
+                        (member "Connection refused"
+                                (ensure-list (process-exit-status proc)))
+                        (not (equal file (claude-manager-channel-socket))))
+               (ignore-errors (delete-file file)))
+             (when (process-live-p proc) (delete-process proc))
+             t)))
+      (condition-case nil
+          (let ((probe (make-network-process
+                        :name "cm-channel-probe" :family 'local :service file
+                        :nowait t :noquery t
+                        :sentinel (lambda (proc _event) (settle proc)))))
+            (unless (settle probe)
+              (setq timer (claude-manager-run-at
+                           claude-manager-channel--probe-lifetime
+                           (lambda () (when (process-live-p probe)
+                                        (delete-process probe)))))))
+        (error nil)))))
+
 (defun claude-manager-channel--sweep (dir)
-  "Delete the socket files of DIR that refuse connections."
+  "Probe the socket files of DIR and delete those that refuse connections.
+Return at once: the probes finish later, from their sentinels."
   (dolist (file (directory-files dir t "\\`[0-9a-f]\\{16\\}\\.sock\\'"))
     (when (claude-manager-channel--socket-p file)
-      (condition-case nil
-          (delete-process
-           (make-network-process :name "claude-manager-channel-probe"
-                                 :family 'local :service file :noquery t))
-        (error (ignore-errors (delete-file file)))))))
+      (claude-manager-channel--probe file))))
 
 (defun claude-manager-channel--random-name ()
   "Return a random socket file name."
