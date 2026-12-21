@@ -19,8 +19,12 @@
 
 ## 4. Verificación integrada
 
-- [ ] 4.1 Regenerar las capturas con `docs/screenshots/render.el` bajo Xvfb y añadir una de `C-x b` o ibuffer con varias sesiones con título. Se verifica con las imágenes nuevas en `docs/screenshots/`.
-- [ ] 4.2 Prueba manual en el Emacs del usuario con una sesión local y una remota en `mac`: el buffer pasa a `*claude-manager:<lugar>* <título>` en cuanto Claude emite el título, no cambia mientras gira el spinner, `r` lo cambia y vaciar `r` lo devuelve al título. Se verifica anotando el resultado en esta tarea.
+- [x] 4.1 Regenerar las capturas con `docs/screenshots/render.el` bajo Xvfb y añadir una de `C-x b` o ibuffer con varias sesiones con título. Se verifica con las imágenes nuevas en `docs/screenshots/`.
+- [x] 4.2 Prueba manual en el Emacs del usuario con una sesión local y una remota en `mac`: el buffer pasa a `*claude-manager:<lugar>* <título>` en cuanto Claude emite el título, no cambia mientras gira el spinner, `r` lo cambia y vaciar `r` lo devuelve al título. Se verifica anotando el resultado en esta tarea.
+  - Resultado (2026-12-21, Claude Code 2.1.347 local y 2.1.353 en `mac`, daemon aparte con registry propio):
+    - Local (`emacs-claude-manager`): el buffer pasó a `*claude-manager:emacs-claude-manager* Saludo en español` menos de 1 s después del prompt; 6 títulos recibidos (spinner `◐`/`◑`/`✳`) y solo 2 renombres, un guardado por título distinto. `r prueba-manual` renombró el buffer y vaciar `r` lo devolvió al título. Al matar y retomar, Claude Code emitió directamente el título de la conversación.
+    - Remota (`/ssh:mac:/Users/hector/work/gw2`): el buffer pasó a `*claude-manager:mac:gw2* Despedida en español`; 14 títulos y un renombre por título distinto.
+    - Limitación aceptada: una sesión nueva recibe el título genérico "Claude Code" antes del primer prompt, y se llama así hasta que Claude genera el título real.
 
 ## Workflow follow-up
 

@@ -71,6 +71,7 @@ Hoy `--apply-transcript` descarta el título si hay nombre manual; así, borrar 
 - [El spinner emite títulos varias veces por segundo] → Comparación de cadenas antes de cualquier efecto; un test cuenta las escrituras del registry.
 - [Renombrar un buffer mientras el usuario lo tiene en `C-x b` o en ibuffer] → `rename-buffer` es inmediato y seguro con el proceso vivo; ibuffer se actualiza al refrescar.
 - [Código o configuración del usuario que dependa del nombre fijo `*claude-manager:<lugar>*`, p. ej. `display-buffer-alist`] → El prefijo `*claude-manager:<lugar>*` se conserva al principio del nombre, así que una regexp de prefijo sigue funcionando; anotarlo en el README.
+- [Antes del primer prompt Claude Code emite el título genérico "Claude Code", que se toma como título] → Aceptado tras la prueba manual: se corrige solo con el primer prompt y al retomar Claude Code emite el título de la conversación.
 - [El título se congela tras el primer tema de la conversación] → Aceptado (fuera de alcance); el nombre manual (`r`) sigue disponible.
 
 ## Migration Plan
