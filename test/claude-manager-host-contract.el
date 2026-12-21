@@ -24,6 +24,10 @@ the process working directory, ARGS the arguments it received.")
 (cl-defgeneric claude-manager-host-contract-start-exiting (backend id dir args)
   "Like `claude-manager-host-start' but the process exits at once; return the handle.")
 
+(cl-defgeneric claude-manager-host-contract-emit-title (backend handle title)
+  "Make the terminal behind HANDLE report TITLE (the raw title string).
+Titles emitted one after the other reach the registered functions in order.")
+
 (defvar claude-manager-host-contract--started nil
   "Handles started by the running contract test, killed at the end.")
 
@@ -317,7 +321,45 @@ MAKE-BACKEND-FORM evaluates to a fresh backend object."
            (should-not (claude-manager-host-live-p a))
            (should (claude-manager-host-live-p b))
            (should (buffer-live-p (claude-manager-host-buffer b)))
-           (should (= 0 (car (funcall count-b)))))))))
+           (should (= 0 (car (funcall count-b))))))
+
+       (claude-manager-host-contract--test ,n "on-title-functions-receive-each-raw-title-in-order"
+           "T11: fns registered with on-title get every emitted title untouched, in order."
+         (let* ((backend ,make-backend-form)
+                (h (claude-manager-host-contract--start
+                    backend "id-1" (claude-manager-host-contract--workdir) nil))
+                (got nil))
+           (claude-manager-host-on-title h (lambda (title) (push title got)))
+           (claude-manager-host-contract-emit-title backend h "A")
+           (claude-manager-host-contract-emit-title backend h "B")
+           (should (claude-manager-test-wait-until (lambda () (= 2 (length got)))))
+           (claude-manager-test-settle)
+           (should (equal '("A" "B") (reverse got)))))
+
+       (claude-manager-host-contract--test ,n "on-title-reaches-every-registered-function"
+           "T11: two functions registered on the same handle both get the title, with the mark."
+         (let* ((backend ,make-backend-form)
+                (h (claude-manager-host-contract--start
+                    backend "id-1" (claude-manager-host-contract--workdir) nil))
+                (first nil) (second nil))
+           (claude-manager-host-on-title h (lambda (title) (push title first)))
+           (claude-manager-host-on-title h (lambda (title) (push title second)))
+           (claude-manager-host-contract-emit-title backend h "✳ Fix parser")
+           (should (claude-manager-test-wait-until
+                    (lambda () (and first second))))
+           (claude-manager-test-settle)
+           (should (equal '("✳ Fix parser") first))
+           (should (equal '("✳ Fix parser") second))))
+
+       (claude-manager-host-contract--test ,n "on-title-is-never-called-by-a-handle-that-emits-nothing"
+           "T12: a session whose terminal never sets a title never calls the functions."
+         (let* ((backend ,make-backend-form)
+                (h (claude-manager-host-contract--start
+                    backend "id-1" (claude-manager-host-contract--workdir) nil))
+                (calls 0))
+           (claude-manager-host-on-title h (lambda (_title) (cl-incf calls)))
+           (claude-manager-test-settle 0.3)
+           (should (= 0 calls)))))))
 
 (provide 'claude-manager-host-contract)
 ;;; claude-manager-host-contract.el ends here
