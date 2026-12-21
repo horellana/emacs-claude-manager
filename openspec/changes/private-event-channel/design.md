@@ -61,7 +61,7 @@ Se eliminan `claude-manager-hook-receive`, `claude-manager-remote-password`, `cl
 ## Risks / Trade-offs
 
 - [El agente falsifica eventos de su sesión] → Impacto acotado a estado/orden del panel y título; `session_id` validado como UUID; documentado como riesgo aceptado.
-- [Sesiones vivas durante una recarga del paquete pierden eventos] → README: retomarlas con `R`. Con Guix la actualización llega al reiniciar Emacs, donde todas las sesiones mueren de todos modos.
+- [Sesiones vivas durante una recarga del paquete pierden eventos] → README: terminarlas con `k` y retomarlas con `R` (`R` rechaza una sesión viva). Con Guix la actualización llega al reiniciar Emacs, donde todas las sesiones mueren de todos modos.
 - [`nc` local nuevo] → Error claro antes de lanzar; el paquete Guix del usuario debe añadir `netcat-openbsd`.
 - [Variantes de `nc` que no cierran al recibir EOF del servidor] → El servidor siempre cierra tras procesar la línea; `timeout 60` recoge cualquier caso colgado. Probado ya en el modo remoto actual con `netcat-openbsd` y el `nc` de macOS.
 - [Borrar un socket ajeno al limpiar] → Solo dentro del directorio 0700 propio y solo si la conexión se rechaza. Queda una carrera aceptada: si otro Emacs está entre `bind` y `listen` cuando se le prueba, su socket se borra; ese Emacs abre uno nuevo en su siguiente crear/retomar, y las sesiones que ya lanzó pierden eventos hasta retomarlas. La ventana es de microsegundos.
