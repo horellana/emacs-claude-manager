@@ -37,6 +37,14 @@ El backend llama a `(funcall fn title)` con el título crudo cada vez que la ter
 
 El handler solo compara cadenas y, si cambió, actualiza el estado; el guardado y el redibujo ya están diferidos (`--schedule-save`, `events-schedule-redraw`). Cumple la restricción de no bloquear.
 
+### 2b. Caracteres de control y bidi fuera del nombre
+
+El título puede llegar de un host remoto y termina en el nombre del buffer. `clean-title` quita además los caracteres de control C0 y C1 y DEL (los espacios en blanco se colapsan a un espacio, no se quitan) y los de control bidi (U+202A–U+202E, U+2066–U+2069). `naming-buffer-name` aplica la misma limpieza al nombre manual. Validación en el borde con una lista positiva corta; la alternativa de solo colapsar espacios dejaba pasar secuencias de escape y textos que se ven distintos de lo que son.
+
+### 2c. Entre terminal y transcript gana el último
+
+Las dos fuentes escriben por el mismo camino y gana el último título que llega. En la práctica ambas traen el mismo texto (el `ai-title`), así que no hace falta estado por ejecución para dar prioridad a la terminal; la alternativa (ignorar el transcript tras un título de terminal) se descartó por eso.
+
 ### 3. El título se guarda aunque haya nombre manual
 
 Hoy `--apply-transcript` descarta el título si hay nombre manual; así, borrar el nombre manual devuelve el nombre del directorio en vez del título (contradice el escenario "El usuario borra el nombre manual" cuando el título llegó después del rename). Se guarda siempre: el nombre efectivo ya da prioridad al manual, así que nada visible cambia mientras el manual exista. Aplica a ambas fuentes (terminal y transcript).
@@ -63,6 +71,7 @@ Hoy `--apply-transcript` descarta el título si hay nombre manual; así, borrar 
 - [El spinner emite títulos varias veces por segundo] → Comparación de cadenas antes de cualquier efecto; un test cuenta las escrituras del registry.
 - [Renombrar un buffer mientras el usuario lo tiene en `C-x b` o en ibuffer] → `rename-buffer` es inmediato y seguro con el proceso vivo; ibuffer se actualiza al refrescar.
 - [Código o configuración del usuario que dependa del nombre fijo `*claude-manager:<lugar>*`, p. ej. `display-buffer-alist`] → El prefijo `*claude-manager:<lugar>*` se conserva al principio del nombre, así que una regexp de prefijo sigue funcionando; anotarlo en el README.
+- [Antes del primer prompt Claude Code emite el título genérico "Claude Code", que se toma como título] → Aceptado tras la prueba manual: se corrige solo con el primer prompt y al retomar Claude Code emite el título de la conversación.
 - [El título se congela tras el primer tema de la conversación] → Aceptado (fuera de alcance); el nombre manual (`r`) sigue disponible.
 
 ## Migration Plan

@@ -716,7 +716,8 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
       (claude-manager-test-settle 0.5)
       (should (= 1 (length (claude-manager-remote-core-test--tail-calls))))
       (should (= 25 (claude-manager-session-context s)))
-      (should-not (claude-manager-session-title s))
+      ;; The title is kept even with a manual name; the name shown stays.
+      (should (equal "Titulo con uso" (claude-manager-session-title s)))
       (should (equal "mio" (claude-manager-naming-effective-name s))))))
 
 (ert-deftest claude-manager-stop-on-a-remote-session-updates-context-and-title-with-one-tail ()
@@ -885,6 +886,98 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
       (claude-manager-test-launched (claude-manager-resume id))
       (should (claude-manager-remote-core-test-wait-ready))
       (should (equal "*claude-manager:testhost:proj*"
+                     (claude-manager-remote-core-test--buffer-name s))))))
+
+;;; Terminal title of remote sessions (descriptive-session-names)
+
+(defun claude-manager-remote-core-test--put-title (title)
+  "Make the fake remote claude print TITLE as its terminal title at start-up."
+  (let ((f (claude-manager-remote-test-file "pipe/title"))
+        (coding-system-for-write 'utf-8-unix))
+    (make-directory (file-name-directory f) t)
+    (write-region title nil f nil 'silent)))
+
+(defun claude-manager-remote-core-test--wait-title (session title)
+  "Wait until SESSION has TITLE as its title; non-nil if it does."
+  (claude-manager-test-wait-until
+   (lambda ()
+     (claude-manager-core-test-flush 1)
+     (equal title (claude-manager-session-title session)))
+   10))
+
+(defvar claude-manager-remote-core-test--transcript-reads 0)
+
+(defmacro claude-manager-remote-core-test--counting-transcript-reads (&rest body)
+  "Run BODY counting the calls of `claude-manager-remote--read-transcript'."
+  `(progn
+     (setq claude-manager-remote-core-test--transcript-reads 0)
+     (advice-add 'claude-manager-remote--read-transcript :before
+                 (lambda (&rest _)
+                   (cl-incf claude-manager-remote-core-test--transcript-reads))
+                 '((name . cm-test-remote-read-spy)))
+     (unwind-protect (progn ,@body)
+       (advice-remove 'claude-manager-remote--read-transcript
+                      'cm-test-remote-read-spy))))
+
+(ert-deftest claude-manager-a-remote-terminal-title-names-the-session-and-its-buffer-without-reading-the-transcript ()
+  "T35: the title printed over ssh is the name and the buffer follows it; no transcript is read."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (claude-manager-remote-core-test-boot)
+    (claude-manager-remote-core-test--put-title "✳ Lentitud del CI en synapse")
+    (claude-manager-remote-core-test--counting-transcript-reads
+     (let* ((s (claude-manager-remote-core-test-create "proj"))
+            (id (claude-manager-session-id s)))
+       (should (claude-manager-remote-core-test-wait-ready))
+       (should (claude-manager-remote-core-test--wait-title
+                s "Lentitud del CI en synapse"))
+       (should (equal "Lentitud del CI en synapse"
+                      (claude-manager-naming-effective-name s)))
+       (should (equal "*claude-manager:testhost:proj* Lentitud del CI en synapse"
+                      (claude-manager-remote-core-test--buffer-name s)))
+       (should (claude-manager-host-live-p (claude-manager-session-handle s)))
+       (claude-manager-core-test-flush 2)
+       (should (equal "Lentitud del CI en synapse"
+                      (nth 1 (claude-manager-core-test-row id))))
+       (should (= 0 (hash-table-count claude-manager-core--title-reads)))
+       (should (= 0 claude-manager-remote-core-test--transcript-reads))
+       (should (null (claude-manager-remote-core-test--tail-calls)))))))
+
+(ert-deftest claude-manager-the-remote-buffer-name-with-a-title-leaves-out-the-user-and-the-port ()
+  "T36: with user and port in the path the buffer is still *claude-manager:testhost:proj* TITLE."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (claude-manager-remote-core-test-boot)
+    (claude-manager-remote-core-test--put-title "✳ Fix parser")
+    (let* ((dir (claude-manager-remote-core-test-dir "proj"))
+           (s (claude-manager-remote-core-test-create-at
+               (claude-manager-remote-core-test-tramp dir "bob" 2222))))
+      (should (claude-manager-remote-core-test-wait-ready))
+      (should (claude-manager-remote-core-test--wait-title s "Fix parser"))
+      (should (equal "*claude-manager:testhost:proj* Fix parser"
+                     (claude-manager-remote-core-test--buffer-name s))))))
+
+(ert-deftest claude-manager-resuming-a-remote-session-names-the-buffer-after-its-stored-title ()
+  "T37: after kill and resume, before any new title, the buffer carries the stored one."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (claude-manager-remote-core-test-boot)
+    (claude-manager-remote-core-test--put-title "✳ Fix parser")
+    (let* ((claude-manager-core--watcher-poll 1)
+           (claude-manager-core--watcher-grace 1)
+           (s (claude-manager-remote-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (should (claude-manager-remote-core-test-wait-ready))
+      (should (claude-manager-remote-core-test--wait-title s "Fix parser"))
+      (let ((pgid (claude-manager-remote-core-test-pgid)))
+        (claude-manager-kill id)
+        (should (claude-manager-core-test-wait-state s 'dead 10))
+        (claude-manager-remote-core-test--wait-group-gone pgid))
+      ;; Removing the control files also removes the title the stub would print.
+      (claude-manager-remote-core-test-reset-pipe)
+      (claude-manager-test-launched (claude-manager-resume id))
+      (should (claude-manager-remote-core-test-wait-ready))
+      (should (equal "*claude-manager:testhost:proj* Fix parser"
                      (claude-manager-remote-core-test--buffer-name s))))))
 
 ;;; Background sessions on the host (resume-background-session S1, T42-T50)

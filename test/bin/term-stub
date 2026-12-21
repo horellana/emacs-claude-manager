@@ -5,10 +5,16 @@
 # argument) under $HOME/stub-rec/$$ (HOME is a temp dir in tests; $$ is the pid
 # of the terminal process, which tests read from the buffer's process), then
 # waits until that directory holds an `exit' file with an exit code.
+# While waiting it also watches for title files in the record directory: a
+# file `title' makes it print the OSC 0 sequence with its contents, a file
+# `title-osc2' the OSC 2 one; the file is removed once printed, so a test
+# that writes the next title after the file is gone keeps the order.
 # Environment switches, all optional:
 #   CM_STUB_IMMEDIATE=CODE  exit with CODE at once instead of waiting.
 #   CM_STUB_FLOOD=N         print N numbered 60-char lines (L00001 ...), then
 #                           the line FLOOD-END, before waiting.
+#   CM_STUB_TITLE=TEXT      print the OSC 0 sequence setting the terminal title to
+#                           TEXT, then the line TITLE-DONE, before waiting.
 #   CM_STUB_OSC7=URL        print the OSC 7 sequence for URL, then the line
 #                           OSC7-DONE, before waiting.
 rec="${HOME:?}/stub-rec/$$"
@@ -34,6 +40,20 @@ if [ -n "$CM_STUB_OSC7" ]; then
   printf '\033]7;%s\007' "$CM_STUB_OSC7"
   echo OSC7-DONE
 fi
+if [ -n "$CM_STUB_TITLE" ]; then
+  printf '\033]0;%s\007' "$CM_STUB_TITLE"
+  echo TITLE-DONE
+fi
 if [ -n "$CM_STUB_IMMEDIATE" ]; then exit "$CM_STUB_IMMEDIATE"; fi
-while [ ! -e "$rec/exit" ]; do sleep 0.05; done
+while [ ! -e "$rec/exit" ]; do
+  for kind in 0:title 2:title-osc2; do
+    f="$rec/${kind#*:}"
+    if [ -e "$f" ]; then
+      t=$(cat "$f")
+      rm -f "$f"
+      printf '\033]%s;%s\007' "${kind%%:*}" "$t"
+    fi
+  done
+  sleep 0.05
+done
 exit "$(cat "$rec/exit")"

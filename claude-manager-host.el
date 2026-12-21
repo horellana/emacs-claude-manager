@@ -33,5 +33,10 @@ by the time this is called.")
 Once the process has ended the code is already set when the functions
 registered with `claude-manager-host-on-exit' run.")
 
+(cl-defgeneric claude-manager-host-on-title (handle fn)
+  "Arrange for FN to be called with the raw terminal title of HANDLE.
+FN is called every time the terminal sets its title, with the title as
+the program wrote it.  A backend without titles never calls it.")
+
 (provide 'claude-manager-host)
 ;;; claude-manager-host.el ends here

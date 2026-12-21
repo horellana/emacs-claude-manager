@@ -64,6 +64,23 @@
 
 ;;; Contract support (test-only generics), defined once the backend exists.
 
+(defun claude-manager-host-eat-test--emit-title (handle title &optional file)
+  "Make the stub of HANDLE print TITLE as a terminal title; return when it did.
+FILE is the record file the stub watches: `title' (OSC 0, the default) or
+`title-osc2' (OSC 2).  The stub removes the file once it printed the title, so
+a following call keeps the order."
+  (let ((rec (claude-manager-host-eat-test--rec-dir handle))
+        (file (or file "title")))
+    (should rec)
+    (should (claude-manager-test-wait-until
+             (lambda () (file-directory-p rec))))
+    (let ((tmp (expand-file-name (concat file ".tmp") rec))
+          (coding-system-for-write 'utf-8-unix))
+      (write-region title nil tmp nil 'silent)
+      (rename-file tmp (expand-file-name file rec) t))
+    (should (claude-manager-test-wait-until
+             (lambda () (not (file-exists-p (expand-file-name file rec))))))))
+
 (when (featurep 'claude-manager-host-eat)
   (cl-defmethod claude-manager-host-contract-recorded
     ((_b claude-manager-host-eat) handle)
@@ -91,6 +108,10 @@
       (let ((tmp (expand-file-name "exit.tmp" rec)))
         (with-temp-file tmp (insert (number-to-string code)))
         (rename-file tmp (expand-file-name "exit" rec) t))))
+
+  (cl-defmethod claude-manager-host-contract-emit-title
+    ((_b claude-manager-host-eat) handle title)
+    (claude-manager-host-eat-test--emit-title handle title))
 
   (cl-defmethod claude-manager-host-contract-start-exiting
     ((b claude-manager-host-eat) id dir args)
@@ -637,6 +658,62 @@ ENV is a list of VAR=VALUE entries added to the child's environment."
             (claude-manager-test-advance-clock 5))
           (should (= 1 (length calls)))
           (should (null messages)))))))
+
+;;; Terminal title (descriptive-session-names, tasks 2.1 and 2.2)
+
+(defun claude-manager-host-eat-test--titles-of (handle)
+  "Register a function on HANDLE; return a function giving the titles it got, oldest first."
+  (let ((got nil))
+    (claude-manager-host-on-title handle (lambda (title) (push title got)))
+    (lambda () (reverse got))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-hands-the-terminal-title-to-on-title-exactly-as-the-program-set-it
+    "T13: an OSC 0 title reaches the function untouched, with its mark and non-ASCII text."
+  (let* ((h (claude-manager-host-eat-test--start
+             (claude-manager-host-eat-test--make) "id"
+             (claude-manager-host-contract--workdir) nil))
+         (titles (claude-manager-host-eat-test--titles-of h)))
+    (claude-manager-host-eat-test--emit-title h "✳ Fix parser")
+    (should (claude-manager-test-wait-until
+             (lambda () (funcall titles))))
+    (should (equal '("✳ Fix parser") (funcall titles)))
+    (claude-manager-host-eat-test--emit-title h "◑ Ñandú — 日本語")
+    (should (claude-manager-test-wait-until
+             (lambda () (= 2 (length (funcall titles))))))
+    (should (equal '("✳ Fix parser" "◑ Ñandú — 日本語") (funcall titles)))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-hands-an-osc-2-window-title-to-on-title-too
+    "T14: OSC 2 (window title) also reaches the function."
+  (let* ((h (claude-manager-host-eat-test--start
+             (claude-manager-host-eat-test--make) "id"
+             (claude-manager-host-contract--workdir) nil))
+         (titles (claude-manager-host-eat-test--titles-of h)))
+    (claude-manager-host-eat-test--emit-title h "✳ Via OSC 2" "title-osc2")
+    (should (claude-manager-test-wait-until
+             (lambda () (funcall titles))))
+    (should (equal '("✳ Via OSC 2") (funcall titles)))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-keeps-showing-output-and-running-with-on-title-installed
+    "T15: with a function on on-title, the terminal still shows the output and the process lives."
+  (let* ((process-environment
+          (cons "CM_STUB_TITLE=✳ Visible" process-environment))
+         (h (claude-manager-host-eat-test--start
+             (claude-manager-host-eat-test--make) "id"
+             (claude-manager-host-contract--workdir) nil))
+         (buf (claude-manager-host-buffer h)))
+    (claude-manager-host-on-title h #'ignore)
+    (should (claude-manager-host-eat-test--wait-for-text buf "TITLE-DONE"))
+    (claude-manager-host-eat-test--emit-title h "✳ Otro")
+    (claude-manager-test-settle 0.3)
+    (should (claude-manager-host-live-p h))
+    (should (eq buf (claude-manager-host-buffer h)))
+    (with-current-buffer buf
+      (should (derived-mode-p 'eat-mode))
+      (should (process-live-p (get-buffer-process buf))))
+    (should (claude-manager-host-eat-test--wait-for-text buf "TITLE-DONE"))))
 
 (provide 'claude-manager-host-eat-test)
 ;;; claude-manager-host-eat-test.el ends here

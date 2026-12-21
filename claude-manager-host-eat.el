@@ -22,7 +22,7 @@ LABEL, when non-nil, names the buffer instead of the session directory."
 
 (cl-defstruct (claude-manager-host-eat-handle
                (:constructor claude-manager-host-eat-handle--create))
-  process buffer exited exit-code on-exit-fns)
+  process buffer exited exit-code on-exit-fns title-fns)
 
 (defun claude-manager-host-eat--finish (handle)
   "Mark HANDLE exited and run its on-exit functions once."
@@ -119,6 +119,13 @@ wrapper, so the size is synced from timers, which never block Emacs."
          (eat-exec-hook
           (cons (lambda (proc)
                   (setf (claude-manager-host-eat-handle-process handle) proc)
+                  (when-let* ((term (with-current-buffer (process-buffer proc)
+                                      (bound-and-true-p eat-terminal))))
+                    (setf (eat-term-parameter term 'set-title-function)
+                          (lambda (_term title)
+                            (dolist (fn (claude-manager-host-eat-handle-title-fns
+                                         handle))
+                              (funcall fn title)))))
                   (add-function :after (process-sentinel proc)
                                 (lambda (p _event)
                                   (unless (process-live-p p)
@@ -172,6 +179,11 @@ wrapper, so the size is synced from timers, which never block Emacs."
       (funcall fn h)
     ;; The sentinel still fires for a process that already died.
     (push fn (claude-manager-host-eat-handle-on-exit-fns h))))
+
+(cl-defmethod claude-manager-host-on-title
+  ((h claude-manager-host-eat-handle) fn)
+  (setf (claude-manager-host-eat-handle-title-fns h)
+        (append (claude-manager-host-eat-handle-title-fns h) (list fn))))
 
 (cl-defmethod claude-manager-host-exit-status
   ((h claude-manager-host-eat-handle))

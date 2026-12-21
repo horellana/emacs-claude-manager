@@ -291,9 +291,11 @@ sesiones ya no aplican:
   `transient`, sus atajos de teclado).
 - La cara `claude-code-repl-face`.
 
-Los buffers se llaman `*claude-manager:<dir>*` en local y
-`*claude-manager:<host>:<dir>*` en remoto (el host sin usuario ni puerto). Si
-ya existe uno con ese nombre, se añade un sufijo como `<2>`. Una sesión que
+Los buffers se llaman `*claude-manager:<dir>* <nombre>` en local y
+`*claude-manager:<host>:<dir>* <nombre>` en remoto (el host sin usuario ni
+puerto), donde `<nombre>` es el nombre de la sesión (ver [Nombres](#nombres)).
+Sin nombre manual ni título, el buffer es solo `*claude-manager:<dir>*`. Si ya
+existe uno con ese nombre, Emacs añade un sufijo como `<2>`. Una sesión que
 terminó sola conserva su buffer, así que al retomarla el nuevo buffer puede
 llevar sufijo.
 
@@ -335,8 +337,42 @@ además de `:program`.
 El nombre que se muestra sale, por prioridad, de:
 
 1. El que pones a mano con `r`. Nunca se sobrescribe.
-2. El título que genera Claude, que se lee al terminar un turno.
+2. El título que genera Claude Code para la conversación.
 3. El nombre de la carpeta de la sesión.
+
+El título se toma del título de terminal que Claude Code emite, en cuanto llega
+y sin lecturas extra (también en sesiones por SSH). Se le quita la marca de
+estado inicial (`✳`, `◑`…) y los caracteres de control y de dirección de texto
+(bidi). El título de la entrada `ai-title` del transcript queda como respaldo.
+Un título vacío o igual al anterior no cambia nada.
+
+Claude Code fija el título al principio de la conversación y no lo actualiza si
+después cambia el tema: para eso usa `r`. Si borras el nombre manual (texto
+vacío en `r`), vuelve el título generado, que se conserva aunque haya nombre
+manual.
+
+#### Nombre del buffer
+
+El buffer de la sesión sigue a su nombre: se renombra cuando cambia (título
+nuevo, `r`, borrar el nombre manual, iniciar o retomar la sesión), sin afectar
+al proceso de Claude Code. Así `C-x b` o ibuffer distinguen las sesiones, p. ej.
+`*claude-manager:mac:synapse-platform* Lentitud del CI en synapse`. Si lo
+renombras a mano con `M-x rename-buffer`, el siguiente cambio de nombre de la
+sesión lo sobrescribe.
+
+![Buffers de sesiones en ibuffer, con el título de cada una](docs/screenshots/buffers.png)
+
+El nombre se recorta con `…` a `claude-manager-buffer-name-max-length`
+caracteres (por defecto 60, sin contar el prefijo):
+
+```elisp
+(setopt claude-manager-buffer-name-max-length 40)
+```
+
+El prefijo `*claude-manager:<lugar>*` se conserva al principio, así que una
+regexp de `display-buffer-alist` sobre ese prefijo (p. ej.
+`"\\*claude-manager:cv-maker\\*"`) sigue funcionando; una que coincida
+exactamente con el nombre completo anterior (con `$` al final) ya no.
 
 ### Tags
 
@@ -436,8 +472,9 @@ un error, sin lanzar nada. El programa que se ejecuta es `claude-manager-ssh-pro
 Los tags salen de la raíz del repositorio git del directorio remoto, con la
 misma regla que en local; fuera de un repositorio, solo el nombre del
 directorio. El nombre de la sesión sigue la misma prioridad que en local, y el
-título que genera Claude se lee del transcript remoto por SSH, como mejor
-esfuerzo y sin bloquear Emacs.
+título que genera Claude llega por el título de terminal (sin lecturas extra) y,
+como respaldo, se lee del transcript remoto por SSH, como mejor esfuerzo y sin
+bloquear Emacs.
 
 La terminal remota usa `TERM=xterm-256color`, porque el host no tiene la
 terminfo de `eat`. Se cambia con `claude-manager-remote-term`.
@@ -536,9 +573,10 @@ siquiera llaman a Emacs, y tampoco aparecen en el panel.
 - Solo se muestran sesiones lanzadas desde Emacs con este paquete (no tmux ni
   otras terminales). Las sesiones remotas tienen además sus propias
   limitaciones (ver [Sesiones remotas](#sesiones-remotas)).
-- El título automático lee un formato interno y no documentado del transcript
-  de Claude Code (entrada `ai-title`). Es mejor esfuerzo: si falla, se usa el
-  nombre de la carpeta.
+- El título automático depende de formatos internos y no documentados de Claude
+  Code (el título de terminal y la entrada `ai-title` del transcript). Es mejor
+  esfuerzo: si fallan, se usa el nombre de la carpeta. El título se fija al
+  principio de la conversación y no sigue los cambios de tema; usa `r`.
 - Las sesiones lanzadas antes de actualizar no muestran subagentes hasta que se
   retoman, porque su `--settings` no incluye los eventos `SubagentStart` y
   `SubagentStop`. Las remotas tampoco muestran la herramienta hasta retomarlas,
