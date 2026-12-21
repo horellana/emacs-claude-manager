@@ -30,8 +30,8 @@
 ;;     ERR being the text of the `user-error' the call used to signal (and
 ;;     PLIST nil).  An invalid id or host is still a synchronous `user-error'.
 ;;     PLIST is:
-;;       :os :claude :jq :base64 :timeout :nc   strings (absolute paths for
-;;                                              the programs)
+;;       :os :claude :jq :timeout :nc           strings (absolute paths for
+;;                                              the programs; no :base64)
 ;;       :security   absolute path (Darwin only; nil otherwise)
 ;;       :home       remote HOME            :dir  physical path of (:path REMOTE)
 ;;       :toplevel   git toplevel or nil (create mode only; RESUME nil)
@@ -56,10 +56,10 @@
 ;;
 ;;   (claude-manager-remote--settings EMACS-ID SOCKET PREFLIGHT)
 ;;     The `--settings' JSON string for a remote session reporting to the
-;;     remote SOCKET.  PREFLIGHT is the plist above (:jq :base64 :timeout
-;;     :nc are used).  Each command is
-;;       sh -c '<bin/claude-manager-hook>' claude-manager-hook ID SOCKET --nc JQ B64 TIMEOUT NC
-;;     with every word quoted by `--quote'.
+;;     remote SOCKET.  PREFLIGHT is the plist above (:jq :timeout :nc are
+;;     used).  Each command is
+;;       sh -c '<bin/claude-manager-hook>' claude-manager-hook ID SOCKET JQ TIMEOUT NC
+;;     with every word after `claude-manager-hook' quoted by `--quote'.
 ;;
 ;;   (claude-manager-remote--verify-password REMOTE PASSWORD)
 ;;     Synchronous (cap 10 s), no tty: ssh passes PASSWORD on stdin to
@@ -68,9 +68,10 @@
 ;;
 ;;   (claude-manager-remote-register-password NONCE PASSWORD)
 ;;     Registers NONCE as waiting for PASSWORD (a string, or nil for none).
-;;   (claude-manager-remote-password NONCE)
-;;     base64 (no newlines) of the UTF-8 PASSWORD of a registered NONCE, once;
-;;     nil afterwards, for unknown nonces and for nonces without password.
+;;   (claude-manager-remote-take-password NONCE)
+;;     The plain PASSWORD string of a registered NONCE, once (the nonce is
+;;     forgotten); nil afterwards, for unknown nonces and for nonces without
+;;     password, and once the lifetime of the registration has ended.
 ;;
 ;;   (claude-manager-remote--read-transcript REMOTE TRANSCRIPT-PATH CALLBACK)
 ;;     Starts ONE asynchronous `ssh ... HOST -- CMD' and returns at once.
@@ -170,31 +171,29 @@
 
 ;;; Password handoff (3.5)
 
-(ert-deftest claude-manager-remote-password-returns-base64-of-utf8-password-once ()
-  (claude-manager-remote-register-password "n1" "contraseña ñ'$")
-  (let ((got (claude-manager-remote-password "n1")))
-    (should (stringp got))
-    (should (equal (decode-coding-string (base64-decode-string got) 'utf-8)
-                   "contraseña ñ'$"))
-    (should-not (string-match-p "\n" got)))
-  (should (null (claude-manager-remote-password "n1"))))
+(ert-deftest claude-manager-remote-take-password-returns-the-registered-password-once ()
+  (dolist (password (list "contraseña ñ'$" "with \"quotes\" and \\backslash"
+                          "line1\nline2" "日本語 😀 `x` $(y)" "plain"))
+    (ert-info (password)
+      (claude-manager-remote-register-password "n1" password)
+      (should (equal password (claude-manager-remote-take-password "n1")))
+      (should (null (claude-manager-remote-take-password "n1"))))))
 
-(ert-deftest claude-manager-remote-password-is-nil-for-unknown-nonces ()
-  (should (null (claude-manager-remote-password "never-registered"))))
-
-(ert-deftest claude-manager-remote-password-is-nil-for-a-nonce-without-password ()
+(ert-deftest claude-manager-remote-take-password-is-nil-for-unknown-or-passwordless-nonces ()
+  (should (null (claude-manager-remote-take-password "never-registered")))
   (claude-manager-remote-register-password "n2" nil)
-  (should (null (claude-manager-remote-password "n2"))))
+  (should (null (claude-manager-remote-take-password "n2")))
+  (should (null (claude-manager-remote-take-password "n2"))))
 
-(ert-deftest claude-manager-remote-password-does-not-hand-out-a-password-for-another-nonce ()
+(ert-deftest claude-manager-remote-take-password-does-not-hand-out-a-password-for-another-nonce ()
   (claude-manager-remote-register-password "n3" "secret")
-  (should (null (claude-manager-remote-password "n4")))
-  (should (claude-manager-remote-password "n3")))
+  (should (null (claude-manager-remote-take-password "n4")))
+  (should (equal "secret" (claude-manager-remote-take-password "n3"))))
 
 (defvar claude-manager-remote--password-lifetime)
 
-(ert-deftest claude-manager-remote-password-is-dropped-exactly-when-its-lifetime-ends ()
-  "T75: on the fake clock, a password is there just before its lifetime and gone at it."
+(ert-deftest claude-manager-remote-take-password-is-nil-once-the-lifetime-ends ()
+  "On the fake clock, a password is there just before its lifetime and gone at it."
   (with-timeout (10 (ert-fail "hang"))
     (claude-manager-test-with-clock 1000.0
       (let ((due (+ 1000.0 claude-manager-remote--password-lifetime)))
@@ -202,19 +201,19 @@
         (claude-manager-remote-register-password "n6" "pw6")
         (claude-manager-test-advance-clock
          (- claude-manager-remote--password-lifetime 0.1))
-        (should (claude-manager-remote-password "n5"))
+        (should (equal "pw5" (claude-manager-remote-take-password "n5")))
         (claude-manager-test-advance-clock (- due (claude-manager-now)))
-        (should (null (claude-manager-remote-password "n6")))))))
+        (should (null (claude-manager-remote-take-password "n6")))))))
 
-(ert-deftest claude-manager-remote-password-collected-before-its-lifetime-ends-leaves-no-error-after-it ()
-  "T76: the timer of an already collected password fires without error."
+(ert-deftest claude-manager-remote-take-password-collected-before-its-lifetime-ends-leaves-no-error-after-it ()
+  "The timer of an already collected password fires without error."
   (with-timeout (10 (ert-fail "hang"))
     (claude-manager-test-with-clock 1000.0
       (claude-manager-remote-register-password "n7" "pw7")
-      (should (claude-manager-remote-password "n7"))
+      (should (equal "pw7" (claude-manager-remote-take-password "n7")))
       (claude-manager-test-advance-clock
        (+ claude-manager-remote--password-lifetime 10))
-      (should (null (claude-manager-remote-password "n7"))))))
+      (should (null (claude-manager-remote-take-password "n7"))))))
 
 ;;; Remote settings (4.2)
 
@@ -228,7 +227,7 @@
 
 (defconst claude-manager-remote-test--preflight
   '(:os "Linux" :claude "/r/bin/claude" :jq "/r/bin/jq"
-    :base64 "/r/bin/base64" :timeout "/r/bin/timeout" :nc "/r/bin/nc"
+    :timeout "/r/bin/timeout" :nc "/r/bin/nc"
     :home "/r" :dir "/r/p" :auth ok))
 
 (defun claude-manager-remote-test--settings-hooks ()
@@ -263,21 +262,39 @@
     (should (cl-every #'stringp commands))
     (should (= 1 (length (delete-dups (copy-sequence commands)))))))
 
-(ert-deftest claude-manager-remote-settings-command-needs-neither-local-script-nor-emacsclient ()
+(ert-deftest claude-manager-remote-settings-run-the-embedded-script-with-id-socket-jq-timeout-nc ()
   (let* ((hooks (claude-manager-remote-test--settings-hooks))
-         (command (alist-get 'command (car (alist-get 'hooks (cadr (car hooks)))))))
+         (command (alist-get 'command (car (alist-get 'hooks (cadr (car hooks))))))
+         (script (with-temp-buffer
+                   (insert-file-contents
+                    (expand-file-name "../bin/claude-manager-hook"
+                                      claude-manager-test-dir))
+                   (buffer-string))))
+    ;; Neither the local script path nor emacsclient is needed on the remote:
+    ;; the script text travels in the command.
     (should-not (string-match-p
                  (regexp-quote (expand-file-name "../bin/claude-manager-hook"
                                                  claude-manager-test-dir))
                  command))
-    ;; The embedded script's own text mentions emacsclient (local mode), so
-    ;; only the arguments after the script are checked.
+    (should (string-match-p (regexp-quote (claude-manager-remote--quote script))
+                            command))
+    ;; Only the arguments after the script are checked: the script text may
+    ;; mention anything.
     (let ((args (with-temp-buffer
                   (insert command)
                   (goto-char (point-max))
                   (search-backward " claude-manager-hook ")
                   (buffer-substring (point) (point-max)))))
-      (should (string-match-p "--nc" args))
+      (should (equal args
+                     (concat " claude-manager-hook "
+                             (mapconcat
+                              #'claude-manager-remote--quote
+                              '("11111111-2222-3333-4444-555555555555"
+                                "/r/.cache/s.sock" "/r/bin/jq" "/r/bin/timeout"
+                                "/r/bin/nc")
+                              " "))))
+      (should-not (string-match-p "--nc" args))
+      (should-not (string-match-p "base64" args))
       (should-not (string-match-p "emacsclient" args)))))
 
 (ert-deftest claude-manager-remote-settings-subagent-events-have-no-matcher ()

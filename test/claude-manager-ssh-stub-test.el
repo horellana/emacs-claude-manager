@@ -16,6 +16,7 @@
 (require 'json)
 (require 'claude-manager-test-helper)
 (require 'claude-manager-remote-test-helper)
+(require 'claude-manager-hook-script-test-helper)
 
 (defvar claude-manager-ssh-program)
 
@@ -536,37 +537,31 @@ Everything its clients send accumulates in the property `got' of the server."
 
 ;;; T13 the pure environment
 
-(defvar claude-manager-ssh-stub-test--nc-flag nil)
-
 (ert-deftest claude-manager-ssh-stub-environment-has-nc-setsid-pgrep-and-the-ssh-guard ()
-  "T13: nc -U reaches an Emacs server socket; setsid and pgrep exist; ssh resolves to the guard."
+  "T114: nc -U reaches a local listener without server.el; setsid and pgrep exist; ssh resolves to the guard."
   :tags '(:integration)
   (claude-manager-test-with-env
     (dolist (prog '("nc" "setsid" "pgrep" "ps" "base64" "timeout" "jq"))
       (should (executable-find prog)))
     (should (file-equal-p (executable-find "ssh")
                           (expand-file-name "ssh" claude-manager-test-bin-dir)))
-    (let* ((server-socket-dir (claude-manager-test-make-socket-dir))
-           (server-name "cmnc")
-           (server-use-tcp nil)
-           (server-process nil)
-           (socket (expand-file-name server-name server-socket-dir))
-           (claude-manager-ssh-stub-test--nc-flag nil))
+    (let ((starts 0))
+      (advice-add 'server-start :before (lambda (&rest _) (cl-incf starts))
+                  '((name . cm-stub-count-server-start)))
       (unwind-protect
-          (progn
-            (server-start)
+          (claude-manager-hook-test-with-recorder socket
             (make-process
              :name "nc-client" :noquery t :connection-type 'pipe
              :command (list "sh" "-c"
                             "printf '%s\\n' \"$1\" | nc -N -U \"$2\""
-                            "nc-test"
-                            "-nowait -eval (setq&_claude-manager-ssh-stub-test--nc-flag&_42) "
-                            socket))
-            (should (claude-manager-test-wait-until
-                     (lambda () (eql 42 claude-manager-ssh-stub-test--nc-flag))
-                     5)))
-        (when (processp server-process)
-          (ignore-errors (delete-process server-process)))))))
+                            "nc-test" "hello-channel" socket))
+            (let ((lines (claude-manager-hook-test-wait-lines 1 5)))
+              (should (equal '("hello-channel\n") lines)))
+            (should (= 0 starts))
+            (should-not (and (boundp 'server-process)
+                             (processp server-process)
+                             (process-live-p server-process))))
+        (advice-remove 'server-start 'cm-stub-count-server-start)))))
 
 ;;; T14 the ssh guard
 

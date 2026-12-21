@@ -1,7 +1,7 @@
 ;;; claude-manager-core-test.el --- Tests for the session lifecycle  -*- lexical-binding: t; -*-
 
 ;; T86-T92 and T100-T106 at the level of `claude-manager-core': create, kill,
-;; forget, resume, rename, tags, startup, the title updater and the server.
+;; forget, resume, rename, tags, startup, the title updater and the private event channel.
 ;; They run against the fake host backend (a real subprocess, never `claude').
 ;; The harness is in claude-manager-core-test-helper.el.
 
@@ -13,6 +13,8 @@
 (require 'json)
 (require 'server)
 (require 'claude-manager-test-helper)
+(require 'claude-manager-hook-script-test-helper)
+(require 'claude-manager-channel-test-helper)
 (require 'claude-manager-host-fake)
 (require 'claude-manager-model nil t)
 (require 'claude-manager-host nil t)
@@ -21,6 +23,7 @@
 (require 'claude-manager-naming nil t)
 (require 'claude-manager-registry nil t)
 (require 'claude-manager-hooks nil t)
+(require 'claude-manager-channel nil t)
 (require 'claude-manager-panel nil t)
 (require 'claude-manager-core nil t)
 (require 'claude-manager-core-test-helper)
@@ -47,8 +50,8 @@
       (should (eq s (claude-manager-session-get (claude-manager-session-id s))))
       (should (claude-manager-host-live-p (claude-manager-session-handle s))))))
 
-(ert-deftest claude-manager-create-launches-claude-with-its-id-and-per-session-hooks ()
-  "T86: the backend gets the session id, the directory and --session-id/--settings."
+(ert-deftest claude-manager-create-launches-with-settings-pointing-at-the-channel-socket ()
+  "T83: the backend gets the id, the directory and --settings naming the channel socket."
   :tags '(:integration)
   (claude-manager-core-test-with
     (let* ((dir (claude-manager-core-test-mkdir "work dir"))
@@ -63,9 +66,14 @@
       (should (equal (list "--session-id" id
                            "--settings"
                            (claude-manager-hooks-settings-json
-                            id (claude-manager-hooks-socket)
+                            id (claude-manager-channel-socket)
                             (claude-manager-hooks-programs)))
                      (plist-get rec :args)))
+      (let ((socket (claude-manager-channel-socket)))
+        (should (stringp socket))
+        (should (equal (file-name-as-directory (claude-manager-channel-directory))
+                       (file-name-directory socket)))
+        (should (eq ?s (aref (file-attribute-modes (file-attributes socket)) 0))))
       (should (equal (file-truename dir) (file-truename (plist-get rec :cwd)))))))
 
 (ert-deftest claude-manager-create-gives-distinct-lowercase-v4-ids ()
@@ -123,43 +131,158 @@
       (should-not (file-exists-p claude-manager-registry-file))
       (should-not (claude-manager-core-test--starts)))))
 
-;;; T88 server
+;;; The channel instead of the Emacs server
 
-(ert-deftest claude-manager-create-starts-this-emacs-server-even-if-another-emacs-serves-the-socket ()
-  "T88: only this Emacs's own server process counts, not a decoy on the same socket."
+(defun claude-manager-core-test--stop-command (args)
+  "The command of the Stop hook in the --settings JSON found in ARGS."
+  (let* ((json (cadr (member "--settings" args)))
+         (parsed (json-parse-string json :object-type 'alist :array-type 'list)))
+    (alist-get 'command
+               (car (alist-get 'hooks
+                               (car (alist-get 'Stop (alist-get 'hooks parsed))))))))
+
+(defun claude-manager-core-test--server-address ()
+  "A server.el address that nothing in a session's launch may contain."
+  (expand-file-name server-name server-socket-dir))
+
+(ert-deftest claude-manager-create-and-resume-settings-never-contain-the-emacs-server-address-or-emacsclient ()
+  "T84: no launch argument names emacsclient, -eval or the address of the Emacs server."
   :tags '(:integration)
   (claude-manager-core-test-with
-    (let ((started 0))
-      (cl-letf (((symbol-function 'server-running-p) (lambda (&rest _) t))
-                ((symbol-function 'server-start)
-                 (lambda (&rest _) (cl-incf started) nil)))
-        (should-not (and (processp server-process) (process-live-p server-process)))
-        (claude-manager-core-test-capturing-messages msgs
-          (claude-manager-core-test-create "proj")
-          (should (= 1 started))
-          (should (cl-some (lambda (m) (string-match-p "server\\|servidor" m))
-                           msgs)))))))
+    (let* ((server-socket-dir (claude-manager-test-make-socket-dir))
+           (server-name "cmsrvaddr")
+           (s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-core-test-die s)
+      (claude-manager-test-await (claude-manager-resume id))
+      (should (= 2 (length (claude-manager-core-test--starts))))
+      (dolist (start (claude-manager-core-test--starts))
+        (let ((text (mapconcat #'identity (plist-get start :args) "\n")))
+          (should (string-match-p "--settings" text))
+          (should-not (string-match-p "emacsclient" text))
+          (should-not (string-match-p "-eval" text))
+          (should-not (string-match-p (regexp-quote server-name) text))
+          (should-not (string-match-p
+                       (regexp-quote (claude-manager-core-test--server-address))
+                       text)))))))
 
-(ert-deftest claude-manager-ensure-server-starts-a-server-once-and-says-so ()
-  "T88: with no server in this Emacs it starts one and messages; a second call does nothing."
+(ert-deftest claude-manager-creating-a-session-never-starts-the-emacs-server ()
+  "T85: create neither calls server-start nor leaves a server process, nor says it started one."
   :tags '(:integration)
   (claude-manager-core-test-with
-    (let ((calls 0))
+    (let ((server-socket-dir (claude-manager-test-make-socket-dir))
+          (server-name "cmnoserver")
+          (server-process nil)
+          (calls 0))
       (advice-add 'server-start :before (lambda (&rest _) (cl-incf calls))
                   '((name . cm-count-server-start)))
       (unwind-protect
-          (progn
-            (claude-manager-core-test-capturing-messages first
-              (claude-manager-ensure-server)
-              (should (cl-some (lambda (m) (string-match-p "server\\|servidor" m))
-                               first)))
-            (should (process-live-p server-process))
-            (should (= 1 calls))
-            (claude-manager-core-test-capturing-messages second
-              (claude-manager-ensure-server)
-              (should-not second))
-            (should (= 1 calls)))
+          (claude-manager-core-test-capturing-messages msgs
+            (claude-manager-core-test-create "proj")
+            (should (= 0 calls))
+            (should-not (and (processp server-process)
+                             (process-live-p server-process)))
+            (should-not (cl-some (lambda (m) (string-match-p "server\\|servidor" m))
+                                 msgs)))
         (advice-remove 'server-start 'cm-count-server-start)))))
+
+(ert-deftest claude-manager-without-emacsclient-a-local-session-launches-and-its-events-update-the-panel ()
+  "T86: with no emacsclient and no server, create works and a real hook run reaches the panel."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (claude-manager-test-with-hidden-programs '("emacsclient" "base64")
+      (let* ((server-process nil)
+             (s (claude-manager-core-test-create "proj"))
+             (id (claude-manager-session-id s))
+             (cmd (claude-manager-core-test--stop-command
+                   (plist-get (car (claude-manager-core-test--starts)) :args)))
+             (res (claude-manager-hook-test-run
+                   "sh" (list "-c" cmd)
+                   (claude-manager-test-fixture "user-prompt-submit" id))))
+        (should (eql 0 (plist-get res :code)))
+        (should (claude-manager-core-test-wait-state s 'working 5))
+        (claude-manager-core-test-flush)
+        (should (equal "TRABAJANDO" (nth 0 (claude-manager-core-test-row id))))
+        (should-not (and (processp server-process) (process-live-p server-process)))))))
+
+(ert-deftest claude-manager-create-with-an-nc-without-unix-sockets-refuses-and-leaves-nothing ()
+  "T87: an nc lacking -U is a user-error naming nc; no process, session, file or row."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let ((dir (claude-manager-core-test-mkdir "proj"))
+          (exec-path (cons (expand-file-name "remote-nc-no-unix"
+                                             claude-manager-test-bin-dir)
+                           exec-path)))
+      (let ((err (should-error (claude-manager-create dir) :type 'user-error)))
+        (should (string-match-p "\\_<nc\\_>" (error-message-string err))))
+      (claude-manager-core-test-flush)
+      (should-not (claude-manager-core-test--starts))
+      (should (= 0 (claude-manager-core-test--live-count)))
+      (should-not (claude-manager-sessions))
+      (should-not (file-exists-p claude-manager-registry-file))
+      (should-not (claude-manager-core-test-rows)))))
+
+(ert-deftest claude-manager-create-with-a-foreign-channel-directory-refuses-naming-it-and-launches-nothing ()
+  "T90: a channel directory open to group or others is a user-error naming it; nothing starts."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let ((chan (directory-file-name (claude-manager-channel-directory)))
+          (dir (claude-manager-core-test-mkdir "proj")))
+      (make-directory chan t)
+      (set-file-modes chan #o755)
+      (let ((err (should-error (claude-manager-create dir) :type 'user-error)))
+        (should (string-search chan (error-message-string err))))
+      (claude-manager-core-test-flush)
+      (should-not (claude-manager-core-test--starts))
+      (should-not (claude-manager-sessions))
+      (should-not (file-exists-p claude-manager-registry-file))
+      (should-not (claude-manager-channel-socket))
+      (should-not (claude-manager-channel-test-socket-files chan)))))
+
+(ert-deftest claude-manager-create-removes-an-abandoned-socket-and-launches ()
+  "T91: a socket nobody listens on in the channel directory is deleted by create."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let* ((chan (directory-file-name (claude-manager-channel-directory)))
+           (stale (expand-file-name "00112233aabbccdd.sock" chan)))
+      (make-directory chan t)
+      (set-file-modes chan #o700)
+      (claude-manager-channel-test-make-stale-socket stale)
+      (should (file-exists-p stale))
+      (let ((s (claude-manager-core-test-create "proj")))
+        (should (claude-manager-host-live-p (claude-manager-session-handle s)))
+        (should-not (file-exists-p stale))
+        (should (file-exists-p (claude-manager-channel-socket)))))))
+
+(ert-deftest claude-manager-the-channel-is-opened-by-the-first-create-not-by-startup ()
+  "T94: startup opens no socket; the first create does, and later ones reuse it."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (should-not (claude-manager-channel-socket))
+    (should-not (claude-manager-channel-test-socket-files
+                 (claude-manager-channel-directory)))
+    (claude-manager-core-test-create "one")
+    (let ((socket (claude-manager-channel-socket)))
+      (should (stringp socket))
+      (should (file-exists-p socket))
+      (claude-manager-core-test-create "two")
+      (should (equal socket (claude-manager-channel-socket)))
+      (should (= 1 (length (claude-manager-channel-test-socket-files
+                            (claude-manager-channel-directory))))))))
+
+(ert-deftest claude-manager-a-local-create-does-not-need-base64 ()
+  "T95: with base64 invisible a local session still launches."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-test-with-hidden-programs '("base64")
+      (let ((s (claude-manager-core-test-create "proj")))
+        (should (claude-manager-host-live-p (claude-manager-session-handle s)))))))
 
 ;;; T89, T90 process end
 
@@ -246,9 +369,9 @@
     (claude-manager-startup)
     (let* ((s (claude-manager-core-test-create "proj"))
            (id (claude-manager-session-id s)))
-      (claude-manager-hook-receive
-       id (claude-manager-test-encode-payload
-           `((hook_event_name . "Stop") (session_id . ,id)
+      (claude-manager-test-deliver
+       (claude-manager-test-event-line
+        id `((hook_event_name . "Stop") (session_id . ,id)
              (transcript_path . ,claude-manager-core-test-transcript))))
       (should-not (claude-manager-session-title s))
       (claude-manager-core-test-flush 4)
@@ -542,7 +665,7 @@
     (let* ((dir (claude-manager-core-test-mkdir "proj"))
            (s (claude-manager-test-launched (claude-manager-create dir)))
            (id (claude-manager-session-id s))
-           (claude-id "c1aude00-0000-4000-8000-000000000002")
+           (claude-id "c1a0de00-0000-4000-8000-000000000002")
            (old (claude-manager-session-handle s)))
       (claude-manager-rename id "diseño-estados")
       (claude-manager-set-tags id '("guix" "urgente"))
@@ -558,7 +681,7 @@
                        (expand-file-name (plist-get start :dir))))
         (should (equal (list "--resume" claude-id
                              "--settings" (claude-manager-hooks-settings-json
-                                           id (claude-manager-hooks-socket)
+                                           id (claude-manager-channel-socket)
                                            (claude-manager-hooks-programs))
                              "--name" "diseño-estados")
                        (plist-get start :args))))
@@ -583,7 +706,7 @@
       (let ((args (plist-get (cadr (claude-manager-core-test--starts)) :args)))
         (should (equal (list "--resume" (claude-manager-session-claude-session-id s)
                              "--settings" (claude-manager-hooks-settings-json
-                                           id (claude-manager-hooks-socket)
+                                           id (claude-manager-channel-socket)
                                            (claude-manager-hooks-programs)))
                        args))
         (should-not (member "--name" args))))))
@@ -594,7 +717,7 @@
   (claude-manager-core-test-with
     (let* ((dir (claude-manager-core-test-mkdir "proj"))
            (id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab")
-           (claude-id "c1aude00-0000-4000-8000-000000000002"))
+           (claude-id "c1a0de00-0000-4000-8000-000000000002"))
       (claude-manager-registry-save
        (list (make-claude-manager-session
               :id id :claude-session-id claude-id :dir dir :name "diseño-estados"
@@ -606,7 +729,7 @@
         (claude-manager-test-await (claude-manager-resume id))
         (should (equal (list "--resume" claude-id
                              "--settings" (claude-manager-hooks-settings-json
-                                           id (claude-manager-hooks-socket)
+                                           id (claude-manager-channel-socket)
                                            (claude-manager-hooks-programs))
                              "--name" "diseño-estados")
                        (plist-get (car (claude-manager-core-test--starts)) :args)))
@@ -674,11 +797,11 @@
   (claude-manager-core-test-with
     (claude-manager-registry-save
      (list (make-claude-manager-session :id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"
-                                        :claude-session-id "c1aude00-0000-4000-8000-00000000000a"
+                                        :claude-session-id "c1a0de00-0000-4000-8000-00000000000a"
                                         :dir "/tmp/a" :tags '("a") :created 1.0
                                         :state 'working)
            (make-claude-manager-session :id "1a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"
-                                        :claude-session-id "c1aude00-0000-4000-8000-00000000000b"
+                                        :claude-session-id "c1a0de00-0000-4000-8000-00000000000b"
                                         :dir "/tmp/b" :tags '("b") :created 2.0
                                         :state 'idle)))
     (claude-manager-startup)
@@ -691,7 +814,7 @@
   (claude-manager-core-test-with
     (claude-manager-registry-save
      (list (make-claude-manager-session :id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"
-                                        :claude-session-id "c1aude00-0000-4000-8000-00000000000a"
+                                        :claude-session-id "c1a0de00-0000-4000-8000-00000000000a"
                                         :dir "/tmp/a" :tags '("a") :created 1.0
                                         :state 'idle)))
     (claude-manager-startup)
@@ -783,7 +906,7 @@
     (claude-manager-startup)
     (let* ((s (claude-manager-core-test-create "proj"))
            (id (claude-manager-session-id s))
-           (claude-id "c1aude00-0000-4000-8000-000000000002"))
+           (claude-id "c1a0de00-0000-4000-8000-000000000002"))
       (claude-manager-core-test-hook s "user-prompt-submit" claude-id)
       (claude-manager-core-test-flush)
       (should (equal claude-id (claude-manager-session-claude-session-id s)))
@@ -794,10 +917,10 @@
 ;;; Fix 2: event-triggered saves are deferred (T123-T126)
 
 (defun claude-manager-core-test--claude-id (n)
-  (format "c1aude00-0000-4000-8000-%012d" n))
+  (format "c1a0de00-0000-4000-8000-%012d" n))
 
 (ert-deftest claude-manager-a-new-claude-id-is-saved-from-a-timer-not-inside-the-hook ()
-  "T123: hook-receive neither writes the file nor calls registry-save; a timer does."
+  "T123: receiving an event neither writes the file nor calls registry-save; a timer does."
   :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-startup)
@@ -935,8 +1058,8 @@
       (should-not (file-exists-p claude-manager-registry-file))
       (should-not (claude-manager-core-test-rows)))))
 
-(ert-deftest claude-manager-resume-without-emacsclient-refuses-and-the-session-stays-dead ()
-  "T136: a missing emacsclient is a user-error naming it; nothing is launched or rewritten."
+(ert-deftest claude-manager-resume-without-nc-refuses-naming-nc-and-the-session-stays-dead ()
+  "T88: a missing nc is a user-error naming it; nothing is launched or rewritten."
   :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-startup)
@@ -949,9 +1072,9 @@
       (let ((changed-at (claude-manager-session-changed-at s))
             (signature (claude-manager-core-test-file-signature)))
         (claude-manager-test-set-clock 5000.0)
-        (claude-manager-test-with-hidden-programs '("emacsclient")
+        (claude-manager-test-with-hidden-programs '("nc")
           (let ((err (should-error (claude-manager-resume id) :type 'user-error)))
-            (should (string-match-p "emacsclient" (error-message-string err)))))
+            (should (string-match-p "\\_<nc\\_>" (error-message-string err)))))
         (claude-manager-core-test-flush)
         (should (eq 'dead (claude-manager-session-state s)))
         (should (equal changed-at (claude-manager-session-changed-at s)))
@@ -959,15 +1082,15 @@
         (should (= 0 (claude-manager-core-test--live-count)))
         (should (equal signature (claude-manager-core-test-file-signature)))))))
 
-(ert-deftest claude-manager-resume-works-once-the-missing-program-is-back ()
-  "T137: after the refusal, with emacsclient visible again, resume launches the session."
+(ert-deftest claude-manager-resume-works-once-nc-is-back ()
+  "T89: after the refusal, with nc visible again, resume launches the session."
   :tags '(:integration)
   (claude-manager-core-test-with
     (let* ((s (claude-manager-core-test-create "proj"))
            (id (claude-manager-session-id s))
            (visible exec-path))
       (claude-manager-core-test-die s)
-      (setq exec-path (claude-manager-test-exec-path-without '("emacsclient")))
+      (setq exec-path (claude-manager-test-exec-path-without '("nc")))
       (should-error (claude-manager-resume id) :type 'user-error)
       (should (eq 'dead (claude-manager-session-state s)))
       (setq exec-path visible)
@@ -977,7 +1100,7 @@
       (should (= 1 (claude-manager-core-test--live-count))))))
 
 (ert-deftest claude-manager-hook-command-uses-the-programs-found-first-on-exec-path ()
-  "T138: the launched --settings command is script, id, socket, then those four exact paths."
+  "T92: the launched command is script, id, channel socket, then the exact jq, timeout and nc paths."
   :tags '(:integration)
   (claude-manager-core-test-with
     (let* ((front (claude-manager-test-link-programs
@@ -986,32 +1109,29 @@
            (s (claude-manager-core-test-create "proj"))
            (id (claude-manager-session-id s))
            (args (plist-get (car (claude-manager-core-test--starts)) :args))
-           (json (cadr (member "--settings" args)))
-           (parsed (json-parse-string json :object-type 'alist :array-type 'list))
-           (command (alist-get 'command
-                               (car (alist-get 'hooks
-                                               (car (alist-get 'Stop (alist-get 'hooks parsed))))))))
+           (command (claude-manager-core-test--stop-command args)))
       (should (equal (mapconcat
                       #'shell-quote-argument
                       (list claude-manager-hooks-script id
-                            (claude-manager-hooks-socket)
+                            (claude-manager-channel-socket)
                             (expand-file-name "jq" front)
-                            (expand-file-name "emacsclient" front)
-                            (expand-file-name "base64" front)
-                            (expand-file-name "timeout" front))
+                            (expand-file-name "timeout" front)
+                            (expand-file-name "nc" front))
                       " ")
                      command)))))
 
 (ert-deftest claude-manager-dependencies-are-checked-on-every-launch-not-cached ()
-  "T139: a program that disappears after a good create blocks the next one; it works again when back."
+  "T93: a program that disappears after a good create blocks the next one; it works again when back."
   :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-core-test-create "one")
     (should (= 1 (length (claude-manager-core-test--starts))))
     (let ((dir (claude-manager-core-test-mkdir "two")))
-      (claude-manager-test-with-hidden-programs '("timeout")
-        (let ((err (should-error (claude-manager-create dir) :type 'user-error)))
-          (should (string-match-p "timeout" (error-message-string err)))))
+      (dolist (name '("timeout" "nc"))
+        (claude-manager-test-with-hidden-programs (list name)
+          (let ((err (should-error (claude-manager-create dir) :type 'user-error)))
+            (should (string-match-p (concat "\\_<" name "\\_>")
+                                    (error-message-string err))))))
       (should (= 1 (length (claude-manager-core-test--starts))))
       (should (= 1 (length (claude-manager-sessions))))
       (claude-manager-test-launched (claude-manager-create dir))
@@ -1846,7 +1966,7 @@ VARS is (SAVES RENAMES REDRAWS), symbols bound to the running counts."
            (id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"))
       (claude-manager-registry-save
        (list (make-claude-manager-session
-              :id id :claude-session-id "c1aude00-0000-4000-8000-000000000002"
+              :id id :claude-session-id "c1a0de00-0000-4000-8000-000000000002"
               :dir dir :title "Fix parser" :tags '("proj") :created 5.0
               :state 'idle)))
       (claude-manager-startup)
@@ -1863,7 +1983,7 @@ VARS is (SAVES RENAMES REDRAWS), symbols bound to the running counts."
            (id "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab"))
       (claude-manager-registry-save
        (list (make-claude-manager-session
-              :id id :claude-session-id "c1aude00-0000-4000-8000-000000000002"
+              :id id :claude-session-id "c1a0de00-0000-4000-8000-000000000002"
               :dir dir :name "diseño-estados" :title "Fix parser"
               :tags '("proj") :created 5.0 :state 'idle)))
       (claude-manager-startup)

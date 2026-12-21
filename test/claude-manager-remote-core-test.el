@@ -36,6 +36,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'subr-x)
+(require 'server)
 (require 'json)
 (require 'tramp)
 (require 'password-cache)
@@ -44,6 +45,7 @@
 (require 'claude-manager-remote-core-test-helper)
 (require 'claude-manager-remote-test-helper)
 (require 'claude-manager-remote nil t)
+(require 'claude-manager-channel nil t)
 (require 'claude-manager-commands nil t)
 
 ;; Timing knobs of the remote scripts and of the resume (see core.el).
@@ -122,7 +124,8 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
            4)))
 
 (ert-deftest claude-manager-create-runs-one-preflight-then-one-tty-launch-with-the-ssh-options ()
-  "T80: one preflight, one launch: -tt, keepalive options, -R and the port and user of the path."
+  "T80: one preflight, one launch: -tt, keepalive options, -R and the port and user of the path.
+T97: the forwarded socket is the channel socket of this Emacs, not the Emacs server's."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -147,8 +150,54 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
                  (concat "\\`" (regexp-quote claude-manager-remote-test-home)
                          "/\\.cache/claude-manager/" (regexp-quote id)
                          "-[0-9a-f]\\{8\\}\\.sock:"
-                         (regexp-quote (claude-manager-hooks-socket)) "\\'")
+                         (regexp-quote (claude-manager-channel-socket)) "\\'")
                  (cadr (member "-R" argv))))))))
+
+(ert-deftest claude-manager-remote-launch-forwards-the-channel-socket-not-the-emacs-server ()
+  "T97: -R forwards the private channel socket and nothing of server.el appears in the launch."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (claude-manager-remote-core-test-boot)
+    (let* ((server-socket-dir (claude-manager-test-make-socket-dir))
+           (server-name "cmremsrv")
+           (server-process nil)
+           (s (claude-manager-remote-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (call (car (claude-manager-remote-core-test-wait-launches 1)))
+           (argv (plist-get call :argv))
+           (forward (cadr (member "-R" argv)))
+           (local (cadr (split-string forward ":"))))
+      (should (equal (claude-manager-channel-socket) local))
+      (should (file-exists-p local))
+      (should (string-prefix-p
+               (file-name-as-directory (claude-manager-channel-directory)) local))
+      (should-not (string-search server-name (mapconcat #'identity argv " ")))
+      (should-not (string-search
+                   (expand-file-name server-name server-socket-dir)
+                   (mapconcat #'identity argv " ")))
+      (should-not (string-search "emacsclient" (mapconcat #'identity argv " ")))
+      (should-not (and (processp server-process) (process-live-p server-process)))
+      (should (string-search id forward)))))
+
+(ert-deftest claude-manager-remote-create-with-a-foreign-channel-directory-refuses ()
+  "T98: a channel directory open to others fails the remote create naming it; nothing is forwarded."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (claude-manager-remote-core-test-boot)
+    (let ((chan (directory-file-name (claude-manager-channel-directory))))
+      (make-directory chan t)
+      (set-file-modes chan #o755)
+      ;; Whether the refusal comes at once or at the launch step is left open.
+      (let* ((buffers (claude-manager-remote-core-test--visible-buffers))
+             (msg (condition-case err
+                      (claude-manager-remote-core-test--refused-late
+                        (claude-manager-create
+                         (claude-manager-remote-core-test-tramp
+                          (claude-manager-remote-core-test-dir "proj"))))
+                    (user-error (cadr err)))))
+        (claude-manager-remote-core-test--left-nothing buffers nil)
+        (should (string-search chan msg))
+        (should-not (claude-manager-channel-socket))))))
 
 (ert-deftest claude-manager-create-stores-the-physical-remote-path-as-the-tramp-dir ()
   "T81: the session dir and the registry dir are /ssh:HOST:PHYSICAL-PATH, links resolved."
@@ -181,7 +230,8 @@ With a watcher of 1 s + 1 s (the callers bind it) that takes about 2 s."
                        (seq-take args 3)))
         (let ((json (json-parse-string (nth 3 args) :object-type 'alist)))
           (should (alist-get 'hooks json)))
-        (should (string-match-p "--nc" (nth 3 args)))))))
+        (should-not (string-match-p "--nc" (nth 3 args)))
+        (should-not (string-match-p "emacsclient\\|base64" (nth 3 args)))))))
 
 (ert-deftest claude-manager-create-gives-the-remote-claude-the-configured-term ()
   "T83: the remote TERM is `claude-manager-remote-term'."

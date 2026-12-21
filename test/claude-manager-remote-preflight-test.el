@@ -127,9 +127,10 @@ Return the plist it gives; signal a `user-error' with its text if it fails."
       (should (equal (plist-get r :os) "Linux"))
       (should (equal (plist-get r :claude)
                      (expand-file-name "claude" claude-manager-remote-test-bin)))
-      (dolist (key '(:jq :base64 :timeout :nc))
+      (dolist (key '(:jq :timeout :nc))
         (should (file-name-absolute-p (plist-get r key)))
         (should (file-executable-p (plist-get r key))))
+      (should-not (plist-member r :base64))
       (should (equal (file-name-nondirectory (plist-get r :jq)) "jq"))
       (should (equal (file-name-nondirectory (plist-get r :nc)) "nc"))
       (should (equal (file-truename (plist-get r :dir))
@@ -153,9 +154,19 @@ Return the plist it gives; signal a `user-error' with its text if it fails."
       (should (string-match-p "testhost" msg))
       (should (string-match-p "jq" msg)))))
 
+(ert-deftest claude-manager-remote-preflight-passes-a-host-without-base64 ()
+  :tags '(:integration)
+  (claude-manager-remote-test-with :hide '("base64")
+    (let ((r (claude-manager-remote-preflight-test--preflight)))
+      (should (eq (plist-get r :auth) 'ok))
+      (should (file-executable-p (plist-get r :jq)))
+      (should (file-executable-p (plist-get r :timeout)))
+      (should (file-executable-p (plist-get r :nc)))
+      (should-not (plist-member r :base64)))))
+
 (ert-deftest claude-manager-remote-preflight-names-every-missing-program ()
   :tags '(:integration)
-  (dolist (name '("base64" "timeout" "nc"))
+  (dolist (name '("timeout" "nc"))
     (claude-manager-remote-test-with :hide (list name)
       (let ((msg (claude-manager-remote-preflight-test--error)))
         (should (string-match-p "testhost" msg))
@@ -166,10 +177,11 @@ Return the plist it gives; signal a `user-error' with its text if it fails."
 
 (ert-deftest claude-manager-remote-preflight-names-all-missing-programs-in-one-error ()
   :tags '(:integration)
-  (claude-manager-remote-test-with :hide '("jq" "base64")
+  (claude-manager-remote-test-with :hide '("jq" "timeout" "base64")
     (let ((msg (claude-manager-remote-preflight-test--error)))
       (should (string-match-p "jq" msg))
-      (should (string-match-p "base64" msg)))))
+      (should (string-match-p "timeout" msg))
+      (should-not (string-match-p "base64" msg)))))
 
 (ert-deftest claude-manager-remote-preflight-rejects-an-nc-without-unix-socket-support ()
   :tags '(:integration)
@@ -502,7 +514,7 @@ The callback must run exactly once; its arguments come back as a list."
   (let* ((rec-dir (claude-manager-test-make-socket-dir))
          (rec (expand-file-name "argv" rec-dir))
          (preflight (list :os "Linux" :claude "/r/c l/claude"
-                          :jq "/o p/it's/jq" :base64 "/o p/it's/base64"
+                          :jq "/o p/it's/jq"
                           :timeout "/o p/it's/timeout" :nc "/o p/it's/nc"
                           :home "/r" :dir "/r/p" :auth 'ok))
          (command (claude-manager-remote-preflight-test--command preflight))
@@ -528,9 +540,9 @@ The callback must run exactly once; its arguments come back as a list."
       (should (equal (nthcdr 2 argv)
                      (list "claude-manager-hook"
                            claude-manager-remote-preflight-test--id
-                           "/r/.cache/s o'.sock" "--nc"
-                           "/o p/it's/jq" "/o p/it's/base64"
-                           "/o p/it's/timeout" "/o p/it's/nc"))))))
+                           "/r/.cache/s o'.sock"
+                           "/o p/it's/jq" "/o p/it's/timeout"
+                           "/o p/it's/nc"))))))
 
 ;;; Asynchronous title read (6.1)
 

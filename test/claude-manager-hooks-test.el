@@ -1,6 +1,7 @@
 ;;; claude-manager-hooks-test.el --- Tests for the --settings hook generation  -*- lexical-binding: t; -*-
 
-;; T61 (unit), T62 and T63 (integration).  Uses the server helpers of
+;; --settings generation (T81, T82), dependency check (T77-T80) and the
+;; removal of the server.el entry points (T117).  Uses the recorder of
 ;; claude-manager-hook-script-test-helper.el.
 
 ;;; Code:
@@ -8,11 +9,11 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'json)
-(require 'server)
 (require 'subr-x)
 (require 'claude-manager-test-helper)
 (require 'claude-manager-hook-script-test-helper)
 (require 'claude-manager-hooks nil t)
+(require 'claude-manager nil t)
 
 (defvar claude-manager-hooks-script)
 
@@ -39,23 +40,22 @@
 
 (defconst claude-manager-hooks-test-fake-programs
   '(:claude "/opt/guix/claude" :jq "/gnu/store/x y/bin/jq"
-    :emacsclient "/gnu/store/e'q/bin/emacsclient"
-    :base64 "/gnu/store/c/bin/base64" :timeout "/gnu/store/c/bin/timeout")
+    :timeout "/gnu/store/c/bin/time out" :nc "/gnu/store/n'c/bin/nc")
   "Absolute program paths for the unit tests, some needing shell quoting.")
 
 (defun claude-manager-hooks-test--expected-command (script id socket programs)
-  "The command the design fixes: SCRIPT ID SOCKET jq emacsclient base64 timeout."
+  "The command the design fixes: SCRIPT ID SOCKET JQ TIMEOUT NC."
   (mapconcat #'shell-quote-argument
              (list script id socket
-                   (plist-get programs :jq) (plist-get programs :emacsclient)
-                   (plist-get programs :base64) (plist-get programs :timeout))
+                   (plist-get programs :jq) (plist-get programs :timeout)
+                   (plist-get programs :nc))
              " "))
 
-(ert-deftest claude-manager-hooks-settings-json-has-one-command-hook-per-event ()
-  "T127: valid JSON with exactly the 12 events, each the exact 7-argument quoted command."
+(ert-deftest claude-manager-hooks-settings-json-command-is-script-id-socket-jq-timeout-nc ()
+  "T81: valid JSON with exactly the 12 events, each the exact 6-argument quoted command."
   (let* ((claude-manager-hooks-script "/opt/cm/bin/claude manager-hook")
          (id claude-manager-hook-test-id)
-         (socket "/tmp/cm-abc/server")
+         (socket "/tmp/cm-abc/0123456789abcdef.sock")
          (programs claude-manager-hooks-test-fake-programs)
          (parsed (claude-manager-hooks-test--parse
                   (claude-manager-hooks-settings-json id socket programs)))
@@ -71,14 +71,16 @@
                        (claude-manager-hooks-test--command parsed event)))))))
 
 (ert-deftest claude-manager-hooks-settings-json-ignores-extra-program-keys ()
-  "T127: PROGRAMS may carry :claude and other keys; only the four hook programs are used."
+  "T81: PROGRAMS may carry :claude and other keys; only :jq, :timeout and :nc are used."
   (let* ((claude-manager-hooks-script "/opt/cm/bin/claude-manager-hook")
          (id claude-manager-hook-test-id)
-         (socket "/tmp/cm-abc/server")
+         (socket "/tmp/cm-abc/0123456789abcdef.sock")
          (a (claude-manager-hooks-settings-json
              id socket claude-manager-hooks-test-fake-programs))
          (b (claude-manager-hooks-settings-json
-             id socket (append '(:extra "zzz") claude-manager-hooks-test-fake-programs
+             id socket (append '(:extra "zzz" :emacsclient "/x/emacsclient"
+                                 :base64 "/x/base64")
+                               claude-manager-hooks-test-fake-programs
                                '(:claude "/elsewhere/claude")))))
     (should (equal a b))))
 
@@ -87,7 +89,7 @@
   (let* ((claude-manager-hooks-script "/opt/cm/bin/claude-manager-hook")
          (parsed (claude-manager-hooks-test--parse
                   (claude-manager-hooks-settings-json
-                   claude-manager-hook-test-id "/tmp/cm-abc/server"
+                   claude-manager-hook-test-id "/tmp/cm-abc/0123456789abcdef.sock"
                    claude-manager-hooks-test-fake-programs))))
     (dolist (event claude-manager-hooks-test-tool-events)
       (ert-info (event)
@@ -123,26 +125,26 @@
     (error-message-string
      (should-error (claude-manager-hooks-programs) :type 'user-error))))
 
-(ert-deftest claude-manager-hooks-programs-returns-the-absolute-path-of-each-program ()
-  "T129: with all five installed the result is the plist of `executable-find' paths."
+(ert-deftest claude-manager-hooks-programs-returns-claude-jq-timeout-nc-paths ()
+  "T77: with all four installed the result is the plist of `executable-find' paths."
   (claude-manager-test-with-env
     (let* ((dir (claude-manager-test-link-programs
-                 (expand-file-name "progs" claude-manager-test-root)))
+                 (expand-file-name "progs" claude-manager-test-root)
+                 '("claude" "jq" "timeout" "nc")))
            (exec-path (list dir))
            (programs (claude-manager-hooks-programs)))
       (should (equal (list :claude (executable-find "claude")
                            :jq (executable-find "jq")
-                           :emacsclient (executable-find "emacsclient")
-                           :base64 (executable-find "base64")
-                           :timeout (executable-find "timeout"))
+                           :timeout (executable-find "timeout")
+                           :nc (executable-find "nc"))
                      programs))
-      (dolist (key '(:claude :jq :emacsclient :base64 :timeout))
+      (dolist (key '(:claude :jq :timeout :nc))
         (should (file-name-absolute-p (plist-get programs key)))
         (should (equal (expand-file-name (substring (symbol-name key) 1) dir)
                        (plist-get programs key)))))))
 
-(ert-deftest claude-manager-hooks-programs-names-the-one-program-that-is-missing ()
-  "T130: each of the five missing alone gives a user-error naming it."
+(ert-deftest claude-manager-hooks-programs-names-each-missing-program ()
+  "T78: each of claude, jq, timeout and nc missing alone gives a user-error naming it."
   (claude-manager-test-with-env
     (dolist (name claude-manager-test-programs)
       (ert-info (name)
@@ -151,12 +153,12 @@
                  name))))))
 
 (ert-deftest claude-manager-hooks-programs-lists-every-missing-program-in-one-error ()
-  "T131: one user-error names each missing program and none of the present ones."
+  "T79: one user-error names each missing program and none of the present ones."
   (claude-manager-test-with-env
     (let ((msg (claude-manager-hooks-test--programs-error '("jq" "timeout"))))
       (should (claude-manager-hooks-test--mentions-p msg "jq"))
       (should (claude-manager-hooks-test--mentions-p msg "timeout"))
-      (dolist (present '("claude" "emacsclient" "base64"))
+      (dolist (present '("claude" "nc"))
         (ert-info (present)
           (should-not (claude-manager-hooks-test--mentions-p msg present)))))
     (let ((msg (claude-manager-hooks-test--programs-error
@@ -165,96 +167,143 @@
         (ert-info (name)
           (should (claude-manager-hooks-test--mentions-p msg name)))))))
 
-(ert-deftest claude-manager-hooks-socket-follows-server-name-and-socket-dir ()
-  "T62: the socket is where this Emacs's server listens."
-  (let ((server-name "cmhx")
-        (server-socket-dir "/tmp/cm-zzzz"))
-    (should (equal "/tmp/cm-zzzz/cmhx" (claude-manager-hooks-socket)))))
+(ert-deftest claude-manager-hooks-programs-rejects-an-nc-without-unix-sockets-naming-nc ()
+  "T80: an nc whose -h output lacks -U is refused with an error naming nc."
+  (claude-manager-test-with-env
+    (let* ((exec-path (cons (expand-file-name "remote-nc-no-unix"
+                                              claude-manager-test-bin-dir)
+                            exec-path))
+           (err (should-error (claude-manager-hooks-programs)
+                              :type 'user-error))
+           (msg (error-message-string err)))
+      (should (claude-manager-hooks-test--mentions-p msg "nc")))))
 
-(defun claude-manager-hooks-test--decoy (path received-cell)
-  "Listen on PATH and push whatever arrives onto the car of RECEIVED-CELL."
-  (make-directory (file-name-directory path) t)
-  (make-network-process :name "decoy" :server t :family 'local :service path
-                        :noquery t
-                        :filter (lambda (_p s) (push s (car received-cell)))))
+(defvar claude-manager-hooks--nc-cache)
 
-(ert-deftest claude-manager-hooks-command-reaches-this-emacs-not-a-server-at-the-default-name ()
-  "T128: with a non-default server-name, delivery goes to this Emacs, not a default-named server."
+(defun claude-manager-hooks-test--fake-nc (dir counter help)
+  "Create DIR/nc, a program printing HELP for -h and logging each run in COUNTER."
+  (make-directory dir t)
+  (let ((nc (expand-file-name "nc" dir)))
+    (with-temp-file nc
+      (insert "#!/bin/sh\necho run >> " (shell-quote-argument counter) "\n"
+              "cat <<'EOF'\n" help "\nEOF\n"))
+    (set-file-modes nc #o755)
+    nc))
+
+(defun claude-manager-hooks-test--runs (counter)
+  "How many times the fake nc logged a run in COUNTER."
+  (if (file-exists-p counter)
+      (with-temp-buffer (insert-file-contents counter)
+                        (count-lines (point-min) (point-max)))
+    0))
+
+(ert-deftest claude-manager-hooks-programs-probes-each-nc-binary-once ()
+  "D8: the nc -h probe runs once per nc binary (path + mtime); a cached no-U still refuses."
   :tags '(:integration)
   (claude-manager-test-with-env
-    (let* ((xdg (claude-manager-test-make-socket-dir))
-           (tmp (claude-manager-test-make-socket-dir))
-           (received (list nil))
-           (decoys (list (claude-manager-hooks-test--decoy
-                          (expand-file-name "emacs/server" xdg) received)
-                         (claude-manager-hooks-test--decoy
-                          (expand-file-name (format "emacs%d/server" (user-uid)) tmp)
-                          received))))
-      (unwind-protect
-          (claude-manager-hook-test-with-server _socket
-            (should-not (equal "server" server-name))
-            (claude-manager-hook-test-capturing
-              (let* ((json (claude-manager-hooks-settings-json
-                            claude-manager-hook-test-id
-                            (claude-manager-hooks-socket)
-                            (claude-manager-hooks-programs)))
-                     (cmd (claude-manager-hooks-test--command
-                           (claude-manager-hooks-test--parse json) "Stop"))
-                     (res (claude-manager-hook-test-run
-                           "sh" (list "-c" cmd) (claude-manager-test-fixture "stop")
-                           (list (concat "XDG_RUNTIME_DIR=" xdg)
-                                 (concat "TMPDIR=" tmp)
-                                 "EMACS_SOCKET_NAME"))))
-                (should (eql 0 (plist-get res :code)))
-                (should (claude-manager-hook-test-wait-captured))
-                (should (equal claude-manager-hook-test-id
-                               (car (car claude-manager-hook-test-captured))))
-                (claude-manager-test-settle 0.2)
-                (should (null (car received))))))
-        (mapc #'delete-process decoys)))))
+    (let* ((claude-manager-hooks--nc-cache nil)
+           (counter (expand-file-name "runs" claude-manager-test-root))
+           (dir-a (expand-file-name "nc-a" claude-manager-test-root))
+           (dir-b (expand-file-name "nc-b" claude-manager-test-root))
+           (nc-a (claude-manager-hooks-test--fake-nc
+                  dir-a counter "usage: nc [-U] [-h]"))
+           (exec-path (cons dir-a exec-path)))
+      ;; Two calls, one probe.
+      (should (equal nc-a (plist-get (claude-manager-hooks-programs) :nc)))
+      (should (equal nc-a (plist-get (claude-manager-hooks-programs) :nc)))
+      (should (= 1 (claude-manager-hooks-test--runs counter)))
+      ;; A new modification time probes again.
+      (set-file-times nc-a (time-add (current-time) 100))
+      (claude-manager-hooks-programs)
+      (should (= 2 (claude-manager-hooks-test--runs counter)))
+      (claude-manager-hooks-programs)
+      (should (= 2 (claude-manager-hooks-test--runs counter)))
+      ;; A different nc first on the path probes again, once; it has no -U.
+      (let* ((nc-b (claude-manager-hooks-test--fake-nc
+                    dir-b counter "usage: nc [-h]"))
+             (exec-path (cons dir-b exec-path)))
+        (dotimes (_ 2)
+          (let ((err (should-error (claude-manager-hooks-programs)
+                                   :type 'user-error)))
+            (should (claude-manager-hooks-test--mentions-p
+                     (error-message-string err) "nc"))))
+        (should (= 3 (claude-manager-hooks-test--runs counter)))
+        (ignore nc-b)))))
 
-(ert-deftest claude-manager-hooks-command-survives-spaces-and-quotes-in-paths ()
-  "T128: `sh -c' on the generated command works when script and socket paths hold spaces and '."
+(ert-deftest claude-manager-hooks-programs-does-not-cache-a-failed-nc-probe ()
+  "D8: only a definite answer (normal exit) is cached; a failing probe refuses and the next call probes again."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let* ((claude-manager-hooks--nc-cache nil)
+           (counter (expand-file-name "runs" claude-manager-test-root))
+           (dir (expand-file-name "nc-flaky" claude-manager-test-root))
+           (nc (expand-file-name "nc" dir))
+           (exec-path (cons dir exec-path)))
+      (make-directory dir t)
+      ;; Fails transiently: exits non-zero without any output.
+      (with-temp-file nc
+        (insert "#!/bin/sh\necho run >> " (shell-quote-argument counter)
+                "\nexit 3\n"))
+      (set-file-modes nc #o755)
+      (let ((err (should-error (claude-manager-hooks-programs)
+                               :type 'user-error)))
+        (should (claude-manager-hooks-test--mentions-p
+                 (error-message-string err) "nc")))
+      (should (= 1 (claude-manager-hooks-test--runs counter)))
+      ;; The same binary, now healthy (same path; keep the mtime to prove the
+      ;; failure was not cached under it).
+      (let ((mtime (file-attribute-modification-time (file-attributes nc))))
+        (with-temp-file nc
+          (insert "#!/bin/sh\necho run >> " (shell-quote-argument counter)
+                  "\necho 'usage: nc [-U] [-h]'\n"))
+        (set-file-modes nc #o755)
+        (set-file-times nc mtime))
+      (should (equal nc (plist-get (claude-manager-hooks-programs) :nc)))
+      (should (= 2 (claude-manager-hooks-test--runs counter)))
+      ;; The definite answer is now cached.
+      (claude-manager-hooks-programs)
+      (should (= 2 (claude-manager-hooks-test--runs counter))))))
+
+(ert-deftest claude-manager-removed-server-entry-points-are-gone ()
+  "T117: the server.el based entry points no longer exist."
+  (dolist (sym '(claude-manager-hook-receive claude-manager-remote-password
+                 claude-manager-ensure-server claude-manager-hooks-socket))
+    (ert-info ((symbol-name sym))
+      (should-not (fboundp sym)))))
+
+(ert-deftest claude-manager-hooks-settings-command-survives-spaces-and-quotes-in-script-and-socket-paths ()
+  "T82: `sh -c' on the generated command works when script and socket paths hold spaces and '."
   :tags '(:integration)
   (claude-manager-test-with-env
     (let* ((base (claude-manager-test-make-socket-dir))
            (weird (expand-file-name "a b'c" base))
-           (script (expand-file-name "claude manager 'hook" weird)))
+           (script (expand-file-name "claude manager 'hook" weird))
+           (link (expand-file-name "s p'q.sock" weird)))
       (make-directory weird t)
-      (set-file-modes weird #o700)
       (copy-file claude-manager-hook-test-script script)
       (set-file-modes script #o755)
-      (claude-manager-test-link-programs
-       weird '("jq" "emacsclient" "base64" "timeout"))
-      (let ((server-socket-dir weird)
-            (server-name "s p'q")
-            (server-use-tcp nil)
-            (server-process nil)
-            (claude-manager-hooks-script script))
-        (unwind-protect
-            (progn
-              (server-start)
-              (claude-manager-hook-test-capturing
-                (let* ((socket (expand-file-name server-name weird))
-                       (programs
-                        (list :claude (expand-file-name "claude" weird)
-                              :jq (expand-file-name "jq" weird)
-                              :emacsclient (expand-file-name "emacsclient" weird)
-                              :base64 (expand-file-name "base64" weird)
-                              :timeout (expand-file-name "timeout" weird)))
-                       (json (claude-manager-hooks-settings-json
-                              claude-manager-hook-test-id socket programs))
-                       (cmd (claude-manager-hooks-test--command
-                             (claude-manager-hooks-test--parse json) "Stop"))
-                       (res (claude-manager-hook-test-run
-                             "sh" (list "-c" cmd)
-                             (claude-manager-test-fixture "stop"))))
-                  (should (eql 0 (plist-get res :code)))
-                  (should (equal "" (plist-get res :err)))
-                  (should (claude-manager-hook-test-wait-captured))
-                  (should (equal claude-manager-hook-test-id
-                                 (car (car claude-manager-hook-test-captured)))))))
-          (when (processp server-process)
-            (ignore-errors (delete-process server-process))))))))
+      (claude-manager-test-link-programs weird '("jq" "timeout" "nc"))
+      (claude-manager-hook-test-with-recorder socket
+        (make-symbolic-link socket link)
+        (let* ((claude-manager-hooks-script script)
+               (programs (list :claude (expand-file-name "claude" weird)
+                               :jq (expand-file-name "jq" weird)
+                               :timeout (expand-file-name "timeout" weird)
+                               :nc (expand-file-name "nc" weird)))
+               (json (claude-manager-hooks-settings-json
+                      claude-manager-hook-test-id link programs))
+               (cmd (claude-manager-hooks-test--command
+                     (claude-manager-hooks-test--parse json) "Stop"))
+               (res (claude-manager-hook-test-run
+                     "sh" (list "-c" cmd)
+                     (claude-manager-test-fixture "stop"))))
+          (should (eql 0 (plist-get res :code)))
+          (should (equal "" (plist-get res :err)))
+          (let ((lines (claude-manager-hook-test-wait-lines)))
+            (should (= 1 (length lines)))
+            (should (equal claude-manager-hook-test-id
+                           (alist-get 'emacs_id
+                                      (claude-manager-hook-test-line-json
+                                       (car lines)))))))))))
 
 ;;; claude-manager-hooks-test.el ends here
