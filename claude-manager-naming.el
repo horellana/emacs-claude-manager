@@ -44,6 +44,47 @@ Outside a project, only the name of DIR."
           (t (claude-manager-naming--leaf
               (or (claude-manager-session-dir session) ""))))))
 
+(defcustom claude-manager-buffer-name-max-length 60
+  "Longest part of a session buffer name that follows `*claude-manager:...*'.
+A longer name is cut and ends in an ellipsis."
+  :type 'integer
+  :group 'claude-manager)
+
+(defun claude-manager-naming--sanitize (text)
+  "Return TEXT on one line, without control or bidi characters, or nil if empty.
+Whitespace runs become one space; C0, C1 and DEL controls and the bidi
+controls U+202A-U+202E and U+2066-U+2069 are removed."
+  (when (stringp text)
+    (let* ((text (replace-regexp-in-string "[[:space:]]+" " " text))
+           (text (replace-regexp-in-string
+                  "[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]" ""
+                  text))
+           (text (string-trim text)))
+      (and (not (string-empty-p text)) text))))
+
+(defun claude-manager-naming-clean-title (title)
+  "Return TITLE, a terminal title, as a session title, or nil if it is empty.
+Drops the status mark Claude Code puts in front (one character that is not
+alphanumeric, followed by a space), collapses whitespace and removes control
+and bidi characters."
+  (when-let* ((text (claude-manager-naming--sanitize title)))
+    (claude-manager-naming--sanitize
+     (replace-regexp-in-string
+      "\\`[^[:alnum:][:space:]]\\( \\|\\'\\)" "" text))))
+
+(defun claude-manager-naming-buffer-name (place name)
+  "Return the buffer name of a session in PLACE with display name NAME.
+PLACE is the host label or directory name.  NAME is nil or empty for the
+bare `*claude-manager:PLACE*'; otherwise it follows, on one line and cut
+to `claude-manager-buffer-name-max-length'."
+  (let ((base (format "*claude-manager:%s*" place))
+        (name (claude-manager-naming--sanitize name))
+        (max claude-manager-buffer-name-max-length))
+    (cond ((null name) base)
+          ((> (length name) max)
+           (concat base " " (string-trim-right (substring name 0 (max 0 (1- max)))) "…"))
+          (t (concat base " " name)))))
+
 (defcustom claude-manager-context-windows '(("\\[1m\\]" . 1000000))
   "Context window sizes by model, as a list of (REGEXP . TOKENS).
 REGEXP is matched against the requested model of the transcript, or against

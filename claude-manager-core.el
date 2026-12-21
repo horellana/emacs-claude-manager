@@ -194,6 +194,55 @@ failed to unlock the keychain, so the password it used is forgotten."
                         :host))))))
     (claude-manager-events-apply session (list :name 'process-exit))))
 
+(defun claude-manager-core--place (session)
+  "Return the place that names the buffer of SESSION.
+Host and directory name for a remote session, else the directory name."
+  (let ((remote (and (claude-manager-core--remote-p session)
+                     (ignore-errors
+                       (claude-manager-remote--parse
+                        (claude-manager-session-dir session))))))
+    (if remote
+        (format "%s:%s" (plist-get remote :host)
+                (claude-manager-naming--leaf (plist-get remote :path)))
+      (claude-manager-naming--leaf (or (claude-manager-session-dir session) "")))))
+
+(defun claude-manager-core--sync-buffer-name (session)
+  "Name the terminal buffer of SESSION after its manual name or title.
+Do nothing when it has no live buffer or the buffer already has the name."
+  (let ((buf (let ((handle (claude-manager-session-handle session)))
+               (and handle (claude-manager-host-buffer handle)))))
+    (when (buffer-live-p buf)
+      (let* ((name (claude-manager-session-name session))
+             (title (claude-manager-session-title session))
+             (part (cond ((claude-manager-core--manual-name-p session) name)
+                         ((and (stringp title) (not (string-empty-p title)))
+                          title)))
+             (wanted (generate-new-buffer-name
+                      (claude-manager-naming-buffer-name
+                       (claude-manager-core--place session) part)
+                      (buffer-name buf))))
+        (unless (equal wanted (buffer-name buf))
+          (with-current-buffer buf (rename-buffer wanted)))))))
+
+(defun claude-manager-core--set-title (session title)
+  "Keep TITLE, a clean string or nil, as the title of SESSION if it is new.
+The registry save and the redraw are deferred."
+  (when (and title (not (equal title (claude-manager-session-title session))))
+    (setf (claude-manager-session-title session) title)
+    (claude-manager-core--schedule-save)
+    (claude-manager-events-schedule-redraw)
+    (claude-manager-core--sync-buffer-name session)))
+
+(defun claude-manager-core--on-title (session handle title)
+  "Follow TITLE, the raw terminal title of HANDLE, the process of SESSION.
+Ignored when SESSION is gone or HANDLE is not its current, live process."
+  (when (and (eq session (claude-manager-session-get
+                          (claude-manager-session-id session)))
+             (eq handle (claude-manager-session-handle session))
+             (claude-manager-host-live-p handle))
+    (claude-manager-core--set-title
+     session (claude-manager-naming-clean-title title))))
+
 (defun claude-manager-core--start (session backend dir args)
   "Start SESSION's process with BACKEND in DIR with ARGS and wire its exit.
 Signal `user-error' if it cannot start."
@@ -205,6 +254,9 @@ Signal `user-error' if it cannot start."
     (setf (claude-manager-session-handle session) handle)
     (claude-manager-host-on-exit
      handle (lambda (_) (claude-manager-core--on-exit session handle)))
+    (claude-manager-host-on-title
+     handle (lambda (title) (claude-manager-core--on-title session handle title)))
+    (claude-manager-core--sync-buffer-name session)
     handle))
 
 (defun claude-manager-core--launch (session programs args &optional extra)
@@ -1048,6 +1100,7 @@ paused."
     (setf (claude-manager-session-name session)
           (and (stringp name) (not (string-empty-p name)) name))
     (claude-manager-core--save)
+    (claude-manager-core--sync-buffer-name session)
     (claude-manager-events-schedule-redraw)))
 
 (defun claude-manager-set-tags (id tags)
@@ -1059,7 +1112,7 @@ paused."
 
 (defun claude-manager-core--apply-transcript (session transcript)
   "Keep what TRANSCRIPT, a plist (:title :usage), says about SESSION.
-The title is kept if it is new and SESSION has no manual name; the context
+The title is kept if it is new, also when SESSION has a manual name; the context
 percentage if it could be computed.  Do nothing if SESSION is no longer
 registered."
   (when (and transcript
@@ -1068,12 +1121,7 @@ registered."
     (let ((title (plist-get transcript :title))
           (context (claude-manager-naming-context-percent
                     (plist-get transcript :usage))))
-      (when (and title
-                 (not (claude-manager-core--manual-name-p session))
-                 (not (equal title (claude-manager-session-title session))))
-        (setf (claude-manager-session-title session) title)
-        (claude-manager-core--save)
-        (claude-manager-events-schedule-redraw))
+      (claude-manager-core--set-title session title)
       (when (and context
                  (not (equal context (claude-manager-session-context session))))
         (setf (claude-manager-session-context session) context)
