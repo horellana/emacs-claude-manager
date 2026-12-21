@@ -1,14 +1,15 @@
 ;;; claude-manager-test-helper.el --- Shared test helpers  -*- lexical-binding: t; -*-
 
-;; Wire format of the hook channel (fixed by the design, D3/D5), used by slice
-;; S3's script and slice S1's receiver; here only to build test input:
+;; Wire format of the private event channel (design D2), used here only to
+;; build test input:
 ;;
-;;   emacsclient --no-wait --socket-name SOCKET \
-;;     --eval '(claude-manager-hook-receive "EMACS-ID" "BASE64")'
+;;   {"v":1,"op":"event","emacs_id":"EMACS-ID","event":{...}}\n
 ;;
-;; BASE64 is base64 of the UTF-8 compact JSON produced by jq from the payload,
-;; keeping only hook_event_name, session_id, notification_type, reason,
-;; transcript_path, tool_name and agent_id.  `claude-manager-test-encode-payload' builds it the same way.
+;; The event object keeps only hook_event_name, session_id, notification_type,
+;; reason, transcript_path, tool_name and agent_id (nulls dropped), as the hook
+;; script does.  `claude-manager-test-event-line' builds that line,
+;; `claude-manager-test-fixture-line' builds it from a fixture and
+;; `claude-manager-test-deliver' pushes a line through the receiver.
 
 ;;; Code:
 
@@ -69,8 +70,12 @@ Outside one, delete it when Emacs exits."
                             "home/.cache" "home/.local/state" "home/.emacs.d"))
                  (make-directory (expand-file-name d claude-manager-test-root) t)))
           (bin (directory-file-name claude-manager-test-bin-dir))
+          (xdg-runtime (expand-file-name "xdg-run" claude-manager-test-root))
+          (_mk-xdg (progn (make-directory xdg-runtime t)
+                          (set-file-modes xdg-runtime #o700)))
           (process-environment
            (append (list (concat "HOME=" home)
+                         (concat "XDG_RUNTIME_DIR=" xdg-runtime)
                          (concat "XDG_CONFIG_HOME=" home "/.config")
                          (concat "XDG_DATA_HOME=" home "/.local/share")
                          (concat "XDG_CACHE_HOME=" home "/.cache")
@@ -81,7 +86,7 @@ Outside one, delete it when Emacs exits."
           (user-emacs-directory (file-name-as-directory
                                  (expand-file-name ".emacs.d" home)))
           (default-directory (file-name-as-directory home)))
-     (ignore _mk)
+     (ignore _mk _mk-xdg)
      (unwind-protect (progn ,@body)
        (dolist (d (cons claude-manager-test-root
                         claude-manager-test--cleanup-dirs))
@@ -410,6 +415,40 @@ Return PRED's last value."
 (defconst claude-manager-test--kept-fields
   '(hook_event_name session_id notification_type reason transcript_path
     tool_name agent_id))
+
+(defun claude-manager-test--text (json)
+  "JSON as returned by `json-serialize', as a multibyte text string."
+  (if (multibyte-string-p json) json (decode-coding-string json 'utf-8)))
+
+(defun claude-manager-test-event-line (emacs-id payload)
+  "Return the line the hook script sends for PAYLOAD, ending in a newline.
+PAYLOAD is a JSON string or an alist with symbol keys; only the kept fields
+survive and null values are dropped."
+  (let* ((alist (if (stringp payload)
+                    (json-parse-string payload :object-type 'alist)
+                  payload))
+         (kept (cl-remove-if-not
+                (lambda (kv) (and (memq (car kv) claude-manager-test--kept-fields)
+                                  (not (eq (cdr kv) :null))))
+                alist)))
+    (concat (claude-manager-test--text
+             (json-serialize `((v . 1) (op . "event") (emacs_id . ,emacs-id)
+                               (event . ,kept))))
+            "\n")))
+
+(defun claude-manager-test-fixture-line (name emacs-id &optional session-id)
+  "Return the event line for fixture NAME addressed to EMACS-ID."
+  (claude-manager-test-event-line
+   emacs-id (claude-manager-test-fixture name session-id)))
+
+(defun claude-manager-test-deliver (line)
+  "Decode LINE and, if it is a valid event, apply it synchronously.
+Return nil."
+  (let ((msg (claude-manager-events-decode line)))
+    (when (eq (plist-get msg :op) 'event)
+      (claude-manager-events-receive (plist-get msg :emacs-id)
+                                     (plist-get msg :event))))
+  nil)
 
 (defun claude-manager-test-encode-payload (payload)
   "Return the BASE64 argument the hook script would send for PAYLOAD.

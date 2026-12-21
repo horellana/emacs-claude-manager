@@ -8,6 +8,7 @@
 (require 'claude-manager-model nil t)
 (require 'claude-manager-host nil t)
 (require 'claude-manager-events nil t)
+(require 'claude-manager-hooks nil t)
 (require 'claude-manager-worktrees-test-helper)
 (require 'claude-manager-remote-test-helper)
 
@@ -39,15 +40,54 @@
                         timer-list)
           (claude-manager-test-fake-timers)))
 
+(defconst claude-manager-events-test--old-id "0a0a0a0a-0000-4000-8000-0000000000a1"
+  "Conversation id of the sessions the tests register.")
+(defconst claude-manager-events-test--new-id "0b0b0b0b-0000-4000-8000-0000000000b2")
+(defconst claude-manager-events-test--after-clear-id "0c0c0c0c-0000-4000-8000-0000000000c3")
+(defconst claude-manager-events-test--eid "11111111-2222-4333-8444-555555555555"
+  "A valid Emacs-side id for the pure decoding tests.")
+
 (defun claude-manager-events-test--session (state &optional handle)
   "Register and return a session in STATE."
   (claude-manager-session-register
    (make-claude-manager-session
-    :id (claude-manager-uuid) :claude-session-id "old-claude-id"
+    :id (claude-manager-uuid)
+    :claude-session-id claude-manager-events-test--old-id
     :state state :changed-at 1.0 :handle handle)))
 
-(defun claude-manager-events-test--b64 (string)
-  (base64-encode-string (encode-coding-string string 'utf-8) t))
+(defun claude-manager-events-test--json (object)
+  "OBJECT (alist, vector, string...) as JSON text."
+  (claude-manager-test--text (json-serialize object)))
+
+(defun claude-manager-events-test--event (name &rest more)
+  "A valid event alist for hook NAME, with the alist entries MORE appended."
+  (append `((hook_event_name . ,name)
+            (session_id . ,claude-manager-events-test--old-id))
+          more))
+
+(defun claude-manager-events-test--envelope (event &rest more)
+  "Wire line of the event alist EVENT, with the envelope entries MORE appended."
+  (concat (claude-manager-events-test--json
+           (append `((v . 1) (op . "event")
+                     (emacs_id . ,claude-manager-events-test--eid)
+                     (event . ,event))
+                   more))
+          "\n"))
+
+(defun claude-manager-events-test--raw-envelope (event-json)
+  "Wire line whose event is the JSON text EVENT-JSON, written by hand."
+  (format "{\"v\":1,\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":%s}\n"
+          claude-manager-events-test--eid event-json))
+
+(defun claude-manager-events-test--password-line (nonce)
+  (concat (claude-manager-events-test--json
+           `((v . 1) (op . "password") (nonce . ,nonce)))
+          "\n"))
+
+(defun claude-manager-events-test--decoded-event (line)
+  "The event plist `claude-manager-events-decode' gives for LINE, or nil."
+  (let ((msg (claude-manager-events-decode line)))
+    (and (eq (plist-get msg :op) 'event) (plist-get msg :event))))
 
 (defun claude-manager-events-test--send (session name &rest fields)
   "Send hook event NAME with FIELDS (alist-style plist of strings) for SESSION."
@@ -62,9 +102,8 @@
       (push (cons 'tool_name (plist-get fields :tool-name)) alist))
     (when (plist-get fields :agent-id)
       (push (cons 'agent_id (plist-get fields :agent-id)) alist))
-    (claude-manager-hook-receive
-     (claude-manager-session-id session)
-     (claude-manager-test-encode-payload alist))))
+    (claude-manager-test-deliver
+     (claude-manager-test-event-line (claude-manager-session-id session) alist))))
 
 (defun claude-manager-events-test--send-fixture (session fixture &optional event-name extra)
   "Send FIXTURE for SESSION, optionally rewriting EVENT-NAME and merging EXTRA."
@@ -75,8 +114,8 @@
     (when event-name
       (setf (alist-get 'hook_event_name alist) event-name))
     (dolist (kv extra) (setf (alist-get (car kv) alist) (cdr kv)))
-    (claude-manager-hook-receive (claude-manager-session-id session)
-                                 (claude-manager-test-encode-payload alist))))
+    (claude-manager-test-deliver
+     (claude-manager-test-event-line (claude-manager-session-id session) alist))))
 
 ;;; changed-at (T25)
 
@@ -149,8 +188,10 @@
 (ert-deftest claude-manager-events-claude-session-id-follows-the-payload ()
   (claude-manager-events-test--with-env
     (let ((s (claude-manager-events-test--session 'idle)))
-      (claude-manager-events-test--send s "UserPromptSubmit" :session-id "new-id-1")
-      (should (equal "new-id-1" (claude-manager-session-claude-session-id s))))))
+      (claude-manager-events-test--send s "UserPromptSubmit"
+                                        :session-id claude-manager-events-test--new-id)
+      (should (equal claude-manager-events-test--new-id
+                     (claude-manager-session-claude-session-id s))))))
 
 (ert-deftest claude-manager-events-session-end-for-clear-keeps-row-alive-and-next-event-updates-id ()
   (claude-manager-events-test--with-env
@@ -159,9 +200,9 @@
       (should (eq 'working (claude-manager-session-state s)))
       (should (eq s (claude-manager-session-get (claude-manager-session-id s))))
       (claude-manager-events-test--send s "UserPromptSubmit"
-                                        :session-id "after-clear-id")
+                                        :session-id claude-manager-events-test--after-clear-id)
       (should (eq 'working (claude-manager-session-state s)))
-      (should (equal "after-clear-id"
+      (should (equal claude-manager-events-test--after-clear-id
                      (claude-manager-session-claude-session-id s))))))
 
 (ert-deftest claude-manager-events-session-end-on-exit-leaves-the-session-untouched-and-it-keeps-working ()
@@ -193,70 +234,513 @@
       (should (eq 'dead (claude-manager-session-state s)))
       (should (= 1.0 (claude-manager-session-changed-at s))))))
 
-;;; Input validation (T27, T28)
+;;; Applying decoded messages (T19-T23)
 
-(ert-deftest claude-manager-events-malformed-input-is-dropped-without-signaling ()
+(ert-deftest claude-manager-events-receive-never-signals-and-returns-nil-for-any-input ()
   (claude-manager-events-test--with-env
     (let* ((s (claude-manager-events-test--session 'idle))
            (calls 0)
-           (b #'claude-manager-events-test--b64)
-           (inputs (list "!!!not base64!!!"
-                         (funcall b "this is not json")
-                         (funcall b "{\"hook_event_name\":")
-                         ""
-                         (funcall b "[]")
-                         (funcall b "[{\"hook_event_name\":\"Stop\",\"session_id\":\"x\"}]")
-                         (funcall b "\"just a string\"")
-                         (funcall b "42")
-                         (funcall b "null")
-                         (funcall b "{\"session_id\":\"x\"}")
-                         (funcall b "{\"hook_event_name\":\"UserPromptSubmit\"}")
-                         (funcall b "{\"hook_event_name\":7,\"session_id\":\"x\"}")
-                         (funcall b "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":7}")
-                         (funcall b "{\"hook_event_name\":null,\"session_id\":\"x\"}")
-                         (funcall b "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":null}")
-                         nil 42 'sym)))
+           (good (claude-manager-events-test--decoded-event
+                  (claude-manager-test-fixture-line
+                   "user-prompt-submit" claude-manager-events-test--eid))))
       (add-hook 'claude-manager-session-event-functions
                 (lambda (&rest _) (cl-incf calls)))
-      (dolist (input inputs)
-        (should-not (condition-case err
-                        (claude-manager-hook-receive (claude-manager-session-id s) input)
-                      (error (list 'signaled input err))))
-        (should (eq 'idle (claude-manager-session-state s)))
-        (should (= 1.0 (claude-manager-session-changed-at s)))
-        (should (equal "old-claude-id" (claude-manager-session-claude-session-id s))))
-      (should (= 0 calls)))))
+      (dolist (id (list nil 42 'sym "" (list "x") "nope"
+                        (claude-manager-session-id s)))
+        (dolist (event (list nil 42 "garbage" 'sym '(:name) '(1 2 3) good))
+          (unless (and (equal id (claude-manager-session-id s)) (equal event good))
+            (should-not (condition-case err
+                            (claude-manager-events-receive id event)
+                          (error (list 'signaled id event err)))))))
+      (should (eq 'idle (claude-manager-session-state s)))
+      (should (= 0 calls))
+      (should (equal claude-manager-events-test--old-id
+                     (claude-manager-session-claude-session-id s))))))
 
-(ert-deftest claude-manager-events-non-string-emacs-id-is-dropped-without-signaling ()
+(ert-deftest claude-manager-events-receive-applies-a-decoded-event-and-returns-nil ()
   (claude-manager-events-test--with-env
-    (let ((s (claude-manager-events-test--session 'idle)))
-      (dolist (id (list nil 42 'sym "" (list "x")))
-        (should-not (condition-case err
-                        (claude-manager-hook-receive
-                         id (claude-manager-test-fixture-encoded
-                             "user-prompt-submit"))
-                      (error (list 'signaled id err)))))
-      (should (eq 'idle (claude-manager-session-state s))))))
+    (let* ((s (claude-manager-events-test--session 'idle))
+           (event (claude-manager-events-test--decoded-event
+                   (claude-manager-test-fixture-line
+                    "user-prompt-submit" (claude-manager-session-id s)
+                    claude-manager-events-test--new-id))))
+      (should event)
+      (should-not (claude-manager-events-receive (claude-manager-session-id s) event))
+      (should (eq 'working (claude-manager-session-state s)))
+      (should (equal claude-manager-events-test--new-id
+                     (claude-manager-session-claude-session-id s))))))
 
-(ert-deftest claude-manager-events-unknown-emacs-id-is-dropped-and-others-untouched ()
+(ert-deftest claude-manager-events-an-event-for-an-unknown-emacs-id-changes-no-session ()
   (claude-manager-events-test--with-env
     (let ((a (claude-manager-events-test--session 'idle))
           (b (claude-manager-events-test--session 'done))
           (calls 0))
       (add-hook 'claude-manager-session-event-functions
                 (lambda (&rest _) (cl-incf calls)))
-      (should-not (claude-manager-hook-receive
-                   "no-such-session"
-                   (claude-manager-test-fixture-encoded "user-prompt-submit")))
+      (should-not (claude-manager-test-deliver
+                   (claude-manager-test-fixture-line
+                    "user-prompt-submit" "99999999-8888-4777-8666-555555555555")))
       (should (eq 'idle (claude-manager-session-state a)))
       (should (eq 'done (claude-manager-session-state b)))
+      (should (= 0 calls))
+      (should (equal claude-manager-events-test--old-id
+                     (claude-manager-session-claude-session-id a))))))
+
+(ert-deftest claude-manager-events-an-invalid-session-id-leaves-the-resumable-conversation-unchanged ()
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'idle)) (calls 0))
+      (add-hook 'claude-manager-session-event-functions
+                (lambda (&rest _) (cl-incf calls)))
+      (dolist (bad '("x" "" "c1aude00-0000-4000-8000-000000000001"))
+        (should-not (claude-manager-events-test--send
+                     s "UserPromptSubmit" :session-id bad))
+        (should (eq 'idle (claude-manager-session-state s)))
+        (should (= 1.0 (claude-manager-session-changed-at s)))
+        (should (equal claude-manager-events-test--old-id
+                       (claude-manager-session-claude-session-id s))))
       (should (= 0 calls)))))
 
-(ert-deftest claude-manager-events-receive-always-returns-nil ()
+(ert-deftest claude-manager-events-an-unknown-hook-event-name-leaves-the-session-state-unchanged ()
   (claude-manager-events-test--with-env
-    (let ((s (claude-manager-events-test--session 'idle)))
-      (should (null (claude-manager-events-test--send s "UserPromptSubmit")))
-      (should (null (claude-manager-hook-receive "nope" "garbage"))))))
+    (dolist (case '(("Bogus" idle) ("stop" working) ("process-exit" working)
+                    ("resume" dead) ("visit" done) ("" idle)))
+      (ert-info ((car case))
+        (let ((s (claude-manager-events-test--session (cadr case))) (calls 0))
+          (add-hook 'claude-manager-session-event-functions
+                    (lambda (&rest _) (cl-incf calls)))
+          (should-not (claude-manager-events-test--send s (car case)))
+          (should (eq (cadr case) (claude-manager-session-state s)))
+          (should (= 1.0 (claude-manager-session-changed-at s)))
+          (should (= 0 calls))
+          (remove-hook 'claude-manager-session-event-functions
+                       (car claude-manager-session-event-functions)))))))
+
+(ert-deftest claude-manager-events-version-2-or-an-extra-envelope-field-changes-no-session ()
+  (claude-manager-events-test--with-env
+    (let* ((s (claude-manager-events-test--session 'idle))
+           (id (claude-manager-session-id s))
+           (event `((hook_event_name . "UserPromptSubmit")
+                    (session_id . ,claude-manager-events-test--old-id)))
+           (calls 0))
+      (add-hook 'claude-manager-session-event-functions
+                (lambda (&rest _) (cl-incf calls)))
+      (dolist (line (list
+                     (concat (claude-manager-events-test--json
+                              `((v . 2) (op . "event") (emacs_id . ,id) (event . ,event)))
+                             "\n")
+                     (concat (claude-manager-events-test--json
+                              `((v . 1) (op . "event") (emacs_id . ,id) (event . ,event)
+                                (extra . "x")))
+                             "\n")))
+        (should-not (claude-manager-test-deliver line))
+        (should (eq 'idle (claude-manager-session-state s))))
+      ;; Control: the same message with version 1 and no extra field applies.
+      (claude-manager-test-deliver
+       (concat (claude-manager-events-test--json
+                `((v . 1) (op . "event") (emacs_id . ,id) (event . ,event)))
+               "\n"))
+      (should (eq 'working (claude-manager-session-state s)))
+      (should (= 1 calls)))))
+
+;;; Decoding (T1-T18): pure, no session is touched
+
+(ert-deftest claude-manager-events-decode-returns-the-event-plist-of-a-valid-message ()
+  (let* ((msg (claude-manager-events-decode
+               (claude-manager-events-test--envelope
+                (claude-manager-events-test--event
+                 "PreToolUse" '(tool_name . "Bash") '(agent_id . "a1")
+                 '(notification_type . "idle_prompt") '(reason . "r")
+                 '(transcript_path . "/tmp/t.jsonl")))))
+         (ev (plist-get msg :event)))
+    (should (eq 'event (plist-get msg :op)))
+    (should (equal claude-manager-events-test--eid (plist-get msg :emacs-id)))
+    (should (= 6 (length msg)))
+    (should (= 14 (length ev)))
+    (should (equal "PreToolUse" (plist-get ev :name)))
+    (should (equal claude-manager-events-test--old-id (plist-get ev :session-id)))
+    (should (equal "idle_prompt" (plist-get ev :notification-type)))
+    (should (equal "r" (plist-get ev :reason)))
+    (should (equal "/tmp/t.jsonl" (plist-get ev :transcript-path)))
+    (should (equal "Bash" (plist-get ev :tool-name)))
+    (should (equal "a1" (plist-get ev :agent-id)))))
+
+(ert-deftest claude-manager-events-decode-leaves-absent-optional-fields-nil ()
+  (let ((ev (claude-manager-events-test--decoded-event
+             (claude-manager-events-test--envelope
+              (claude-manager-events-test--event "Stop")))))
+    (should (equal "Stop" (plist-get ev :name)))
+    (dolist (key '(:notification-type :reason :transcript-path :tool-name :agent-id))
+      (should-not (plist-get ev key)))))
+
+(ert-deftest claude-manager-events-decode-accepts-the-line-with-or-without-its-newline ()
+  (let ((line (claude-manager-events-test--envelope
+               (claude-manager-events-test--event "Stop"))))
+    (should (string-suffix-p "\n" line))
+    (should (claude-manager-events-test--decoded-event line))
+    (should (claude-manager-events-test--decoded-event (string-remove-suffix "\n" line)))))
+
+(ert-deftest claude-manager-events-decode-accepts-every-registered-hook-event-name ()
+  (should claude-manager-hooks--events)
+  (dolist (name claude-manager-hooks--events)
+    (ert-info (name)
+      (should (equal name (plist-get
+                           (claude-manager-events-test--decoded-event
+                            (claude-manager-events-test--envelope
+                             (claude-manager-events-test--event name)))
+                           :name))))))
+
+(ert-deftest claude-manager-events-decode-accepts-the-line-the-fixtures-produce ()
+  (dolist (f '("user-prompt-submit" "pre-tool-use" "permission-request" "stop"
+               "session-end" "subagent-start" "notification-permission-prompt"))
+    (ert-info (f)
+      (let ((msg (claude-manager-events-decode
+                  (claude-manager-test-fixture-line f claude-manager-events-test--eid))))
+        (should (eq 'event (plist-get msg :op)))
+        (should (equal claude-manager-events-test--eid (plist-get msg :emacs-id)))
+        (should (equal claude-manager-test-fixture-session-id
+                       (plist-get (plist-get msg :event) :session-id)))))))
+
+(ert-deftest claude-manager-events-decode-drops-an-unknown-version ()
+  (let ((event (claude-manager-events-test--event "Stop")))
+    (dolist (v (list "2" "0" "\"1\"" "1.0" "true" "null" "[1]" "-1" "1e0"))
+      (ert-info (v)
+        (should-not (claude-manager-events-decode
+                     (format "{\"v\":%s,\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":%s}\n"
+                             v claude-manager-events-test--eid
+                             (claude-manager-events-test--json event))))
+        (should-not (claude-manager-events-decode
+                     (format "{\"v\":%s,\"op\":\"password\",\"nonce\":\"0a1b2c3d\"}\n" v)))))
+    (should-not (claude-manager-events-decode
+                 (format "{\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":%s}\n"
+                         claude-manager-events-test--eid
+                         (claude-manager-events-test--json event))))
+    (should-not (claude-manager-events-decode
+                 "{\"op\":\"password\",\"nonce\":\"0a1b2c3d\"}\n"))))
+
+(ert-deftest claude-manager-events-decode-drops-an-envelope-with-an-unknown-or-missing-field ()
+  (let ((event (claude-manager-events-test--event "Stop"))
+        (eid claude-manager-events-test--eid))
+    (dolist (line
+             (list
+              ;; event: an extra field, or a missing one
+              (claude-manager-events-test--envelope event '(extra . 1))
+              (claude-manager-events-test--envelope event '(nonce . "0a1b2c3d"))
+              (claude-manager-events-test--json
+               `((v . 1) (op . "event") (event . ,event)))
+              (claude-manager-events-test--json
+               `((v . 1) (op . "event") (emacs_id . ,eid)))
+              ;; password: an extra field, or a missing one
+              (claude-manager-events-test--json
+               '((v . 1) (op . "password") (nonce . "0a1b2c3d") (extra . 1)))
+              (claude-manager-events-test--json
+               `((v . 1) (op . "password") (nonce . "0a1b2c3d") (emacs_id . ,eid)))
+              (claude-manager-events-test--json
+               `((v . 1) (op . "password") (nonce . "0a1b2c3d") (event . ,event)))
+              (claude-manager-events-test--json
+               '((v . 1) (op . "password")))))
+      (ert-info (line)
+        (should-not (claude-manager-events-decode line))
+        (should-not (claude-manager-events-decode (concat line "\n")))))
+    ;; Controls: the exact key sets are accepted.
+    (should (claude-manager-events-decode (claude-manager-events-test--envelope event)))
+    (should (claude-manager-events-decode
+             (claude-manager-events-test--password-line "0a1b2c3d")))))
+
+(ert-deftest claude-manager-events-decode-drops-an-unknown-operation ()
+  (let ((event (claude-manager-events-test--event "Stop")))
+    (dolist (op '("eval" "" "Event" "events" 7 :null :false))
+      (ert-info ((format "%S" op))
+        (should-not (claude-manager-events-decode
+                     (concat (claude-manager-events-test--json
+                              `((v . 1) (op . ,op)
+                                (emacs_id . ,claude-manager-events-test--eid)
+                                (event . ,event)))
+                             "\n")))))
+    (should-not (claude-manager-events-decode
+                 (concat (claude-manager-events-test--json
+                          `((v . 1) (emacs_id . ,claude-manager-events-test--eid)
+                            (event . ,event)))
+                         "\n")))))
+
+(ert-deftest claude-manager-events-decode-drops-non-json-and-non-object-lines-without-signaling ()
+  (dolist (line (list "!!!not json!!!" "this is not json" "{\"v\":" "" "\n" " \n"
+                      "(kill-emacs)" "(kill-emacs)\n" "-eval (kill-emacs) \n"
+                      "-eval (kill-emacs) " "[]" "[]\n" "\"just a string\"" "42" "null"
+                      "true" "{\"v\":1,}" "{'v':1}" "][" "{" "}"
+                      (format "[%s]" (claude-manager-events-test--json
+                                      (claude-manager-events-test--event "Stop")))))
+    (ert-info ((format "%S" line))
+      (should-not (condition-case err
+                      (claude-manager-events-decode line)
+                    (error (list 'signaled line err)))))))
+
+(ert-deftest claude-manager-events-decode-drops-deeply-nested-json-without-signaling ()
+  ;; Bare nested values are not objects: dropped.
+  (dolist (line (list (make-string 12000 ?\[)
+                      (concat (make-string 12000 ?\[) "\n")
+                      (apply #'concat (make-list 3000 "{\"a\":"))))
+    (should (< (string-bytes line) 16384))
+    (should-not (condition-case err
+                    (claude-manager-events-decode line)
+                  (error (list 'signaled err)))))
+  ;; The deepest nesting that fits the cap, inside an unknown field of the
+  ;; event: no signal; the message is either dropped or accepted with the
+  ;; nested field ignored.
+  (let ((line (claude-manager-events-test--raw-envelope
+               (concat "{\"hook_event_name\":\"Stop\",\"session_id\":\""
+                       claude-manager-events-test--old-id
+                       "\",\"x\":" (make-string 7900 ?\[)
+                       (make-string 7900 ?\]) "}"))))
+    (should (< (string-bytes line) 16384))
+    (let ((msg (condition-case err
+                   (claude-manager-events-decode line)
+                 (error (ert-fail (list 'signaled err))))))
+      (should (or (null msg)
+                  (equal "Stop" (plist-get (plist-get msg :event) :name)))))))
+
+(ert-deftest claude-manager-events-decode-drops-an-over-cap-deeply-nested-line-without-signaling ()
+  "The size cap drops a 12000-level line (over 16 KiB) before it is parsed."
+  (let ((line (concat (make-string 12000 ?\[) (make-string 12000 ?\]))))
+    (should (> (string-bytes line) 16384))
+    (should-not (condition-case err
+                    (claude-manager-events-decode line)
+                  (error (list 'signaled err))))))
+
+(defun claude-manager-events-test--line-of-bytes (n &optional multibyte)
+  "A valid event line of exactly N UTF-8 bytes, its trailing newline included.
+The size is made up with an unknown field of the event, which is ignored.  With
+MULTIBYTE the padding is made of 3-byte characters (plus ASCII for the rest)."
+  (let* ((base (claude-manager-events-test--raw-envelope
+                (format "{\"hook_event_name\":\"Stop\",\"session_id\":\"%s\",\"pad\":\"\"}"
+                        claude-manager-events-test--old-id)))
+         (room (- n (claude-manager-test-utf8-bytes base)))
+         (pad (if multibyte
+                  (concat (make-string (/ room 3) ?日) (make-string (% room 3) ?x))
+                (make-string room ?x))))
+    (should (>= room 0))
+    (let ((line (replace-regexp-in-string "\"pad\":\"\"" (concat "\"pad\":\"" pad "\"")
+                                          base t t)))
+      (should (= n (claude-manager-test-utf8-bytes line)))
+      line)))
+
+(ert-deftest claude-manager-events-decode-drops-a-line-well-over-the-size-limit ()
+  (should (claude-manager-events-test--decoded-event
+           (claude-manager-events-test--line-of-bytes 2000)))
+  (should-not (claude-manager-events-decode
+               (claude-manager-events-test--line-of-bytes 32768)))
+  (should-not (claude-manager-events-decode
+               (string-remove-suffix
+                "\n" (claude-manager-events-test--line-of-bytes 32768)))))
+
+(ert-deftest claude-manager-events-decode-accepts-a-line-at-the-limit-and-drops-one-byte-more ()
+  "The 16 KiB limit is 16384 UTF-8 bytes, the newline included."
+  (dolist (multibyte '(nil t))
+    (ert-info ((format "multibyte padding: %s" multibyte))
+      (let ((at-limit (claude-manager-events-test--line-of-bytes 16384 multibyte))
+            (over (claude-manager-events-test--line-of-bytes 16385 multibyte))
+            (under (claude-manager-events-test--line-of-bytes 16383 multibyte)))
+        ;; With the newline on the line.
+        (should (claude-manager-events-test--decoded-event at-limit))
+        (should (claude-manager-events-test--decoded-event under))
+        (should-not (claude-manager-events-decode over))
+        ;; Without it: the newline still counts.
+        (should (claude-manager-events-test--decoded-event
+                 (string-remove-suffix "\n" at-limit)))
+        (should-not (claude-manager-events-decode (string-remove-suffix "\n" over)))))))
+
+(ert-deftest claude-manager-events-decode-counts-bytes-not-characters-for-the-limit ()
+  ;; 6000 three-byte characters are 18000 bytes: over the limit, though they
+  ;; are far fewer than 16384 characters.
+  (let ((line (claude-manager-events-test--raw-envelope
+               (format "{\"hook_event_name\":\"Stop\",\"session_id\":\"%s\",\"pad\":\"%s\"}"
+                       claude-manager-events-test--old-id (make-string 6000 ?日)))))
+    (should (< (length line) 16384))
+    (should-not (claude-manager-events-decode line))))
+
+(ert-deftest claude-manager-events-decode-ignores-unknown-fields-inside-the-event ()
+  (let* ((plain (claude-manager-events-test--decoded-event
+                 (claude-manager-events-test--envelope
+                  (claude-manager-events-test--event "PreToolUse" '(tool_name . "Bash")))))
+         (rich (claude-manager-events-test--decoded-event
+                (claude-manager-events-test--envelope
+                 (claude-manager-events-test--event
+                  "PreToolUse" '(tool_name . "Bash") '(cwd . "/x") '(prompt_id . "p")
+                  '(tool_input . ((command . "ls") (nested . [1 2 3])))
+                  '(effort . ((level . "medium"))) '(permission_mode . "default"))))))
+    (should plain)
+    (should (equal plain rich))))
+
+(ert-deftest claude-manager-events-decode-drops-a-non-uuid-session-id ()
+  (let ((uuid claude-manager-events-test--old-id))
+    (dolist (bad (list "x" "" "c1aude00-0000-4000-8000-000000000001"
+                       (concat uuid "\n") (concat uuid "x") (concat " " uuid)
+                       (concat uuid " ") (substring uuid 1) (upcase "zzzzzzzz-0000-4000-8000-000000000001")
+                       7 :false t))
+      (ert-info ((format "%S" bad))
+        (should-not (claude-manager-events-decode
+                     (claude-manager-events-test--envelope
+                      `((hook_event_name . "Stop") (session_id . ,bad)))))))
+    (should-not (claude-manager-events-decode
+                 (claude-manager-events-test--envelope
+                  '((hook_event_name . "Stop")))))
+    (should (claude-manager-events-decode
+             (claude-manager-events-test--envelope
+              `((hook_event_name . "Stop") (session_id . ,uuid)))))))
+
+(ert-deftest claude-manager-events-decode-drops-a-non-uuid-emacs-id ()
+  (let ((event (claude-manager-events-test--event "Stop"))
+        (uuid claude-manager-events-test--eid))
+    (dolist (bad (list "x" "" "no-such-session" "c1aude00-0000-4000-8000-000000000001"
+                       (concat uuid "\n") (concat uuid "x") (concat " " uuid) 7 :false))
+      (ert-info ((format "%S" bad))
+        (should-not (claude-manager-events-decode
+                     (concat (claude-manager-events-test--json
+                              `((v . 1) (op . "event") (emacs_id . ,bad) (event . ,event)))
+                             "\n")))))))
+
+(ert-deftest claude-manager-events-decode-drops-an-unregistered-hook-event-name ()
+  (dolist (bad (list "Bogus" "stop" "STOP" "process-exit" "resume" "visit" ""
+                     "Stop " "Stop\n" 7 :false))
+    (ert-info ((format "%S" bad))
+      (should-not (claude-manager-events-decode
+                   (claude-manager-events-test--envelope
+                    `((hook_event_name . ,bad)
+                      (session_id . ,claude-manager-events-test--old-id)))))))
+  (should-not (claude-manager-events-decode
+               (claude-manager-events-test--envelope
+                `((session_id . ,claude-manager-events-test--old-id))))))
+
+(ert-deftest claude-manager-events-decode-accepts-optional-text-up-to-4096-characters-and-drops-longer ()
+  (dolist (field '(notification_type reason transcript_path tool_name agent_id))
+    (dolist (fill '(?x ?ñ))
+      (ert-info ((format "%s filled with %c" field fill))
+        (let* ((ok (make-string 4096 fill))
+               (long (make-string 4097 fill))
+               (ev (claude-manager-events-test--decoded-event
+                    (claude-manager-events-test--envelope
+                     (claude-manager-events-test--event "Stop" (cons field ok))))))
+          (should ev)
+          (should (equal ok (plist-get
+                             ev (pcase field
+                                  ('notification_type :notification-type)
+                                  ('reason :reason)
+                                  ('transcript_path :transcript-path)
+                                  ('tool_name :tool-name)
+                                  ('agent_id :agent-id)))))
+          (should-not (claude-manager-events-decode
+                       (claude-manager-events-test--envelope
+                        (claude-manager-events-test--event "Stop" (cons field long))))))))))
+
+(ert-deftest claude-manager-events-decode-drops-an-event-whose-optional-field-is-not-text ()
+  (dolist (field '(notification_type reason transcript_path tool_name agent_id))
+    (dolist (bad (list 7 1.5 '((a . 1)) [1] [] t :false))
+      (ert-info ((format "%s = %S" field bad))
+        (should-not (claude-manager-events-decode
+                     (claude-manager-events-test--envelope
+                      (claude-manager-events-test--event "Stop" (cons field bad)))))))
+    ;; null counts as absent: the event is accepted with the field nil.
+    (ert-info ((format "%s = null" field))
+      (let ((ev (claude-manager-events-test--decoded-event
+                 (claude-manager-events-test--envelope
+                  (claude-manager-events-test--event "Stop" (cons field :null))))))
+        (should (equal "Stop" (plist-get ev :name)))
+        (should-not (plist-get ev (intern (concat ":" (string-replace
+                                                       "_" "-" (symbol-name field))))))))))
+
+(ert-deftest claude-manager-events-decode-returns-lisp-in-text-fields-as-text-without-evaluating ()
+  (let ((killed nil)
+        (texts '("(setq claude-manager-events-test--pwned t)"
+                 "#1=(a . #1#)" "(kill-emacs)" "-eval (kill-emacs) "
+                 "#.(setq claude-manager-events-test--pwned t)")))
+    (cl-letf (((symbol-function 'kill-emacs) (lambda (&rest _) (setq killed t))))
+      (dolist (text texts)
+        (ert-info (text)
+          (let ((ev (claude-manager-events-test--decoded-event
+                     (claude-manager-events-test--envelope
+                      (claude-manager-events-test--event
+                       "Notification" (cons 'reason text) (cons 'tool_name text))))))
+            (should (equal text (plist-get ev :reason)))
+            (should (equal text (plist-get ev :tool-name))))))
+      ;; The same text as the whole line is just invalid input.
+      (dolist (text texts)
+        (should-not (claude-manager-events-decode (concat text "\n")))))
+    (should-not killed)
+    (should-not (boundp 'claude-manager-events-test--pwned))))
+
+(ert-deftest claude-manager-events-decode-returns-the-nonce-of-a-password-message-and-drops-a-malformed-nonce ()
+  (dolist (line (list (claude-manager-events-test--password-line "0a1b2c3d")
+                      (string-remove-suffix
+                       "\n" (claude-manager-events-test--password-line "0a1b2c3d"))))
+    (let ((msg (claude-manager-events-decode line)))
+      (should (eq 'password (plist-get msg :op)))
+      (should (equal "0a1b2c3d" (plist-get msg :nonce)))
+      (should (= 4 (length msg)))))
+  (dolist (bad (list "0a1b2c3" "0a1b2c3d4" "zzzzzzzz" "" "0a1b2c3d\n" " 0a1b2c3d"
+                     "0a1b2c3d " "0a1b 2c3" 12345678 :false :null))
+    (ert-info ((format "%S" bad))
+      (should-not (claude-manager-events-decode
+                   (claude-manager-events-test--password-line bad))))))
+
+(ert-deftest claude-manager-events-decode-never-yields-an-unvalidated-duplicate-value ()
+  (let* ((good claude-manager-events-test--old-id)
+         (bad "x")
+         (eid claude-manager-events-test--eid)
+         (lines
+          (list
+           (format "{\"v\":1,\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":{\"hook_event_name\":\"Stop\",\"session_id\":\"%s\",\"session_id\":\"%s\"}}\n" eid bad good)
+           (format "{\"v\":1,\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":{\"hook_event_name\":\"Stop\",\"session_id\":\"%s\",\"session_id\":\"%s\"}}\n" eid good bad)
+           (format "{\"v\":1,\"op\":\"event\",\"emacs_id\":\"x\",\"emacs_id\":\"%s\",\"event\":{\"hook_event_name\":\"Stop\",\"session_id\":\"%s\"}}\n" eid good)
+           (format "{\"v\":1,\"op\":\"event\",\"emacs_id\":\"%s\",\"emacs_id\":\"x\",\"event\":{\"hook_event_name\":\"Stop\",\"session_id\":\"%s\"}}\n" eid good)
+           (format "{\"v\":2,\"v\":1,\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":{\"hook_event_name\":\"Stop\",\"session_id\":\"%s\"}}\n" eid good)
+           (format "{\"v\":1,\"v\":2,\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":{\"hook_event_name\":\"Stop\",\"session_id\":\"%s\"}}\n" eid good)
+           (format "{\"v\":1,\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":{\"hook_event_name\":\"Bogus\",\"hook_event_name\":\"Stop\",\"session_id\":\"%s\",\"reason\":%s,\"reason\":\"ok\"}}\n" eid good "7"))))
+    (dolist (line lines)
+      (ert-info (line)
+        (let ((msg (claude-manager-events-decode line)))
+          (when msg
+            (let ((ev (plist-get msg :event)))
+              (should (equal eid (plist-get msg :emacs-id)))
+              (should (equal good (plist-get ev :session-id)))
+              (should (member (plist-get ev :name) claude-manager-hooks--events))
+              (should (or (null (plist-get ev :reason))
+                          (stringp (plist-get ev :reason)))))))))))
+
+(ert-deftest claude-manager-events-decode-interns-no-symbol-for-unknown-keys ()
+  "Keys of an outside sender must not grow the obarray: they stay strings."
+  (let* ((salt (format "%s%s" (random) (float-time)))
+         (outer (concat "cmkout" (md5 (concat "o" salt))))
+         (inner (concat "cmkin" (md5 (concat "i" salt))))
+         (pw (concat "cmkpw" (md5 (concat "p" salt)))))
+    (should-not (intern-soft outer))
+    (should-not (intern-soft inner))
+    (should-not (intern-soft pw))
+    ;; Unknown key in the envelope: the message is dropped, symbols or not.
+    (should-not (claude-manager-events-decode
+                 (format "{\"v\":1,\"op\":\"event\",\"emacs_id\":\"%s\",\"%s\":1,\"event\":{\"hook_event_name\":\"Stop\",\"session_id\":\"%s\"}}\n"
+                         claude-manager-events-test--eid outer
+                         claude-manager-events-test--old-id)))
+    ;; Unknown key inside the event: ignored, and the event is accepted.
+    (should (claude-manager-events-decode
+             (format "{\"v\":1,\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":{\"hook_event_name\":\"Stop\",\"session_id\":\"%s\",\"%s\":{\"%s\":1}}}\n"
+                     claude-manager-events-test--eid claude-manager-events-test--old-id
+                     inner (concat inner "x"))))
+    ;; Unknown key in a password message.
+    (should-not (claude-manager-events-decode
+                 (format "{\"v\":1,\"op\":\"password\",\"nonce\":\"0a1b2c3d\",\"%s\":1}\n" pw)))
+    (should-not (intern-soft outer))
+    (should-not (intern-soft inner))
+    (should-not (intern-soft (concat inner "x")))
+    (should-not (intern-soft pw))))
+
+(ert-deftest claude-manager-events-decode-preserves-non-ascii-text ()
+  (let ((ev (claude-manager-events-test--decoded-event
+             (claude-manager-events-test--envelope
+              (claude-manager-events-test--event
+               "UserPromptSubmit"
+               '(transcript_path . "/tmp/ñandú/日本.jsonl")
+               '(reason . "añejo 日本語 😀 ß"))))))
+    (should (equal "/tmp/ñandú/日本.jsonl" (plist-get ev :transcript-path)))
+    (should (equal "añejo 日本語 😀 ß" (plist-get ev :reason)))))
 
 ;;; Subscribers (T29)
 
@@ -341,7 +825,8 @@
       (claude-manager-events-apply s (list :name 'process-exit))
       (should (eq 'dead (claude-manager-session-state s)))
       (should (= 400.0 (claude-manager-session-changed-at s)))
-      (should (equal "old-claude-id" (claude-manager-session-claude-session-id s)))
+      (should (equal claude-manager-events-test--old-id
+                     (claude-manager-session-claude-session-id s)))
       (should (= 1 (length seen)))
       (claude-manager-test-run-timers)
       (should (= 1 redraws)))))
@@ -354,28 +839,7 @@
       (should (eq 'idle (claude-manager-session-state s)))
       (should (= 500.0 (claude-manager-session-changed-at s))))))
 
-;;; Event parsing: tool name and agent id
-
-(ert-deftest claude-manager-events-parse-exposes-tool-name-and-agent-id ()
-  (let ((ev (claude-manager-events--parse
-             (claude-manager-events-test--b64
-              "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"x\",\"tool_name\":\"Bash\",\"agent_id\":\"a1\"}"))))
-    (should (equal "PreToolUse" (plist-get ev :name)))
-    (should (equal "x" (plist-get ev :session-id)))
-    (should (equal "Bash" (plist-get ev :tool-name)))
-    (should (equal "a1" (plist-get ev :agent-id)))))
-
-(ert-deftest claude-manager-events-parse-ignores-non-string-tool-name-and-agent-id ()
-  (dolist (value '("7" "{\"a\":1}" "[\"x\"]" "null" "true"))
-    (ert-info (value)
-      (let ((ev (claude-manager-events--parse
-                 (claude-manager-events-test--b64
-                  (format "{\"hook_event_name\":\"Stop\",\"session_id\":\"x\",\"tool_name\":%s,\"agent_id\":%s}"
-                          value value)))))
-        (should (equal "Stop" (plist-get ev :name)))
-        (should (equal "x" (plist-get ev :session-id)))
-        (should-not (plist-get ev :tool-name))
-        (should-not (plist-get ev :agent-id))))))
+;;; Event decoding: tool name and agent id
 
 (ert-deftest claude-manager-events-old-payload-without-new-fields-still-drives-state ()
   (claude-manager-events-test--with-env
@@ -516,11 +980,10 @@
       (dolist (name '("SubagentStart" "SubagentStop"))
         (claude-manager-events-test--send s name)
         (dolist (bad '("7" "null" "[\"a1\"]" "{\"x\":1}"))
-          (claude-manager-hook-receive
-           (claude-manager-session-id s)
-           (claude-manager-events-test--b64
-            (format "{\"hook_event_name\":\"%s\",\"session_id\":\"old-claude-id\",\"agent_id\":%s}"
-                    name bad)))))
+          (claude-manager-test-deliver
+           (format "{\"v\":1,\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":{\"hook_event_name\":\"%s\",\"session_id\":\"%s\",\"agent_id\":%s}}\n"
+                   (claude-manager-session-id s) name
+                   claude-manager-events-test--old-id bad))))
       (should (equal '("a1") (claude-manager-session-subagents s))))
     (should-not (claude-manager-events-test--subagents-after
                  '("SubagentStart")))))
@@ -537,8 +1000,10 @@
   (claude-manager-events-test--with-env
     (let ((s (claude-manager-events-test--session 'working)))
       (claude-manager-events-test--send s "SubagentStart" :agent-id "a1")
-      (claude-manager-events-test--send s "Notification" :session-id "new-id")
-      (should (equal "new-id" (claude-manager-session-claude-session-id s)))
+      (claude-manager-events-test--send s "Notification"
+                                        :session-id claude-manager-events-test--new-id)
+      (should (equal claude-manager-events-test--new-id
+                     (claude-manager-session-claude-session-id s)))
       (should-not (claude-manager-session-subagents s)))))
 
 (ert-deftest claude-manager-events-subagent-start-with-new-claude-id-keeps-only-the-new-agent ()
@@ -547,7 +1012,7 @@
       (claude-manager-events-test--send s "SubagentStart" :agent-id "a1")
       (should (equal '("a1") (claude-manager-session-subagents s)))
       (claude-manager-events-test--send s "SubagentStart" :agent-id "b1"
-                                        :session-id "new-id")
+                                        :session-id claude-manager-events-test--new-id)
       (should (equal '("b1") (claude-manager-session-subagents s))))))
 
 (ert-deftest claude-manager-events-on-a-dead-session-change-neither-tool-nor-subagents ()
@@ -757,7 +1222,7 @@
                     (process-list)))
 
 (ert-deftest claude-manager-events-stop-starts-no-process-inside-the-hook-and-one-when-timers-run ()
-  "T198: hook-receive returns with no new process; due timers start exactly one (the resolve)."
+  "T198: delivering an event starts no new process; due timers start exactly one (the resolve)."
   :tags '(:integration)
   (claude-manager-worktrees-test-with-env
     (claude-manager-events-test--with-env
@@ -839,21 +1304,21 @@
            (payloads
             (cl-loop for i below 1000
                      for s = (nth (mod i 20) sessions)
-                     collect (cons (claude-manager-session-id s)
-                                   (claude-manager-test-fixture-encoded
-                                    (nth (mod i (length fixtures)) fixtures)
-                                    (claude-manager-session-claude-session-id s)))))
+                     collect (claude-manager-test-fixture-line
+                              (nth (mod i (length fixtures)) fixtures)
+                              (claude-manager-session-id s)
+                              (claude-manager-session-claude-session-id s))))
            (times nil))
       (dolist (p payloads)
         (let ((t0 (float-time)))
-          (claude-manager-hook-receive (car p) (cdr p))
+          (claude-manager-test-deliver p)
           (push (- (float-time) t0) times)))
       (let* ((sorted (sort times #'<))
              (n (length sorted))
              (p50 (nth (floor (* n 0.50)) sorted))
              (p99 (nth (floor (* n 0.99)) sorted))
              (mx (car (last sorted))))
-        (message "hook-receive latency over %d events: p50=%.3f ms p99=%.3f ms max=%.3f ms"
+        (message "event delivery latency over %d events: p50=%.3f ms p99=%.3f ms max=%.3f ms"
                  n (* 1000 p50) (* 1000 p99) (* 1000 mx))
         (should (= 1000 n))
         (should (< p99 0.05))))))
@@ -871,24 +1336,24 @@
               (cl-loop for i below 1000
                        for s = (nth (mod i 20) sessions)
                        for name = (nth (mod i 3) names)
-                       collect (cons (claude-manager-session-id s)
-                                     (claude-manager-test-encode-payload
-                                      `((hook_event_name . ,name)
-                                        (session_id . ,(claude-manager-session-claude-session-id s))
-                                        ,@(and (equal name "SubagentStop") '((agent_id . "a1")))
-                                        ,@(and (equal name "SessionEnd")
-                                               '((reason . "prompt_input_exit"))))))))
+                       collect (claude-manager-test-event-line
+                                (claude-manager-session-id s)
+                                `((hook_event_name . ,name)
+                                  (session_id . ,(claude-manager-session-claude-session-id s))
+                                  ,@(and (equal name "SubagentStop") '((agent_id . "a1")))
+                                  ,@(and (equal name "SessionEnd")
+                                         '((reason . "prompt_input_exit")))))))
              (times nil))
         (dolist (p payloads)
           (let ((t0 (float-time)))
-            (claude-manager-hook-receive (car p) (cdr p))
+            (claude-manager-test-deliver p)
             (push (- (float-time) t0) times)))
         (let* ((sorted (sort times #'<))
                (n (length sorted))
                (p50 (nth (floor (* n 0.50)) sorted))
                (p99 (nth (floor (* n 0.99)) sorted))
                (mx (car (last sorted))))
-          (message "hook-receive latency with worktrees over %d events: p50=%.3f ms p99=%.3f ms max=%.3f ms"
+          (message "event delivery latency with worktrees over %d events: p50=%.3f ms p99=%.3f ms max=%.3f ms"
                    n (* 1000 p50) (* 1000 p99) (* 1000 mx))
           (should (= 1000 n))
           (should (null (claude-manager-worktrees-test-calls)))

@@ -13,6 +13,7 @@
 (require 'subr-x)
 (require 'claude-manager-model)
 (require 'claude-manager-host)
+(require 'claude-manager-hooks)
 (require 'claude-manager-state)
 (require 'claude-manager-worktrees)
 
@@ -93,6 +94,106 @@ without a state change.  A change of tool or subagents only redraws."
                           nil)))
     (when (or tracked (not (eq old new)))
       (claude-manager-events-schedule-redraw))))
+
+(defconst claude-manager-events--max-line 16384
+  "Most UTF-8 bytes of a channel line, its trailing newline included.")
+
+(defconst claude-manager-events--max-text 4096
+  "Most characters of an optional text field of an event.")
+
+(defconst claude-manager-events--uuid-regexp
+  "\\`[0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{12\\}\\'"
+  "Shape of an Emacs-side or Claude session id.")
+
+(defconst claude-manager-events--nonce-regexp "\\`[0-9a-f]\\{8\\}\\'"
+  "Shape of the nonce of a password request.")
+
+(defun claude-manager-events--uuid-p (value)
+  "Return non-nil if VALUE is a lowercase UUID string."
+  (and (stringp value)
+       (let ((case-fold-search nil))
+         (string-match-p claude-manager-events--uuid-regexp value))))
+
+(defun claude-manager-events--keys-p (table keys)
+  "Return non-nil if hash TABLE has exactly the string KEYS."
+  (and (hash-table-p table)
+       (= (hash-table-count table) (length keys))
+       (cl-every (lambda (key) (not (eq 'absent (gethash key table 'absent))))
+                 keys)))
+
+(defun claude-manager-events--optional-text (table key)
+  "Return (TEXT) for optional string KEY of TABLE, or nil if it is invalid.
+TEXT is nil when the key is absent or null."
+  (let ((value (gethash key table nil)))
+    (cond ((or (null value) (eq value :null)) (list nil))
+          ((and (stringp value)
+                (<= (length value) claude-manager-events--max-text))
+           (list value)))))
+
+(defun claude-manager-events--decode-event (table)
+  "Return the event plist of the hash TABLE of a message, or nil if invalid."
+  (when (hash-table-p table)
+    (let ((name (gethash "hook_event_name" table))
+          (sid (gethash "session_id" table))
+          (type (claude-manager-events--optional-text table "notification_type"))
+          (reason (claude-manager-events--optional-text table "reason"))
+          (path (claude-manager-events--optional-text table "transcript_path"))
+          (tool (claude-manager-events--optional-text table "tool_name"))
+          (agent (claude-manager-events--optional-text table "agent_id")))
+      (and (stringp name)
+           (member name claude-manager-hooks--events)
+           (claude-manager-events--uuid-p sid)
+           type reason path tool agent
+           (list :name name :session-id sid
+                 :notification-type (car type) :reason (car reason)
+                 :transcript-path (car path) :tool-name (car tool)
+                 :agent-id (car agent))))))
+
+(defun claude-manager-events-decode (line)
+  "Decode and validate LINE, a message of the private event channel.
+Return nil for anything invalid, else (:op event :emacs-id ID :event PLIST)
+or (:op password :nonce NONCE).  LINE may end in a newline, which counts for
+the limit of `claude-manager-events--max-line' bytes.  Pure and never
+signals; JSON keys stay strings, so outside input interns no symbol."
+  (ignore-errors
+    (when (and (stringp line)
+               (<= (+ (string-bytes (encode-coding-string line 'utf-8))
+                      (if (string-suffix-p "\n" line) 0 1))
+                   claude-manager-events--max-line))
+      (let ((msg (json-parse-string line :object-type 'hash-table)))
+        (when (and (hash-table-p msg) (eql (gethash "v" msg) 1))
+          (pcase (gethash "op" msg)
+            ("event"
+             (let ((id (gethash "emacs_id" msg))
+                   (event (gethash "event" msg)))
+               (and (claude-manager-events--keys-p
+                     msg '("v" "op" "emacs_id" "event"))
+                    (claude-manager-events--uuid-p id)
+                    (let ((plist (claude-manager-events--decode-event event)))
+                      (and plist (list :op 'event :emacs-id id :event plist))))))
+            ("password"
+             (let ((nonce (gethash "nonce" msg)))
+               (and (claude-manager-events--keys-p msg '("v" "op" "nonce"))
+                    (stringp nonce)
+                    (let ((case-fold-search nil))
+                      (string-match-p claude-manager-events--nonce-regexp nonce))
+                    (list :op 'password :nonce nonce))))))))))
+
+(defun claude-manager-events-receive (emacs-id event)
+  "Apply the decoded EVENT plist to the session with Emacs-side EMACS-ID.
+Unknown sessions and invalid input are dropped.  Never signals; return nil."
+  (ignore-errors
+    (let ((session (and (stringp emacs-id) (claude-manager-session-get emacs-id))))
+      (when (and session (consp event)
+                 (stringp (plist-get event :name))
+                 (stringp (plist-get event :session-id)))
+        (unless (equal (claude-manager-session-claude-session-id session)
+                       (plist-get event :session-id))
+          (setf (claude-manager-session-claude-session-id session)
+                (plist-get event :session-id)
+                event (plist-put (copy-sequence event) :claude-id-changed t)))
+        (claude-manager-events-apply session event))))
+  nil)
 
 (defun claude-manager-events--parse (base64)
   "Decode BASE64 into an event plist with the Claude session id, or nil.
