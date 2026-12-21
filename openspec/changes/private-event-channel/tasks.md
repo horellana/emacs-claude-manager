@@ -26,7 +26,8 @@
 
 ## 6. Verificación integrada
 
-- [ ] 6.1 Prueba manual en un Emacs aparte, con registry propio y `netcat-openbsd` disponible, de una sesión local y una remota en `mac`: los estados se actualizan, el llavero se desbloquea, `server-running-p` sigue en nil, y enviar `(kill-emacs)` o una línea del protocolo de `server.el` al socket local y al reenviado no tiene efecto. Se verifica anotando el resultado en esta tarea.
+- [x] 6.1 Prueba manual en un Emacs aparte, con registry propio y `netcat-openbsd` disponible, de una sesión local y una remota en `mac`: los estados se actualizan, el llavero se desbloquea, `server-running-p` sigue en nil, y enviar `(kill-emacs)` o una línea del protocolo de `server.el` al socket local y al reenviado no tiene efecto. Se verifica anotando el resultado en esta tarea.
+  - Resultado (2026-12-21, Emacs aislado en tmux con registry y `XDG_RUNTIME_DIR` propios): el canal se abre con la primera sesión (socket 0600 en directorio 0700). La sesión local pasó a TRABAJANDO (herramienta `Bash`) y a TERMINÓ, y la remota en `mac` hizo lo mismo, con eventos llegados por el canal. `ssh -R` reenvía el socket del canal. `server-running-p` y `server-process` siguieron en nil. `(kill-emacs)`, `(setq …)`, líneas del protocolo de `server.el` y un evento válido con Lisp en `reason`, enviados al socket local y al reenviado desde el Mac, no se evaluaron y Emacs siguió respondiendo; un nonce desconocido recibió `{"password":null}`. El hash de `~/.claude/settings.json` no cambió. El desbloqueo del llavero no se ejerció: el llavero del Mac ya estaba abierto y no se bloqueó para no afectar otra sesión remota viva; queda cubierto por los tests automáticos con el stub.
 
 ## Workflow follow-up
 
