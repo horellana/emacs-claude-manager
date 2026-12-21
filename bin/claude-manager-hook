@@ -1,69 +1,38 @@
 #!/bin/sh
-# Usage: claude-manager-hook EMACS-ID SOCKET [JQ EMACSCLIENT BASE64 TIMEOUT]
-#        claude-manager-hook EMACS-ID SOCKET --nc JQ BASE64 TIMEOUT NC
+# Usage: claude-manager-hook EMACS-ID SOCKET JQ TIMEOUT NC
 #        (hook payload on stdin)
 #
-# Slims the payload and hands it to the Emacs server at SOCKET.  Whatever
-# happens (no jq, no emacsclient, no or stale socket, busy Emacs) it exits 0
-# with no output, so Claude is never disturbed.  It never starts a daemon.
+# Slims the payload and writes it as one JSON line to the private event
+# channel at SOCKET:
+#   {"v":1,"op":"event","emacs_id":ID,"event":{...}}
+# Whatever happens (wrong arguments, unusable program, bad input, no or stale
+# socket, busy Emacs) it exits 0 with no output, so Claude is never disturbed.
 #
-# With the four program paths (what Emacs resolved at launch) they are used
-# as given, with no PATH lookup, and any unusable one ends the run silently.
-# With only the first two arguments the programs are looked up in PATH.
-#
-# With --nc there is no emacsclient: the request is written to SOCKET with NC
-# (the four paths are used as given, no PATH lookup), speaking the Emacs
-# server protocol directly.  Meant for hosts without emacsclient.
+# JQ, TIMEOUT and NC are the program paths Emacs resolved at launch.  They are
+# used as given, with no PATH lookup, and any that is not an executable regular
+# file ends the run silently.
 
-id=$1
-socket=$2
-nc=
+[ $# -eq 5 ] || exit 0
+id=$1 socket=$2 jq=$3 timeout=$4 nc=$5
 
 case $id in
-  [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
+  [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
   *) exit 0 ;;
 esac
 
-if [ "$3" = --nc ]; then
-  [ $# -ge 7 ] || exit 0
-  jq=$4 base64=$5 timeout=$6 nc=$7
-  for prog in "$jq" "$base64" "$timeout" "$nc"; do
-    [ -f "$prog" ] && [ -x "$prog" ] || exit 0
-  done
-elif [ $# -ge 6 ]; then
-  jq=$3 emacsclient=$4 base64=$5 timeout=$6
-  for prog in "$jq" "$emacsclient" "$base64" "$timeout"; do
-    [ -f "$prog" ] && [ -x "$prog" ] || exit 0
-  done
-else
-  command -v jq >/dev/null 2>&1 || exit 0
-  command -v emacsclient >/dev/null 2>&1 || exit 0
-  jq=jq emacsclient=emacsclient base64=base64 timeout=
-  command -v timeout >/dev/null 2>&1 && timeout=timeout
-fi
+for prog in "$jq" "$timeout" "$nc"; do
+  [ -f "$prog" ] && [ -x "$prog" ] || exit 0
+done
 
-slim=$("$jq" -c '{hook_event_name, session_id, notification_type, reason, transcript_path,
-               tool_name, agent_id}
-              | with_entries(select(.value != null))' 2>/dev/null) || exit 0
-[ -n "$slim" ] || exit 0
-b64=$(printf '%s' "$slim" | "$base64" | tr -d '\n') || exit 0
+line=$("$jq" -c --arg id "$id" \
+  '{v: 1, op: "event", emacs_id: $id,
+    event: ({hook_event_name, session_id, notification_type, reason,
+             transcript_path, tool_name, agent_id}
+            | with_entries(select(.value != null)))}' 2>/dev/null) || exit 0
+[ -n "$line" ] || exit 0
 
-# `emacsclient --no-wait' still blocks while the server Emacs is busy, so it
-# runs fully detached (stdio on /dev/null, in the background) and this script
-# returns at once.  Killing it after a timeout would lose the event; detached,
-# it delivers as soon as Emacs is free.  `timeout' only reaps one that hangs.
-if [ -n "$nc" ]; then
-  # Server protocol: `&_' is a space; the trailing space after the form is
-  # required, then the newline ends the request.
-  { printf '%s\n' "-nowait -eval (claude-manager-hook-receive&_\"$id\"&_\"$b64\") " |
-      "$timeout" 60 "$nc" -U "$socket"; } >/dev/null 2>&1 &
-elif [ -n "$timeout" ]; then
-  "$timeout" 60 "$emacsclient" --no-wait --socket-name="$socket" \
-    --eval "(claude-manager-hook-receive \"$id\" \"$b64\")" \
-    </dev/null >/dev/null 2>&1 &
-else
-  "$emacsclient" --no-wait --socket-name="$socket" \
-    --eval "(claude-manager-hook-receive \"$id\" \"$b64\")" \
-    </dev/null >/dev/null 2>&1 &
-fi
+# The write runs fully detached (stdio on /dev/null, in the background) so this
+# script returns at once even while Emacs is busy; `timeout' only reaps an nc
+# that hangs.
+{ printf '%s\n' "$line" | "$timeout" 60 "$nc" -U "$socket"; } >/dev/null 2>&1 &
 exit 0
