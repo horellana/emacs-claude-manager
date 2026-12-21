@@ -360,6 +360,8 @@ al proceso de Claude Code. Así `C-x b` o ibuffer distinguen las sesiones, p. ej
 renombras a mano con `M-x rename-buffer`, el siguiente cambio de nombre de la
 sesión lo sobrescribe.
 
+![Buffers de sesiones en ibuffer, con el título de cada una](docs/screenshots/buffers.png)
+
 El nombre se recorta con `…` a `claude-manager-buffer-name-max-length`
 caracteres (por defecto 60, sin contar el prefijo):
 

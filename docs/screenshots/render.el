@@ -6,6 +6,8 @@
 ;;      SHOT_OUT=docs/screenshots emacs -Q -L . -l docs/screenshots/render.el'
 ;; The sessions below are fake: no claude process is started.
 (require 'claude-manager)
+(require 'ibuffer)
+(setq ibuffer-formats '((mark " " (name 72 72 :left :elide) " " (mode 5 5 :left))))
 (load-theme 'modus-vivendi t)
 (set-face-attribute 'default nil :family "DejaVu Sans Mono" :height 130)
 (setq inhibit-startup-screen t)
@@ -54,6 +56,26 @@
 (claude-manager-operation-set-step "demo-8" 'confirm)
 (claude-manager-operation-set-step "demo-7" 'resuming)
 (claude-manager-worktrees-refresh)
+;; Terminal buffers named as live sessions are (no process: plain buffers that
+;; ibuffer lists as Eat).
+(dolist (s (claude-manager-sessions))
+  (unless (eq (claude-manager-session-state s) 'dead)
+    (let* ((dir (claude-manager-session-dir s))
+           (leaf (file-name-nondirectory (directory-file-name
+                                          (if (string-prefix-p "/ssh:" dir)
+                                              (file-remote-p dir 'localname)
+                                            dir))))
+           (place (if (string-prefix-p "/ssh:" dir)
+                      (concat (file-remote-p dir 'host) ":" leaf)
+                    leaf)))
+      (with-current-buffer
+          (generate-new-buffer
+           (claude-manager-naming-buffer-name
+            place (claude-manager-naming-effective-name s)))
+        (insert (make-string 1200 ?x))
+        (setq mode-name "Eat")
+        (setq default-directory (file-name-as-directory
+                                 (if (string-prefix-p "/ssh:" dir) "~/" dir)))))))
 (defun shot-export (name)
   (redisplay t)
   (with-temp-file (expand-file-name name shot-out)
@@ -70,4 +92,12 @@
         (message nil) (shot-export "panel.png") (set-frame-size nil 112 20)
         (claude-manager-dispatch)
         (run-at-time 1 nil
-          (lambda () (message nil) (shot-export "dispatch.png") (kill-emacs 0)))))))
+          (lambda ()
+            (message nil) (shot-export "dispatch.png")
+            (transient-quit-all)
+            (set-frame-size nil 112 12)
+            (ibuffer nil "*Ibuffer*" '((name . "^\\*claude-manager:")))
+            (delete-other-windows)
+            (run-at-time 1 nil
+              (lambda ()
+                (message nil) (shot-export "buffers.png") (kill-emacs 0))))))))))
