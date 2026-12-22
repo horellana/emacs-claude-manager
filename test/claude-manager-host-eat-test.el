@@ -29,6 +29,9 @@
 (defvar eat-term-name)
 (defvar eat-term-scrollback-size)
 (defvar eat-enable-directory-tracking)
+(defvar eat-minimum-latency)
+(defvar eat-maximum-latency)
+(defvar eat-shell-prompt-annotation-correction-delay)
 
 (defconst claude-manager-host-eat-test-root
   (file-name-directory (directory-file-name claude-manager-test-dir)))
@@ -208,19 +211,28 @@ a following call keeps the order."
 
 (claude-manager-host-eat-test--deftest
     claude-manager-host-eat-start-leaves-the-global-eat-settings-alone
-    "T6: eat-term-name, eat-term-scrollback-size and eat-enable-directory-tracking keep their global values."
-  (let ((before (list (default-value 'eat-term-name)
-                      (default-value 'eat-term-scrollback-size)
-                      (default-value 'eat-enable-directory-tracking))))
-    (claude-manager-host-eat-test--start
-     (claude-manager-host-eat-test--make) "id"
-     (claude-manager-host-contract--workdir) nil)
-    (should (equal before (list (default-value 'eat-term-name)
-                                (default-value 'eat-term-scrollback-size)
-                                (default-value 'eat-enable-directory-tracking))))
-    (should (equal before (list (default-toplevel-value 'eat-term-name)
-                                (default-toplevel-value 'eat-term-scrollback-size)
-                                (default-toplevel-value 'eat-enable-directory-tracking))))))
+    "T6: eat-term-name, eat-term-scrollback-size and eat-enable-directory-tracking keep their global values.
+redisplay T7: so do the two latencies and the prompt correction delay."
+  (let* ((options '(eat-term-name
+                    eat-term-scrollback-size
+                    eat-enable-directory-tracking))
+         (redraw-options '(eat-minimum-latency
+                           eat-maximum-latency
+                           eat-shell-prompt-annotation-correction-delay))
+         (all (append options redraw-options))
+         (toplevel (mapcar #'default-toplevel-value all))
+         (before (mapcar #'default-value options)))
+    ;; Values no session uses: an earlier test may already have left the
+    ;; session's own values in the globals.
+    (let ((eat-minimum-latency 5)
+          (eat-maximum-latency 10)
+          (eat-shell-prompt-annotation-correction-delay 7))
+      (claude-manager-host-eat-test--start
+       (claude-manager-host-eat-test--make) "id"
+       (claude-manager-host-contract--workdir) nil)
+      (should (equal before (mapcar #'default-value options)))
+      (should (equal '(5 10 7) (mapcar #'default-value redraw-options)))
+      (should (equal toplevel (mapcar #'default-toplevel-value all))))))
 
 (defun claude-manager-host-eat-test--wait-for-text (buf text &optional timeout)
   "Wait until BUF contains TEXT; non-nil if it does."
@@ -1051,6 +1063,145 @@ and ESC[nH."
     (should (claude-manager-host-eat-test--wait-for-text buf "ROW-ñ"))
     (should (equal '((20 . "ROW-ñ"))
                    (claude-manager-host-eat-test--screen buf)))))
+
+;;; No redisplay work left over (fix-eat-redundant-redisplays)
+;;
+;; eat's own timers are found by difference against a snapshot of
+;; `timer-list', never by the names of its functions.
+
+(defun claude-manager-host-eat-test--timers-since (snapshot)
+  "Seconds until due of each timer in `timer-list' that is not in SNAPSHOT."
+  (mapcar (lambda (timer)
+            (float-time (time-subtract (timer--time timer) nil)))
+          (cl-set-difference timer-list snapshot)))
+
+(defun claude-manager-host-eat-test--due-within-a-minute (snapshot)
+  "Those of `--timers-since' SNAPSHOT that are due within 60 seconds."
+  (cl-remove-if-not (lambda (secs) (< secs 60))
+                    (claude-manager-host-eat-test--timers-since snapshot)))
+
+(defun claude-manager-host-eat-test--read (buf string)
+  "Hand STRING to the process filter of BUF, as if Emacs had just read it."
+  (let ((proc (get-buffer-process buf)))
+    (funcall (process-filter proc) proc string)))
+
+(defun claude-manager-host-eat-test--start-silent ()
+  "Start a session; return its buffer once the stub waits without printing."
+  (let ((h (claude-manager-host-eat-test--start
+            (claude-manager-host-eat-test--make) "id"
+            (claude-manager-host-contract--workdir) nil)))
+    (should (claude-manager-host-eat-test--rec-file h "args"))
+    (claude-manager-host-buffer h)))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-output-is-in-the-buffer-when-the-read-that-brought-it-ends
+    "redisplay T1: what Emacs reads from the pty is in the buffer as soon as the filter returns."
+  (let ((eat-minimum-latency 5)
+        (eat-maximum-latency 10)
+        (process-environment (cons "CM_STUB_FLOOD=5" process-environment)))
+    (let* ((h (claude-manager-host-eat-test--start
+               (claude-manager-host-eat-test--make) "id"
+               (claude-manager-host-contract--workdir) nil))
+           (buf (claude-manager-host-buffer h))
+           (read "")
+           (at-read nil))
+      (add-function
+       :after (process-filter (get-buffer-process buf))
+       (lambda (_proc string)
+         (setq read (concat read string))
+         (when (and (not at-read) (string-search "FLOOD-END" read))
+           (setq at-read
+                 (if (string-search
+                      "FLOOD-END"
+                      (claude-manager-host-eat-test--buffer-text buf))
+                     'in-the-buffer
+                   'not-in-the-buffer)))))
+      (should (claude-manager-test-wait-until (lambda () at-read) 15))
+      (should (eq 'in-the-buffer at-read)))))
+
+(defun claude-manager-host-eat-test--check-drawn-at-once (buf)
+  "Feed BUF some output; check it is drawn and no drawing is left for later."
+  (let ((snapshot (copy-sequence timer-list)))
+    (claude-manager-host-eat-test--read buf "HELLO")
+    (let ((shown (and (string-search
+                       "HELLO" (claude-manager-host-eat-test--buffer-text buf))
+                      t))
+          (due (claude-manager-host-eat-test--due-within-a-minute snapshot)))
+      (should (equal '(:shown t :timers-due nil)
+                     (list :shown shown :timers-due due))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-visible-session-draws-output-at-once-and-leaves-nothing-pending
+    "redisplay T2: with the buffer in a window, output is drawn when read and no timer follows."
+  (let ((buf (claude-manager-host-eat-test--start-silent)))
+    (save-window-excursion
+      (switch-to-buffer buf)
+      (should (get-buffer-window buf t))
+      (claude-manager-host-eat-test--check-drawn-at-once buf))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-hidden-session-draws-output-at-once-and-leaves-nothing-pending
+    "redisplay T3: with the buffer in no window, output is drawn when read and no timer follows."
+  (let ((buf (claude-manager-host-eat-test--start-silent)))
+    (should-not (get-buffer-window buf t))
+    (claude-manager-host-eat-test--check-drawn-at-once buf)))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-quiet-session-has-no-timer-due-soon-after-its-output
+    "redisplay T4: once real output is drawn, nothing is due within a minute, whatever the global correction delay."
+  (claude-manager-test-with-clock 1000.0
+    (let* ((eat-shell-prompt-annotation-correction-delay 5)
+           (process-environment (cons "CM_STUB_FLOOD=5" process-environment))
+           (snapshot (copy-sequence timer-list))
+           (h (claude-manager-host-eat-test--start
+               (claude-manager-host-eat-test--make) "id"
+               (claude-manager-host-contract--workdir) nil))
+           (buf (claude-manager-host-buffer h)))
+      (should (claude-manager-host-eat-test--wait-for-text buf "FLOOD-END"))
+      (should-not (claude-manager-host-eat-test--due-within-a-minute snapshot)))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-output-split-into-reads-ends-up-the-same-as-whole
+    "redisplay T5: a long output fed one character at a time leaves the same text as fed whole."
+  (let* ((output
+          (concat
+           "\e[2J\e[H"
+           (mapconcat (lambda (i)
+                        (format "\e[3%dmlínea %d ñandú 日本語 ✳\e[0m\r\n" (% i 8) i))
+                      (number-sequence 1 60) "")
+           "\e[10;5HMID\e[K"
+           "\e[24;1HEND-MARK"))
+         (whole (claude-manager-host-eat-test--start-silent))
+         (split (claude-manager-host-eat-test--start-silent)))
+    (claude-manager-host-eat-test--read whole output)
+    (mapc (lambda (char)
+            (claude-manager-host-eat-test--read split (string char)))
+          output)
+    (should (claude-manager-host-eat-test--wait-for-text whole "END-MARK"))
+    (should (claude-manager-host-eat-test--wait-for-text split "END-MARK"))
+    (should (string-search "MID" (claude-manager-host-eat-test--buffer-text whole)))
+    (should (equal (claude-manager-host-eat-test--buffer-text whole)
+                   (claude-manager-host-eat-test--buffer-text split)))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-plain-eat-terminals-keep-the-configured-latency
+    "redisplay T6: beside a live session, a plain eat buffer still waits the user's latency to draw."
+  (let* ((eat-minimum-latency 5)
+         (eat-maximum-latency 10)
+         (eat-shell-prompt-annotation-correction-delay 7)
+         (session (claude-manager-host-eat-test--start-silent))
+         (buf (generate-new-buffer "*cm-test-plain-eat-latency*")))
+    (with-current-buffer buf
+      (eat-mode)
+      (eat-exec buf "plain" "sleep" nil '("30")))
+    (should (process-live-p (get-buffer-process session)))
+    (let ((snapshot (copy-sequence timer-list)))
+      (claude-manager-host-eat-test--read buf "HELLO")
+      (should-not (string-search
+                   "HELLO" (claude-manager-host-eat-test--buffer-text buf)))
+      (let ((new (claude-manager-host-eat-test--timers-since snapshot)))
+        (should (= 1 (length new)))
+        (should (< 4 (car new) 5.1))))))
 
 (provide 'claude-manager-host-eat-test)
 ;;; claude-manager-host-eat-test.el ends here
