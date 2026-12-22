@@ -762,5 +762,295 @@ ENV is a list of VAR=VALUE entries added to the child's environment."
       (should (process-live-p (get-buffer-process buf))))
     (should (claude-manager-host-eat-test--wait-for-text buf "TITLE-DONE"))))
 
+;;; Cursor moves that carry only the row (fix-eat-row-only-cursor)
+
+;; The tests give the process filter exact chunks, as Emacs would after reading
+;; them from the program, and compare the screen of the terminal.
+
+(defvar eat-maximum-latency)
+(defvar eat-terminal)
+(declare-function eat-term-display-beginning "eat")
+(declare-function eat-term-end "eat")
+(declare-function eat-term-resize "eat")
+(declare-function eat-term-make "eat")
+(declare-function eat-term-delete "eat")
+(declare-function eat-term-process-output "eat")
+(declare-function eat-term-redisplay "eat")
+
+(defun claude-manager-host-eat-test--feed (buf &rest chunks)
+  "Hand CHUNKS, one call each, to the filter of the process of BUF."
+  (let ((eat-maximum-latency 0)         ; eat draws at once, no timer
+        (p (get-buffer-process buf)))
+    (dolist (c chunks)
+      (funcall (process-filter p) p c))))
+
+(defun claude-manager-host-eat-test--screen (buf)
+  "Return ((ROW . TEXT) ...) for the non-blank rows of the terminal of BUF.
+ROW counts from 1 and TEXT is trimmed on the right."
+  (with-current-buffer buf
+    (let ((row 0) (rows nil))
+      (dolist (line (split-string (buffer-substring-no-properties
+                                   (eat-term-display-beginning eat-terminal)
+                                   (eat-term-end eat-terminal))
+                                  "\n"))
+        (setq row (1+ row))
+        (let ((text (string-trim-right line)))
+          (unless (string-empty-p text)
+            (push (cons row text) rows))))
+      (nreverse rows))))
+
+(defun claude-manager-host-eat-test--silent-session ()
+  "Start a session whose program prints nothing; return its buffer."
+  (let ((h (claude-manager-host-eat-test--start
+            (claude-manager-host-eat-test--make) "id"
+            (claude-manager-host-contract--workdir) nil)))
+    (should (claude-manager-host-eat-test--rec-file h "args" 10))
+    (claude-manager-host-buffer h)))
+
+(defun claude-manager-host-eat-test--check (buf chunks expected)
+  "Reset the terminal of BUF, feed it CHUNKS and expect the screen EXPECTED."
+  (claude-manager-host-eat-test--feed buf "\ec")
+  (apply #'claude-manager-host-eat-test--feed buf chunks)
+  (ert-info ((format "chunks: %S" chunks))
+    (should (equal expected (claude-manager-host-eat-test--screen buf)))))
+
+(defun claude-manager-host-eat-test--whole-and-split (text)
+  "Return TEXT as one chunk list, then as every split of it in two."
+  (cons (list text)
+        (cl-loop for i from 1 below (length text)
+                 collect (list (substring text 0 i) (substring text i)))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-row-only-cursor-move-writes-at-the-first-column-of-that-row
+    "fix-eat-row-only-cursor T1: ESC[50H puts the text on row 50 and leaves the other rows alone."
+  (let ((buf (claude-manager-host-eat-test--silent-session)))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (eat-term-resize eat-terminal 80 60)))
+    (claude-manager-host-eat-test--feed
+     buf "\e[?1049h\e[1;1Hone\e[49;1Hprev\e[50HROW50")
+    (should (equal '((1 . "one") (49 . "prev") (50 . "ROW50"))
+                   (claude-manager-host-eat-test--screen buf)))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-row-only-moves-with-h-and-f-reach-the-row-for-any-row-number
+    "fix-eat-row-only-cursor T2: ESC[nH and ESC[nf reach row n, column 1, for n past the screen, 1 and 0 too."
+  (let ((buf (claude-manager-host-eat-test--silent-session)))
+    (pcase-dolist (`(,sequence ,row) '(("\e[5HX" 5)
+                                       ("\e[5fX" 5)
+                                       ("\e[12HX" 12)
+                                       ("\e[999HX" 24)
+                                       ("\e[1HX" 1)
+                                       ("\e[0HX" 1)))
+      (claude-manager-host-eat-test--check
+       buf (list sequence) (list (cons row "X"))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-several-row-only-moves-in-one-read-each-reach-their-row
+    "fix-eat-row-only-cursor T3: every row-only move of one chunk is honoured."
+  (let ((buf (claude-manager-host-eat-test--silent-session)))
+    (claude-manager-host-eat-test--check
+     buf '("\e[2HA\e[4HB\e[6fC") '((2 . "A") (4 . "B") (6 . "C")))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-row-only-move-split-anywhere-lands-like-the-whole-one
+    "fix-eat-row-only-cursor T4: split in two at any point, or a character per read, the move reaches row 12."
+  (let ((buf (claude-manager-host-eat-test--silent-session)))
+    (dolist (text '("\e[12HX" "\e[12fX"))
+      (dolist (chunks (append
+                       (cdr (claude-manager-host-eat-test--whole-and-split text))
+                       (list (mapcar #'char-to-string text))))
+        (claude-manager-host-eat-test--check buf chunks '((12 . "X")))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-held-prefix-that-becomes-another-sequence-is-not-lost
+    "fix-eat-row-only-cursor T5: a cut start of a sequence that is not a row-only move still takes effect."
+  (let ((buf (claude-manager-host-eat-test--silent-session)))
+    (claude-manager-host-eat-test--check
+     buf '("\e[5" ";3HX") '((5 . "  X")))
+    (claude-manager-host-eat-test--check
+     buf '("\e[3" "1mX") '((1 . "X")))
+    (claude-manager-host-eat-test--check
+     buf '("abc\e" "7\e[4;4HX\e8Y") '((1 . "abcY") (4 . "   X")))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-text-before-an-incomplete-sequence-shows-at-once
+    "fix-eat-row-only-cursor T6: the text ahead of a cut sequence is not held back with it."
+  (let ((buf (claude-manager-host-eat-test--silent-session)))
+    (claude-manager-host-eat-test--feed buf "abc\e[5")
+    (should (equal '((1 . "abc")) (claude-manager-host-eat-test--screen buf)))
+    (claude-manager-host-eat-test--feed buf "HZ")
+    (should (equal '((1 . "abc") (5 . "Z"))
+                   (claude-manager-host-eat-test--screen buf)))))
+
+(defun claude-manager-host-eat-test--plain-screen (text)
+  "Return the screen a terminal of eat alone, with no process, shows for TEXT."
+  (with-temp-buffer
+    (setq-local eat-terminal (eat-term-make (current-buffer) (point)))
+    (unwind-protect
+        (progn
+          (eat-term-process-output eat-terminal text)
+          (eat-term-redisplay eat-terminal)
+          (claude-manager-host-eat-test--screen (current-buffer)))
+      (eat-term-delete eat-terminal))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-other-cursor-and-private-sequences-act-as-in-plain-eat
+    "fix-eat-row-only-cursor T7: sequences other than a row-only move do what they always did.
+This holds whatever `case-fold-search' is: ESC[nF and ESC[nh are not ESC[nf
+and ESC[nH."
+  (let ((buf (claude-manager-host-eat-test--silent-session))
+        ;; The one-parameter F is compared with eat alone, not with a fixed
+        ;; row: eat 0.9.4 moves down where the standard says up.
+        (previous-line "\e[5;5H\e[2FX"))
+    (dolist (fold '(nil t))
+      (let ((case-fold-search fold))
+        (ert-info ((format "case-fold-search: %S" fold))
+          (pcase-dolist (`(,text ,row ,column) '(("\e[3;3H\e[HX" 1 1)
+                                                 ("\e[5;3HX" 5 3)
+                                                 ("\e[;7HX" 1 7)
+                                                 ("\e[5;HX" 5 1)
+                                                 ("\e[3;3H\e[?5HX" 3 3)
+                                                 ("\e[3;3H\e[5GX" 3 5)
+                                                 ("\e[5dX" 5 1)
+                                                 ("\e[3;3H\e[2CX" 3 5)))
+            (dolist (chunks (claude-manager-host-eat-test--whole-and-split text))
+              (claude-manager-host-eat-test--check
+               buf chunks
+               (list (cons row (concat (make-string (1- column) ?\s) "X"))))))
+          (let ((plain (claude-manager-host-eat-test--plain-screen
+                        previous-line)))
+            (should plain)
+            (dolist (chunks (claude-manager-host-eat-test--whole-and-split
+                             previous-line))
+              (claude-manager-host-eat-test--check buf chunks plain)))
+          ;; ESC[4h turns insert mode on: X pushes "abc" to the right.
+          (dolist (chunks (claude-manager-host-eat-test--whole-and-split
+                           "abc\e[1;1H\e[4hX"))
+            (claude-manager-host-eat-test--check
+             buf chunks '((1 . "Xabc")))))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-accented-text-around-row-only-moves-stays-intact
+    "fix-eat-row-only-cursor T8: non-ASCII text around row-only moves arrives whole, wherever a read ends."
+  (let ((buf (claude-manager-host-eat-test--silent-session)))
+    (dolist (chunks (claude-manager-host-eat-test--whole-and-split
+                     "ñandú\e[3H— é\e[5H✳"))
+      (claude-manager-host-eat-test--check
+       buf chunks '((1 . "ñandú") (3 . "— é") (5 . "✳"))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-title-split-between-reads-still-reaches-on-title
+    "fix-eat-row-only-cursor T9: a title cut across reads, next to a row-only move, reaches on-title."
+  (let* ((h (claude-manager-host-eat-test--start
+             (claude-manager-host-eat-test--make) "id"
+             (claude-manager-host-contract--workdir) nil))
+         (titles (claude-manager-host-eat-test--titles-of h))
+         (buf (claude-manager-host-buffer h)))
+    (should (claude-manager-host-eat-test--rec-file h "args" 10))
+    (claude-manager-host-eat-test--feed
+     buf "\e]0;✳ Ti" "tle\e" "\\\e[3HX" "\e]0;two\a")
+    (should (equal '("✳ Title" "two") (funcall titles)))
+    (should (equal '((3 . "X")) (claude-manager-host-eat-test--screen buf)))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-sequence-cut-in-one-session-does-not-leak-into-another
+    "fix-eat-row-only-cursor T10: what one session has pending never reaches the output of another."
+  (let ((a (claude-manager-host-eat-test--silent-session))
+        (b (claude-manager-host-eat-test--silent-session)))
+    (claude-manager-host-eat-test--feed a "\e[5")
+    (claude-manager-host-eat-test--feed b "HB")
+    (claude-manager-host-eat-test--feed a "HA")
+    (should (equal '((1 . "HB")) (claude-manager-host-eat-test--screen b)))
+    (should (equal '((5 . "A")) (claude-manager-host-eat-test--screen a)))))
+
+(defconst claude-manager-host-eat-test--child-terminal-helpers
+  "(require 'eat)
+   (defun cm-child-plain (name stub)
+     (let ((buf (generate-new-buffer name)))
+       (with-current-buffer buf
+         (eat-mode)
+         (eat-exec buf name stub nil nil))
+       (let ((args (expand-file-name
+                    (format \"stub-rec/%d/args\"
+                            (process-id (get-buffer-process buf)))
+                    (getenv \"HOME\"))))
+         (unless (cm-child-wait (lambda () (file-exists-p args)) 10)
+           (error \"The stub of %s did not start\" name)))
+       buf))
+   (defun cm-child-screen (buf)
+     (with-current-buffer buf
+       (let ((row 0) (rows nil))
+         (dolist (line (split-string (buffer-substring-no-properties
+                                      (eat-term-display-beginning eat-terminal)
+                                      (eat-term-end eat-terminal))
+                                     \"\\n\"))
+           (setq row (1+ row))
+           (unless (string-match-p \"\\\\`[ \\t]*\\\\'\" line)
+             (push (cons row (replace-regexp-in-string \" +\\\\'\" \"\" line))
+                   rows)))
+         (nreverse rows))))
+   (defun cm-child-screens (buf)
+     (mapcar (lambda (chunks)
+               (let ((eat-maximum-latency 0)
+                     (p (get-buffer-process buf)))
+                 (dolist (c (cons \"\\ec\" chunks))
+                   (funcall (process-filter p) p c))
+                 (cm-child-screen buf)))
+             '((\"\\e[5HX\") (\"\\e[5\" \"HX\") (\"\\e[5;3HX\"))))"
+  "Plain eat terminals and their screens, for a child Emacs.")
+
+(ert-deftest claude-manager-host-eat-plain-eat-terminals-behave-the-same-with-sessions-alive ()
+  "fix-eat-row-only-cursor T11: a terminal that is not a session reads its output as without claude-manager."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let* ((dir (claude-manager-host-contract--workdir "proj"))
+           (res (claude-manager-host-eat-test--child
+                 (format
+                  "(progn %s
+                     %s
+                     (when (featurep 'claude-manager-host-eat)
+                       (error \"The backend was loaded too early\"))
+                     (let* ((old (cm-child-plain \"*plain-old*\" %S))
+                            (before (cm-child-screens old)))
+                       (require 'claude-manager-host-eat)
+                       (let* ((handle (claude-manager-host-start
+                                       (claude-manager-host-eat-create :program %S)
+                                       \"id\" %S nil))
+                              (same (cm-child-screens old))
+                              (new (cm-child-screens
+                                    (cm-child-plain \"*plain-new*\" %S)))
+                              (live (claude-manager-host-live-p handle)))
+                         (claude-manager-host-kill handle)
+                         (princ (format \"RESULT: %%S\\n\"
+                                        (let ((print-escape-newlines t))
+                                          (list live before same new))))
+                         (kill-emacs 0))))"
+                  claude-manager-host-eat-test--child-prelude
+                  claude-manager-host-eat-test--child-terminal-helpers
+                  claude-manager-host-eat-test-stub
+                  claude-manager-host-eat-test-stub dir
+                  claude-manager-host-eat-test-stub)))
+           (result (claude-manager-host-eat-test--child-result (cdr res))))
+      (unless result (ert-fail (list "The child Emacs gave no result" res)))
+      (pcase-let ((`(,live ,before ,same ,new) result))
+        (should live)
+        (should (= 3 (length before)))
+        (should (cl-every #'consp before))
+        (should (equal before same))
+        (should (equal before new))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-the-first-output-of-a-program-already-honours-row-only-moves
+    "fix-eat-row-only-cursor T12: what the program prints as soon as it starts lands on its row."
+  (let* ((h (claude-manager-host-eat-test--start
+             (claude-manager-host-eat-create :program "sh") "id"
+             (claude-manager-host-contract--workdir)
+             (list "-c" "printf '\\033[?1049h\\033[20HROW-ñ'; exec sleep 60")))
+         (buf (claude-manager-host-buffer h)))
+    (should (claude-manager-host-eat-test--wait-for-text buf "ROW-ñ"))
+    (should (equal '((20 . "ROW-ñ"))
+                   (claude-manager-host-eat-test--screen buf)))))
+
 (provide 'claude-manager-host-eat-test)
 ;;; claude-manager-host-eat-test.el ends here

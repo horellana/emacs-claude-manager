@@ -96,6 +96,29 @@ wrapper, so the size is synced from timers, which never block Emacs."
                                (with-current-buffer buf
                                  (claude-manager-host-eat--sync-size)))))))
 
+;;; Output
+
+;; eat 0.9.4 reads the only parameter of CUP and HVP (ESC[nH, ESC[nf) as the
+;; column, not the row.  Spelling out the column works around it; both forms
+;; mean the same, so the rewrite is harmless once eat is fixed, and can then
+;; be removed.
+
+(defun claude-manager-host-eat--row-only-rewriter ()
+  "Return a `:filter-args' function for the process filter of one session.
+It adds column 1 to the cursor moves that carry only the row.  The start of
+a sequence cut at the end of a read is held until the next one."
+  (let ((held ""))
+    (lambda (args)
+      (pcase-let* ((`(,proc ,output) args)
+                   (case-fold-search nil) ; CSI n h and n F are not moves
+                   (text (concat held output))
+                   (end (or (string-match "\e\\(?:\\[[0-9]*\\)?\\'" text)
+                            (length text))))
+        (setq held (substring text end))
+        (list proc (replace-regexp-in-string
+                    "\e\\[\\([0-9]+\\)\\([Hf]\\)" "\e[\\1;1\\2"
+                    (substring text 0 end) t))))))
+
 ;;; Backend
 
 (defun claude-manager-host-eat--buffer-name (backend dir)
@@ -126,6 +149,8 @@ wrapper, so the size is synced from timers, which never block Emacs."
                             (dolist (fn (claude-manager-host-eat-handle-title-fns
                                          handle))
                               (funcall fn title)))))
+                  (add-function :filter-args (process-filter proc)
+                                (claude-manager-host-eat--row-only-rewriter))
                   (add-function :after (process-sentinel proc)
                                 (lambda (p _event)
                                   (unless (process-live-p p)
