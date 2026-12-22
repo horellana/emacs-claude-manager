@@ -306,4 +306,64 @@
                                       (claude-manager-hook-test-line-json
                                        (car lines)))))))))))
 
+;;; Wheel scroll speed (session-scroll-speed T1-T3)
+
+(defvar claude-manager-scroll-speed)
+
+(defun claude-manager-hooks-test--settings ()
+  "The parsed `--settings' JSON generated now for a fixed hook command."
+  (claude-manager-hooks-test--parse
+   (claude-manager-hooks-settings-for-command "/bin/true hook")))
+
+(defun claude-manager-hooks-test--speed (parsed)
+  "The scroll speed in the env of PARSED settings, or nil."
+  (alist-get 'CLAUDE_CODE_SCROLL_SPEED (alist-get 'env parsed)))
+
+(ert-deftest claude-manager-scroll-speed-defaults-to-three-and-accepts-only-nil-or-a-positive-integer ()
+  "T1: the option defaults to 3; its type matches nil and positive integers only."
+  (require 'wid-edit)
+  (let ((standard (get 'claude-manager-scroll-speed 'standard-value)))
+    (should (equal 3 (eval (car standard) t))))
+  (let ((widget (widget-convert (get 'claude-manager-scroll-speed 'custom-type))))
+    (dolist (value '(nil 1 3 5))
+      (ert-info ((format "accepted value %S" value))
+        (should (widget-apply widget :match value))))
+    (dolist (value '(0 -1 1.5 "3"))
+      (ert-info ((format "rejected value %S" value))
+        (should-not (widget-apply widget :match value))))))
+
+(ert-deftest claude-manager-hooks-settings-json-carries-the-scroll-speed-as-a-string-next-to-the-hooks ()
+  "T2: env holds only the speed, as a string, and the hooks do not change."
+  (let ((without (let ((claude-manager-scroll-speed nil))
+                   (claude-manager-hooks-test--settings)))
+        (check (lambda (parsed expected without)
+                 (should (equal expected
+                                (claude-manager-hooks-test--speed parsed)))
+                 (should (= 1 (length (alist-get 'env parsed))))
+                 (should (equal '("env" "hooks")
+                                (sort (mapcar (lambda (kv) (symbol-name (car kv)))
+                                              parsed)
+                                      #'string<)))
+                 (should (equal (alist-get 'hooks without)
+                                (alist-get 'hooks parsed))))))
+    (ert-info ("default value")
+      (funcall check (claude-manager-hooks-test--settings) "3" without))
+    (dolist (case '((1 . "1") (5 . "5")))
+      (ert-info ((format "value %S" (car case)))
+        (let ((claude-manager-scroll-speed (car case)))
+          (funcall check (claude-manager-hooks-test--settings)
+                   (cdr case) without))))))
+
+(ert-deftest claude-manager-hooks-settings-json-omits-env-when-the-scroll-speed-is-nil-or-not-a-positive-integer ()
+  "T3: nil and invalid values leave no env key and keep the hooks."
+  ;; Positive control: a valid value does produce the key.
+  (let ((claude-manager-scroll-speed 5))
+    (should (assq 'env (claude-manager-hooks-test--settings))))
+  (dolist (value '(nil 0 -1 1.5 "3"))
+    (ert-info ((format "value %S" value))
+      (let* ((claude-manager-scroll-speed value)
+             (parsed (claude-manager-hooks-test--settings)))
+        (should-not (assq 'env parsed))
+        (should (= 12 (length (alist-get 'hooks parsed))))))))
+
 ;;; claude-manager-hooks-test.el ends here

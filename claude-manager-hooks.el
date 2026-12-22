@@ -3,7 +3,8 @@
 ;;; Commentary:
 
 ;; Builds the JSON passed to `claude --settings': one command hook per event
-;; that drives the state machine, each running `bin/claude-manager-hook'.
+;; that drives the state machine, each running `bin/claude-manager-hook',
+;; plus the environment variable that sets the wheel scroll speed.
 
 ;;; Code:
 
@@ -23,6 +24,19 @@
                     (file-name-directory
                      (or load-file-name buffer-file-name default-directory)))
   "Absolute path of the hook script.")
+
+(defcustom claude-manager-scroll-speed 3
+  "Lines Claude Code scrolls per wheel notch in full-screen sessions.
+It applies to local and remote sessions, and takes effect when a session is
+created or resumed.  nil sets nothing and leaves whatever you configured in
+Claude Code.  Any other value that is not a positive integer is treated as
+nil."
+  :type '(choice (restricted-sexp :tag "Líneas por muesca"
+                                  :match-alternatives
+                                  ((lambda (v) (and (integerp v) (> v 0))))
+                                  :value 3)
+                 (const :tag "No fijar ninguna" nil))
+  :group 'claude-manager)
 
 (defvar claude-manager-hooks--nc-cache nil
   "Alist ((NC . MTIME) . UNIX-P) of the `nc -h' probes already made.")
@@ -87,7 +101,9 @@ script receives the paths of jq, timeout and nc from it."
               " ")))
 
 (defun claude-manager-hooks-settings-for-command (command)
-  "Return the `--settings' JSON that runs shell COMMAND on every event."
+  "Return the `--settings' JSON that runs shell COMMAND on every event.
+It also sets `claude-manager-scroll-speed' in `env', if it is a positive
+integer."
   (let ((hooks (mapcar
                 (lambda (event)
                   (cons (intern event)
@@ -96,8 +112,13 @@ script receives the paths of jq, timeout and nc from it."
                                       '((matcher . "*")))
                                  `((hooks . [((type . "command")
                                               (command . ,command))]))))))
-                claude-manager-hooks--events)))
-    (json-serialize `((hooks . ,hooks)))))
+                claude-manager-hooks--events))
+        (speed claude-manager-scroll-speed))
+    (json-serialize
+     `((hooks . ,hooks)
+       ,@(and (integerp speed) (> speed 0)
+              `((env . ((CLAUDE_CODE_SCROLL_SPEED
+                         . ,(number-to-string speed))))))))))
 
 (provide 'claude-manager-hooks)
 ;;; claude-manager-hooks.el ends here

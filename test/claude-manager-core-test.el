@@ -2186,3 +2186,55 @@ VARS is (SAVES RENAMES REDRAWS), symbols bound to the running counts."
       (claude-manager-core-test-flush)
       (claude-manager-core-test--stop s path)
       (should (equal "Fix parser" (claude-manager-session-title s))))))
+
+;;; Wheel scroll speed (session-scroll-speed T4, T6)
+
+(defvar claude-manager-scroll-speed)
+
+(defun claude-manager-core-test--settings (args)
+  "The parsed --settings JSON found in the launch ARGS."
+  (json-parse-string (cadr (member "--settings" args))
+                     :object-type 'alist :array-type 'list))
+
+(defun claude-manager-core-test--speed (args)
+  "The scroll speed in the --settings JSON of the launch ARGS, or nil."
+  (alist-get 'CLAUDE_CODE_SCROLL_SPEED
+             (alist-get 'env (claude-manager-core-test--settings args))))
+
+(ert-deftest claude-manager-create-and-resume-pass-the-scroll-speed-current-at-each-launch ()
+  "T4: create passes the value of then; resume passes the value changed since."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let* ((claude-manager-scroll-speed 3)
+           (s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-core-test-die s)
+      (setq claude-manager-scroll-speed 5)
+      (claude-manager-test-launched (claude-manager-resume id))
+      (let ((starts (claude-manager-core-test--starts)))
+        (should (= 2 (length starts)))
+        (should (equal "3" (claude-manager-core-test--speed
+                            (plist-get (nth 0 starts) :args))))
+        (should (equal "5" (claude-manager-core-test--speed
+                            (plist-get (nth 1 starts) :args))))
+        (should (member "--resume" (plist-get (nth 1 starts) :args)))))))
+
+(ert-deftest claude-manager-create-launches-without-a-scroll-speed-when-the-value-is-invalid ()
+  "T6: an invalid value does not stop the launch; hooks are passed, env is not."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    ;; Positive control: a valid value reaches the launch.
+    (let ((claude-manager-scroll-speed 5))
+      (claude-manager-core-test-create "valid"))
+    (should (equal "5" (claude-manager-core-test--speed
+                        (plist-get (car (claude-manager-core-test--starts))
+                                   :args))))
+    (let* ((claude-manager-scroll-speed "3")
+           (s (claude-manager-core-test-create "invalid"))
+           (starts (claude-manager-core-test--starts))
+           (parsed (claude-manager-core-test--settings
+                    (plist-get (nth 1 starts) :args))))
+      (should (= 2 (length starts)))
+      (should (claude-manager-host-live-p (claude-manager-session-handle s)))
+      (should (alist-get 'hooks parsed))
+      (should-not (assq 'env parsed)))))

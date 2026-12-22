@@ -1426,4 +1426,24 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
       (claude-manager-test-advance-clock 10)
       (should (= 1 fired)))))
 
+;;; Wheel scroll speed (session-scroll-speed T5)
+
+(defvar claude-manager-scroll-speed)
+
+(ert-deftest claude-manager-create-gives-the-remote-claude-the-scroll-speed-without-touching-its-configuration ()
+  "T5: the remote claude gets the speed in --settings; no settings.json is written."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let ((claude-manager-scroll-speed 5))
+      (claude-manager-remote-core-test-create "proj")
+      (should (claude-manager-remote-core-test-wait-ready))
+      (let* ((args (claude-manager-remote-core-test-stub-args))
+             (parsed (json-parse-string (cadr (member "--settings" args))
+                                        :object-type 'alist)))
+        (should (equal "5" (alist-get 'CLAUDE_CODE_SCROLL_SPEED
+                                      (alist-get 'env parsed))))
+        (should (alist-get 'hooks parsed)))
+      (should-not (file-exists-p
+                   (claude-manager-remote-test-file ".claude/settings.json"))))))
+
 ;;; claude-manager-remote-core-test.el ends here
