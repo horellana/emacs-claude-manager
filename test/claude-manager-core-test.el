@@ -28,6 +28,8 @@
 (require 'claude-manager-core nil t)
 (require 'claude-manager-core-test-helper)
 
+(defvar claude-manager-tui)
+
 ;;; T86 create
 
 (ert-deftest claude-manager-create-registers-an-idle-session-with-computed-fields ()
@@ -130,6 +132,33 @@
       (should-not (claude-manager-sessions))
       (should-not (file-exists-p claude-manager-registry-file))
       (should-not (claude-manager-core-test--starts)))))
+
+;;; The drawing mode (session-tui-fullscreen)
+
+(defun claude-manager-core-test--settings-of (start)
+  "The parsed --settings JSON among the arguments of START."
+  (json-parse-string (cadr (member "--settings" (plist-get start :args)))
+                     :object-type 'alist :array-type 'list))
+
+(ert-deftest claude-manager-the-tui-mode-is-read-at-each-launch-and-resume ()
+  "Changing the option leaves a live session alone and applies when it is resumed."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let ((claude-manager-tui nil))
+      (let* ((s (claude-manager-core-test-create "proj"))
+             (id (claude-manager-session-id s)))
+        (should-not (assq 'tui (claude-manager-core-test--settings-of
+                                (car (claude-manager-core-test--starts)))))
+        (setq claude-manager-tui "fullscreen")
+        (claude-manager-core-test-flush)
+        (should (= 1 (length (claude-manager-core-test--starts))))
+        (should (claude-manager-host-live-p (claude-manager-session-handle s)))
+        (claude-manager-core-test-die s)
+        (claude-manager-test-await (claude-manager-resume id))
+        (should (= 2 (length (claude-manager-core-test--starts))))
+        (should (equal "fullscreen"
+                       (alist-get 'tui (claude-manager-core-test--settings-of
+                                        (cadr (claude-manager-core-test--starts))))))))))
 
 ;;; The channel instead of the Emacs server
 

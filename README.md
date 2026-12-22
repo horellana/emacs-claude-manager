@@ -380,6 +380,27 @@ Al crear la sesión se calculan una sola vez: el nombre de la raíz del proyecto
 (`project.el`) y, si la sesión se lanzó en una subcarpeta, el nombre de esa
 subcarpeta. Sin proyecto, solo el nombre de la carpeta. Los editas con `t`.
 
+### Modo de dibujo
+
+Cada sesión que el paquete lanza o retoma, local o remota, arranca Claude Code
+en el modo que fija `claude-manager-tui` (un texto o `nil`; por defecto
+`"fullscreen"`). El valor viaja como `tui` en el `--settings` de esa sesión;
+`~/.claude/settings.json` no se modifica en ninguna máquina.
+
+El valor por defecto es pantalla completa porque el modo en línea de Claude Code
+se desordena en `eat` (líneas pisadas y bloques repetidos). En pantalla
+completa, la conversación se recorre con el scroll de Claude Code, no con el
+scrollback del buffer de Emacs.
+
+Con `nil`, el paquete no fija `tui` y cada sesión usa el modo que indique la
+configuración de Claude Code de su máquina:
+
+```elisp
+(setopt claude-manager-tui nil)
+```
+
+Un cambio solo afecta a las sesiones que se lancen o retomen después.
+
 ### Persistencia y retomar
 
 Nombre, tags y datos de cada sesión se guardan en
@@ -549,9 +570,11 @@ Un `claude` lanzado a mano en el host no aparece en el panel.
 
 ## Cómo funciona
 
-Al lanzar cada sesión se pasa a `claude` un `--settings` con hooks propios de
-esa sesión. Cada hook ejecuta `bin/claude-manager-hook`, que recorta el
-payload con `jq -c` hasta dejar un mensaje JSON de una línea y lo envía con
+Al lanzar o retomar cada sesión se pasa a `claude` un `--settings` con hooks
+propios de esa sesión y, salvo que `claude-manager-tui` sea `nil`, el
+[modo de dibujo](#modo-de-dibujo). Cada hook ejecuta
+`bin/claude-manager-hook`, que recorta el payload con `jq -c` hasta dejar un
+mensaje JSON de una línea y lo envía con
 `timeout 60 nc -U SOCKET` al canal de eventos de este Emacs. El envío corre
 desacoplado y no espera respuesta, así que Claude nunca espera a Emacs. El canal
 valida la línea, la encola y el trabajo se difiere con timers, de modo que

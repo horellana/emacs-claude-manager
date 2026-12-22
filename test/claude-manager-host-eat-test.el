@@ -340,6 +340,53 @@ a following call keeps the order."
                      (insert-file-contents-literally (expand-file-name "keys" rec))
                      (buffer-string)))))))
 
+;;; A full-screen program (session-tui-fullscreen)
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-wheel-reaches-a-fullscreen-program
+    "A wheel-up over a full-screen program with mouse reporting reaches it as SGR button 64."
+  (let* ((process-environment
+          (cons "CM_STUB_FULLSCREEN=1" process-environment))
+         (h (cadr (claude-manager-host-eat-test--start-recorder)))
+         (buf (claude-manager-host-buffer h)))
+    (should (claude-manager-host-eat-test--wait-for-text buf "FULLSCREEN-READY"))
+    (save-window-excursion
+      (switch-to-buffer buf)
+      (execute-kbd-macro
+       (vector (list 'wheel-up (list (selected-window) (point) '(0 . 0) 0)))))
+    (let ((received (claude-manager-host-eat-test--keys-received h)))
+      (should (string-match-p
+               "\\`\e\\[<64;[0-9]+;[0-9]+M\\'"
+               (apply #'string
+                      (cl-loop for i below (length received) by 2
+                               collect (string-to-number
+                                        (substring received i (+ i 2)) 16))))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-page-keys-reach-the-program
+    "Page up and page down reach the program as their terminal sequences."
+  (should (equal "1b5b357e1b5b367e"
+                 (claude-manager-host-eat-test--typed "<prior> <next>"))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-keeps-the-earlier-output-after-a-fullscreen-program-returns
+    "Output longer than the window is back once a program leaves the alternate screen."
+  (let* ((process-environment
+          (append '("CM_STUB_FLOOD=200" "CM_STUB_ALT_SCREEN=1")
+                  process-environment))
+         (h (claude-manager-host-eat-test--start
+             (claude-manager-host-eat-test--make) "id"
+             (claude-manager-host-contract--workdir) nil))
+         (buf (claude-manager-host-buffer h)))
+    (should (claude-manager-host-eat-test--wait-for-text buf "ALT-SCREEN"))
+    (write-region "" nil (expand-file-name
+                          "leave" (claude-manager-host-eat-test--rec-dir h))
+                  nil 'silent)
+    (should (claude-manager-host-eat-test--wait-for-text buf "ALT-DONE"))
+    (let ((text (claude-manager-host-eat-test--buffer-text buf)))
+      (should (string-search "L00001 " text))
+      (should (string-search "L00200 " text)))))
+
 ;;; T14-T21 buffer name
 
 (claude-manager-host-eat-test--deftest
