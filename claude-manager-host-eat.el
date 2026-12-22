@@ -168,6 +168,12 @@ a sequence cut at the end of a read is held until the next one."
           (setq-local eat-enable-directory-tracking nil)
           (setq-local eat-enable-shell-command-history nil)
           (setq-local eat-enable-shell-prompt-annotation nil)
+          ;; Emacs redisplays after every read anyway, so eat's queue only adds
+          ;; a second redisplay; and eat schedules the annotation timer even with
+          ;; annotations off.  On PGTK each redisplay repaints the whole frame.
+          (setq-local eat-minimum-latency 0)
+          (setq-local eat-maximum-latency 0)
+          (setq-local eat-shell-prompt-annotation-correction-delay 3600)
           (add-hook 'window-buffer-change-functions
                     #'claude-manager-host-eat--on-window-change nil t)
           (eat-exec buf (buffer-name buf)
