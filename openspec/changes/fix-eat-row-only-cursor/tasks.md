@@ -7,4 +7,4 @@
 ## 2. Verificación integrada
 
 - [x] 2.1 Ejecutar `make test` completo, `make lint` y `make compile`. Verificar que no hay fallos nuevos.
-- [ ] 2.2 Prueba manual contra el Mac: retomar en Emacs una sesión remota que se veía desordenada. Verificar que se dibuja bien al retomarla, tras varios turnos y al cambiar el tamaño de la ventana, y que el scroll de la conversación responde.
+- [x] 2.2 Prueba manual contra el Mac: retomar en Emacs una sesión remota que se veía desordenada. Verificar que se dibuja bien al retomarla, tras varios turnos y al cambiar el tamaño de la ventana, y que el scroll de la conversación responde.
