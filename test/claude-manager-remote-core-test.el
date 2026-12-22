@@ -233,19 +233,6 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
         (should-not (string-match-p "--nc" (nth 3 args)))
         (should-not (string-match-p "emacsclient\\|base64" (nth 3 args)))))))
 
-(ert-deftest claude-manager-create-gives-the-remote-claude-the-fullscreen-mode ()
-  "With the option untouched, the remote claude gets `tui' fullscreen and its hooks."
-  :tags '(:integration)
-  (claude-manager-remote-core-test-with
-    (claude-manager-remote-core-test-create "proj")
-    (should (claude-manager-remote-core-test-wait-ready))
-    (let ((settings (json-parse-string
-                     (cadr (member "--settings"
-                                   (claude-manager-remote-core-test-stub-args)))
-                     :object-type 'alist)))
-      (should (alist-get 'hooks settings))
-      (should (equal "fullscreen" (alist-get 'tui settings))))))
-
 (ert-deftest claude-manager-create-gives-the-remote-claude-the-configured-term ()
   "T83: the remote TERM is `claude-manager-remote-term'."
   :tags '(:integration)

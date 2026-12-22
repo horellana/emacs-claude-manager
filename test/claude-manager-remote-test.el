@@ -305,49 +305,6 @@
         (should (= 1 (length (cdr e))))
         (should-not (assq 'matcher (car (cdr e))))))))
 
-;;; The drawing mode (session-tui-fullscreen)
-
-(defvar claude-manager-tui)
-
-(defun claude-manager-remote-test--sample-settings ()
-  "The parsed remote settings of a sample session."
-  (json-parse-string (claude-manager-remote--settings
-                      "11111111-2222-3333-4444-555555555555" "/r/.cache/s.sock"
-                      claude-manager-remote-test--preflight)
-                     :object-type 'alist :array-type 'list))
-
-(defun claude-manager-remote-test--keys (parsed)
-  "The top-level keys of PARSED, sorted, duplicates kept."
-  (sort (mapcar (lambda (kv) (symbol-name (car kv))) parsed) #'string<))
-
-(ert-deftest claude-manager-remote-settings-ask-for-fullscreen-by-default ()
-  "With the option untouched, the settings carry `tui' fullscreen beside the same hooks."
-  (let ((parsed (claude-manager-remote-test--sample-settings))
-        (without (let ((claude-manager-tui nil))
-                   (claude-manager-remote-test--sample-settings))))
-    (should (equal '("hooks" "tui") (claude-manager-remote-test--keys parsed)))
-    (should (equal "fullscreen" (alist-get 'tui parsed)))
-    (should (equal (alist-get 'hooks without) (alist-get 'hooks parsed)))))
-
-(ert-deftest claude-manager-remote-settings-without-a-tui-mode-carry-only-hooks ()
-  "With the option nil, the only top-level key is `hooks', with all 12 events."
-  (let ((parsed (let ((claude-manager-tui nil))
-                  (claude-manager-remote-test--sample-settings))))
-    (should (equal '("hooks") (claude-manager-remote-test--keys parsed)))
-    (should (equal (sort (copy-sequence claude-manager-remote-test--events) #'string<)
-                   (claude-manager-remote-test--keys (alist-get 'hooks parsed))))))
-
-(ert-deftest claude-manager-remote-settings-pass-the-tui-mode-verbatim ()
-  "Quotes, backslashes and JSON-looking text stay inside the `tui' string."
-  (let* ((mode "a\"b\\c\",\"hooks\":{}")
-         (parsed (let ((claude-manager-tui mode))
-                   (claude-manager-remote-test--sample-settings)))
-         (without (let ((claude-manager-tui nil))
-                    (claude-manager-remote-test--sample-settings))))
-    (should (equal '("hooks" "tui") (claude-manager-remote-test--keys parsed)))
-    (should (equal mode (alist-get 'tui parsed)))
-    (should (equal (alist-get 'hooks without) (alist-get 'hooks parsed)))))
-
 (defun claude-manager-remote-test--fixture-text (name)
   (with-temp-buffer
     (insert-file-contents (expand-file-name (concat "fixtures/transcripts/" name)

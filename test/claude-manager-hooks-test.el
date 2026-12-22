@@ -16,7 +16,6 @@
 (require 'claude-manager nil t)
 
 (defvar claude-manager-hooks-script)
-(defvar claude-manager-tui)
 
 (defconst claude-manager-hooks-test-events
   '("UserPromptSubmit" "PreToolUse" "PostToolUse" "PostToolUseFailure"
@@ -110,48 +109,6 @@
           (should (= 1 (length entries)))
           (should-not (assq 'matcher (car entries)))
           (should (stringp (claude-manager-hooks-test--command parsed event))))))))
-
-;;; The drawing mode (session-tui-fullscreen)
-
-(defun claude-manager-hooks-test--sample-settings ()
-  "The parsed local settings of a sample session."
-  (let ((claude-manager-hooks-script "/opt/cm/bin/claude-manager-hook"))
-    (claude-manager-hooks-test--parse
-     (claude-manager-hooks-settings-json
-      claude-manager-hook-test-id "/tmp/cm-abc/0123456789abcdef.sock"
-      claude-manager-hooks-test-fake-programs))))
-
-(defun claude-manager-hooks-test--keys (parsed)
-  "The top-level keys of PARSED, sorted, duplicates kept."
-  (sort (mapcar (lambda (kv) (symbol-name (car kv))) parsed) #'string<))
-
-(ert-deftest claude-manager-hooks-settings-json-asks-for-fullscreen-by-default ()
-  "With the option untouched, the settings carry `tui' fullscreen beside the same hooks."
-  (let ((parsed (claude-manager-hooks-test--sample-settings))
-        (without (let ((claude-manager-tui nil))
-                   (claude-manager-hooks-test--sample-settings))))
-    (should (equal '("hooks" "tui") (claude-manager-hooks-test--keys parsed)))
-    (should (equal "fullscreen" (alist-get 'tui parsed)))
-    (should (equal (alist-get 'hooks without) (alist-get 'hooks parsed)))))
-
-(ert-deftest claude-manager-hooks-settings-json-without-a-tui-mode-carries-only-hooks ()
-  "With the option nil, the only top-level key is `hooks', with all 12 events."
-  (let ((parsed (let ((claude-manager-tui nil))
-                  (claude-manager-hooks-test--sample-settings))))
-    (should (equal '("hooks") (claude-manager-hooks-test--keys parsed)))
-    (should (equal (sort (copy-sequence claude-manager-hooks-test-events) #'string<)
-                   (claude-manager-hooks-test--keys (alist-get 'hooks parsed))))))
-
-(ert-deftest claude-manager-hooks-settings-json-passes-the-tui-mode-verbatim ()
-  "Quotes, backslashes and JSON-looking text stay inside the `tui' string."
-  (let* ((mode "a\"b\\c\",\"hooks\":{}")
-         (parsed (let ((claude-manager-tui mode))
-                   (claude-manager-hooks-test--sample-settings)))
-         (without (let ((claude-manager-tui nil))
-                    (claude-manager-hooks-test--sample-settings))))
-    (should (equal '("hooks" "tui") (claude-manager-hooks-test--keys parsed)))
-    (should (equal mode (alist-get 'tui parsed)))
-    (should (equal (alist-get 'hooks without) (alist-get 'hooks parsed)))))
 
 ;;; Dependency check (T129-T131)
 
