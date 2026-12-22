@@ -95,7 +95,7 @@ Antes de crear o retomar una sesión remota, el sistema SHALL comprobar que Clau
 - **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
 
 ### Requirement: Eventos de sesiones remotas
-Los eventos de hooks de una sesión remota SHALL llegar al Emacs local y producir los mismos estados y tiempos que en una sesión local. El canal de vuelta MUST ser accesible solo para el usuario en el host remoto y MUST existir solo mientras dura la sesión.
+Los eventos de hooks de una sesión remota SHALL llegar al Emacs local y producir los mismos estados y tiempos que en una sesión local. El canal de vuelta MUST ser accesible solo para el usuario en el host remoto y MUST existir solo mientras dura la sesión. Lo que el canal expone en el host MUST ser el canal de eventos propio del sistema, nunca el servidor de Emacs.
 
 #### Scenario: Claude termina su turno en el remoto
 - **GIVEN** una sesión remota en TRABAJANDO
@@ -121,6 +121,11 @@ Los eventos de hooks de una sesión remota SHALL llegar al Emacs local y produci
 - **GIVEN** una sesión remota cuya conexión anterior se cortó dejando restos de su canal en el remoto
 - **WHEN** el usuario la retoma
 - **THEN** la sesión se lanza y sus eventos llegan al panel
+
+#### Scenario: Un proceso del host intenta ejecutar código en Emacs
+- **GIVEN** una sesión remota viva
+- **WHEN** un proceso del mismo usuario en el host envía Lisp o un mensaje del protocolo de `server.el` por el canal reenviado
+- **THEN** el Emacs local no evalúa nada y la conexión se cierra
 
 ### Requirement: Configuración de Claude Code intacta en el remoto
 El sistema MUST NOT modificar la configuración global de Claude Code del usuario en el host remoto, y MUST NOT instalar archivos en el remoto fuera de los que necesita el canal de eventos de las sesiones vivas.
