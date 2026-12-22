@@ -38,7 +38,7 @@ claude-manager ya pasa `--settings` a cada sesión, local o remota, y todas gene
 
 - [El usuario ya fijó `CLAUDE_CODE_SCROLL_SPEED` y el valor por defecto lo pisa] → el README lo explica y dice que `nil` lo respeta.
 - [Una versión de Claude Code ignora o limita la variable] → el scroll queda como lo decida Claude Code; la sesión funciona igual. No se ha comprobado si hay un máximo.
-- [No se ha probado en una sesión remota] → lo cubre la prueba manual.
+- [El caso `nil` no se ha probado en una sesión remota] → usa el mismo código que en local, donde sí se midió.
 
 ## Migration Plan
 
