@@ -13,6 +13,10 @@
 #   CM_STUB_IMMEDIATE=CODE  exit with CODE at once instead of waiting.
 #   CM_STUB_FLOOD=N         print N numbered 60-char lines (L00001 ...), then
 #                           the line FLOOD-END, before waiting.
+#   CM_STUB_ALT_SCREEN=1    after the flood, enter the alternate screen and print
+#                           ALT-SCREEN; once the record directory holds a file
+#                           `leave', return to the normal screen and print
+#                           ALT-DONE, before waiting.
 #   CM_STUB_TITLE=TEXT      print the OSC 0 sequence setting the terminal title to
 #                           TEXT, then the line TITLE-DONE, before waiting.
 #   CM_STUB_OSC7=URL        print the OSC 7 sequence for URL, then the line
@@ -35,6 +39,13 @@ if [ -n "$CM_STUB_FLOOD" ]; then
     i=$((i + 1))
   done
   echo FLOOD-END
+fi
+if [ -n "$CM_STUB_ALT_SCREEN" ]; then
+  printf '\033[?1049h'
+  echo ALT-SCREEN
+  while [ ! -e "$rec/leave" ]; do sleep 0.05; done
+  printf '\033[?1049l'
+  echo ALT-DONE
 fi
 if [ -n "$CM_STUB_OSC7" ]; then
   printf '\033]7;%s\007' "$CM_STUB_OSC7"
