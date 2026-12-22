@@ -425,6 +425,22 @@ pueda leer, no se guarda nada: las sesiones viven solo en memoria, para no
 sobrescribir tu registro con uno vacío. Arreglar el permiso no basta: el
 registro se vuelve a leer recién al reiniciar Emacs.
 
+### Velocidad de la rueda
+
+En las sesiones a pantalla completa, locales y remotas, cada muesca de la rueda
+del ratón avanza `claude-manager-scroll-speed` líneas (por defecto 3; Claude
+Code por sí solo avanza 1):
+
+```elisp
+(setopt claude-manager-scroll-speed 5)
+```
+
+Se aplica al crear o retomar una sesión; las vivas conservan la suya. Viaja en
+el `--settings` de cada sesión como `CLAUDE_CODE_SCROLL_SPEED`, así que pisa el
+valor que ya tengas para esa variable. Con `nil` no se pasa nada y vale tu
+configuración de Claude Code. Un valor que no sea un entero positivo cuenta como
+`nil`.
+
 ## Sesiones remotas
 
 Con un directorio `/ssh:host:/ruta` en lugar de uno local, `claude` corre en
@@ -599,6 +615,11 @@ mientras actualizas o recargas el paquete usan el script de hooks anterior
 (`emacsclient`). Ese script ya no llega a ningún servidor, así que dejan de
 reportar su estado por completo. `R` rechaza una sesión que sigue viva: termínala
 con `k` y luego retómala con `R`.
+
+Desde que existe `claude-manager-scroll-speed`, las sesiones nuevas y retomadas
+avanzan 3 líneas por muesca de la rueda en vez de 1. Para volver a lo que tengas
+configurado en Claude Code, ponla en `nil` (ver
+[Velocidad de la rueda](#velocidad-de-la-rueda)).
 
 ## Limitaciones
 
