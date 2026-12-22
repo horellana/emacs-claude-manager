@@ -26,4 +26,4 @@ Fuera de alcance: el coste de repintar la ventana completa en PGTK y el coste de
 - Código: `claude-manager-host-eat.el`.
 - Tests: `test/claude-manager-host-eat-test.el`.
 - Docs: ninguna; no hay opciones ni teclas nuevas.
-- El change `fix-eat-row-only-cursor`, en curso en otra rama, toca los mismos archivos: puede haber un conflicto pequeño al fusionar.
+- El change `fix-eat-row-only-cursor`, ya fusionado en `dev`, toca los mismos archivos; este change está hecho sobre él.
