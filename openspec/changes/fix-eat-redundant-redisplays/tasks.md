@@ -8,4 +8,4 @@
 
 - [x] 2.1 Ejecutar `make test` completo, `make lint` y `make compile`. Verificar que no hay fallos nuevos.
 - [x] 2.2 Medir la CPU de Emacs PGTK con el código del change, no con las opciones puestas a mano, en la reproducción de la propuesta, con sesión visible y oculta. Verificar que queda por debajo del 60 % del valor sin el change en ambos casos.
-- [ ] 2.3 Prueba manual en el Emacs del usuario con sesiones relanzadas: verificar que la CPU baja con el spinner activo y que no hay parpadeo molesto en respuestas largas ni al retomar una conversación larga.
+- [x] 2.3 Prueba manual en el Emacs del usuario con sesiones relanzadas: verificar que la CPU baja con el spinner activo y que no hay parpadeo molesto en respuestas largas ni al retomar una conversación larga.
