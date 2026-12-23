@@ -176,8 +176,13 @@ a sequence cut at the end of a read is held until the next one."
           (setq-local eat-shell-prompt-annotation-correction-delay 3600)
           (add-hook 'window-buffer-change-functions
                     #'claude-manager-host-eat--on-window-change nil t)
-          (eat-exec buf (buffer-name buf)
-                    (claude-manager-host-eat-program backend) nil args)
+          ;; A session is in the foreground: with the CLAUDE_JOB_DIR of an
+          ;; Emacs opened from a background one, the hook would drop its events.
+          ;; A name without "=" removes the variable from the child only.
+          (let ((process-environment
+                 (cons "CLAUDE_JOB_DIR" process-environment)))
+            (eat-exec buf (buffer-name buf)
+                      (claude-manager-host-eat-program backend) nil args))
           (claude-manager-host-eat--install-keys))
       ;; A failed start leaves no orphan buffer behind.
       (error (let ((kill-buffer-query-functions nil)) (kill-buffer buf))
