@@ -340,8 +340,9 @@ El nombre que se muestra sale, por prioridad, de:
 2. El título que genera Claude Code para la conversación.
 3. El nombre de la carpeta de la sesión.
 
-El título se toma del título de terminal que Claude Code emite, en cuanto llega
-y sin lecturas extra (también en sesiones por SSH). Se le quita la marca de
+El título se toma del título de terminal que Claude Code emite, al procesar la
+salida de la sesión (ver [Salida en reposo](#salida-en-reposo)) y sin lecturas
+extra (también en sesiones por SSH). Se le quita la marca de
 estado inicial (`✳`, `◑`…) y los caracteres de control y de dirección de texto
 (bidi). El título de la entrada `ai-title` del transcript queda como respaldo.
 Un título vacío o igual al anterior no cambia nada.
@@ -456,6 +457,28 @@ el `--settings` de cada sesión como `CLAUDE_CODE_SCROLL_SPEED`, así que pisa e
 valor que ya tengas para esa variable. Con `nil` no se pasa nada y vale tu
 configuración de Claude Code. Un valor que no sea un entero positivo cuenta como
 `nil`.
+
+### Salida en reposo
+
+Para usar menos CPU, mientras no tecleas, pegas, haces clic ni usas la rueda en una sesión,
+local o remota, su salida se muestra como mucho una vez cada
+`claude-manager-idle-output-interval` segundos (por defecto 0.2). Con cada
+entrada vuelve a mostrarse en el acto, hasta un segundo después de la última.
+Lo que notarás: cuando solo miras, el texto de Claude avanza a pequeños saltos.
+
+Para cambiar el intervalo:
+
+```elisp
+(setopt claude-manager-idle-output-interval 0.1)
+```
+
+Para desactivarlo y mostrar siempre todo en el acto:
+
+```elisp
+(setopt claude-manager-idle-output-interval nil)
+```
+
+El cambio vale también para las sesiones ya abiertas.
 
 ## Sesiones remotas
 
@@ -641,6 +664,10 @@ En las sesiones remotas abiertas antes de que se ignoraran las bifurcaciones,
 `/fork` todavía puede cambiar la fila. Reinicia Emacs para que cargue el hook
 nuevo y retómalas con `R`. Una fila que una bifurcación ya cambió se queda así:
 `R` abre la bifurcación.
+
+Las sesiones abiertas antes de que existiera `claude-manager-idle-output-interval`
+siguen mostrando cada salida en el acto hasta que las retomas: termínalas con `k`
+y retómalas con `R` (ver [Salida en reposo](#salida-en-reposo)).
 
 ## Limitaciones
 
