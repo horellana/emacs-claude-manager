@@ -3,7 +3,7 @@
 #        (hook payload on stdin)
 #
 # Slims the payload and writes it as one JSON line to the private event
-# channel at SOCKET, unless CLAUDE_JOB_DIR is non-empty (nothing is sent):
+# channel at SOCKET, unless it runs in a fork (nothing is sent):
 #   {"v":1,"op":"event","emacs_id":ID,"event":{...}}
 # Whatever happens (wrong arguments, unusable program, bad input, no or stale
 # socket, busy Emacs) it exits 0 with no output, so Claude is never disturbed.
@@ -13,9 +13,6 @@
 # file ends the run silently.
 
 [ $# -eq 5 ] || exit 0
-# A background copy (/fork, /background) inherits these hooks but is another
-# conversation: its events must not reach the row.
-[ -z "${CLAUDE_JOB_DIR-}" ] || exit 0
 id=$1 socket=$2 jq=$3 timeout=$4 nc=$5
 
 case $id in
@@ -26,6 +23,16 @@ esac
 for prog in "$jq" "$timeout" "$nc"; do
   [ -f "$prog" ] && [ -x "$prog" ] || exit 0
 done
+
+# A /fork inherits these hooks but is another conversation: its events must not
+# reach the row.  Claude Code sets CLAUDE_JOB_DIR in every background session,
+# also in the one of the row after a visit to the agent view, so only a state
+# that names the parent of a fork counts; when in doubt the event is sent.
+if [ -n "${CLAUDE_JOB_DIR-}" ] &&
+   "$jq" -e '.forkParentSessionId? // "" | type == "string" and . != ""' \
+     "$CLAUDE_JOB_DIR/state.json" >/dev/null 2>&1; then
+  exit 0
+fi
 
 line=$("$jq" -c --arg id "$id" \
   '{v: 1, op: "event", emacs_id: $id,
