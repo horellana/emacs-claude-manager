@@ -651,6 +651,10 @@ nuevo y retómalas con `R`. Una fila que una bifurcación ya cambió se queda as
   Code (el título de terminal y la entrada `ai-title` del transcript). Es mejor
   esfuerzo: si fallan, se usa el nombre de la carpeta. El título se fija al
   principio de la conversación y no sigue los cambios de tema; usa `r`.
+- Reconocer una bifurcación de `/fork` también depende de un archivo interno de
+  Claude Code. Si cambia, sus eventos volverán a cambiar la fila.
+- Un agente nuevo lanzado desde la vista de agentes (`←`) dentro de la terminal
+  de una sesión todavía puede cambiar la conversación que retoma su fila.
 - Las sesiones lanzadas antes de actualizar no reportan estado hasta que se
   terminan con `k` y se retoman con `R` (ver
   [Actualizar desde una versión anterior](#actualizar-desde-una-versión-anterior)).

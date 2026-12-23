@@ -28,10 +28,11 @@ Las copias heredan además el entorno de la sesión original. La documentación 
 **Non-Goals:**
 - Mostrar en el panel las copias en segundo plano como filas propias.
 - Corregir el id de filas que ya lo tengan cambiado por una copia.
+- Descartar los eventos de un agente nuevo lanzado desde la vista de agentes en la terminal de la fila. También heredan el hook (visto en la prueba manual). Su `state.json` se distingue por `template`, pero si ese valor cambiara la fila se congelaría tras `←`; se deja para otro cambio.
 
 ## Decisions
 
-1. **Descartar en el hook las bifurcaciones, por `forkParentSessionId`.** Si `CLAUDE_JOB_DIR` está definida y no vacía, y el objeto de `$CLAUDE_JOB_DIR/state.json` tiene un `forkParentSessionId` que es un texto no vacío, el script sale con 0 sin abrir el canal. Lo lee con el `jq` que ya recibe como argumento. En cualquier otro caso (sin carpeta, sin archivo, JSON ilegible, sin la clave) envía el evento: es preferible una fila que siga a una copia, como hasta ahora, que una fila congelada. Está cerca del origen, vale igual en local y en remoto, y no cambia el formato de los mensajes. Alternativas descartadas:
+1. **Descartar en el hook las bifurcaciones, por `forkParentSessionId`.** Si `CLAUDE_JOB_DIR` está definida y no vacía, y el objeto de `$CLAUDE_JOB_DIR/state.json` tiene un `forkParentSessionId` que es un texto no vacío, el script sale con 0 sin abrir el canal. Lo lee con el `jq` y el `timeout` que ya recibe como argumentos, con un tope de 2 s, y compara la salida en lugar del código de salida, porque `jq -e` 1.6 da 0 con un archivo vacío. En cualquier otro caso (sin carpeta, sin archivo, JSON ilegible, sin la clave) envía el evento: es preferible una fila que siga a una copia, como hasta ahora, que una fila congelada. Está cerca del origen, vale igual en local y en remoto, y no cambia el formato de los mensajes. Alternativas descartadas:
    - Descartar todo evento con `CLAUDE_JOB_DIR`: congela la fila tras `←`.
    - Buscar en los transcripts la entrada `continued-in` que lleva a la copia: hay que recorrer todos los de la carpeta en cada evento de una bifurcación.
    - Registrar `SessionStart` y descartar `source: "fork"`: también lo emiten `/branch`, `/background` y `←`.

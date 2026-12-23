@@ -558,6 +558,7 @@ CASES is a list of (LABEL . DIR); DIR is the CLAUDE_JOB_DIR of a run of the scri
         (cl-loop
          for (label state)
          in '(("no state.json" nil)
+              ("empty file" "")
               ("invalid JSON" "{\"forkParentSessionId\":\"abc\"")
               ("array" "[{\"forkParentSessionId\":\"abc\"}]")
               ("null" "null")
