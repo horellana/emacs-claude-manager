@@ -162,5 +162,27 @@ PROGRAMS (JQ TIMEOUT NC) defaults to the real ones."
     (delete-process p)
     (should (file-exists-p path))))
 
+;;; Job directories of background sessions (CLAUDE_JOB_DIR)
+
+(defconst claude-manager-hook-test-job-state
+  (concat "{\"sessionId\":\"22222222-3333-4444-8555-666666666666\","
+          "\"resumeSessionId\":\"22222222-3333-4444-8555-666666666666\","
+          "\"daemonShort\":\"22222222\",\"template\":\"bg\"}")
+  "A `state.json' of a background session that is not a fork.")
+
+(defconst claude-manager-hook-test-fork-state
+  (concat (substring claude-manager-hook-test-job-state 0 -1)
+          ",\"forkParentSessionId\":\"11111111-2222-4333-8444-555555555555\"}")
+  "A `state.json' of a fork.")
+
+(defun claude-manager-hook-test-job-dir (name &optional state)
+  "Make the job directory NAME under the test root and return its path.
+STATE is the text of its `state.json'; with nil the directory has none."
+  (let ((dir (expand-file-name name claude-manager-test-root)))
+    (make-directory dir t)
+    (when state
+      (write-region state nil (expand-file-name "state.json" dir) nil 'silent))
+    dir))
+
 (provide 'claude-manager-hook-script-test-helper)
 ;;; claude-manager-hook-script-test-helper.el ends here

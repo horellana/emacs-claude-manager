@@ -51,12 +51,13 @@
       (insert-file-contents-literally file)
       (buffer-string))))
 
-(defun claude-manager-pipeline-test--run-script (id socket fixture)
+(defun claude-manager-pipeline-test--run-script (id socket fixture &optional claude-id)
   "Run the real hook script for ID and SOCKET with FIXTURE as stdin.
-The script gets the five arguments ID SOCKET JQ TIMEOUT NC."
+The script gets the five arguments ID SOCKET JQ TIMEOUT NC.  CLAUDE-ID is the
+session id of the payload and defaults to ID."
   (let ((in (make-temp-file (expand-file-name "in-" claude-manager-test-root))))
     (with-temp-file in
-      (insert (claude-manager-test-fixture fixture id)))
+      (insert (claude-manager-test-fixture fixture (or claude-id id))))
     (apply #'call-process claude-manager-pipeline-test-script in nil nil id socket
            (claude-manager-hook-test-programs))))
 
@@ -388,6 +389,75 @@ The script gets the five arguments ID SOCKET JQ TIMEOUT NC."
                    10)))
         (claude-manager-pipeline-test--touch "exit")
         (should (claude-manager-core-test-wait-state s 'dead 10))))))
+
+
+;;; Background sessions (ignore-background-copy-events)
+
+(ert-deftest claude-manager-events-of-a-local-session-arrive-when-emacs-has-claude-job-dir ()
+  "background-copy T6: with a fork's CLAUDE_JOB_DIR in Emacs, a new session reaches the panel."
+  :tags '(:integration)
+  (claude-manager-pipeline-test-with
+    (let ((process-environment
+           (cons (concat "CLAUDE_JOB_DIR="
+                         (claude-manager-hook-test-job-dir
+                          "jobs/fork" claude-manager-hook-test-fork-state))
+                 process-environment)))
+      (let* ((s (claude-manager-core-test-create "proj")))
+        (should (claude-manager-test-wait-until
+                 (lambda () (claude-manager-pipeline-test--exists "ready")) 10))
+        (cl-flet ((step (n)
+                    (claude-manager-pipeline-test--touch (format "go-%d" n))
+                    (should (claude-manager-test-wait-until
+                             (lambda () (claude-manager-pipeline-test--exists
+                                         (format "done-%d" n)))
+                             10)))
+                  (reaches (state)
+                    (claude-manager-test-wait-until
+                     (lambda ()
+                       (claude-manager-core-test-flush 1)
+                       (eq state (claude-manager-session-state s)))
+                     5)))
+          (step 1)
+          (should (reaches 'working))
+          (step 2)
+          (step 3)
+          ;; The Stop must not find the terminal in the selected window.
+          (set-window-buffer (selected-window) (get-buffer-create "*cm-other*"))
+          (step 4)
+          (should (reaches 'done)))
+        (claude-manager-pipeline-test--touch "exit")
+        (should (claude-manager-core-test-wait-state s 'dead 10))))))
+
+(ert-deftest claude-manager-a-session-back-from-the-agent-view-keeps-updating-its-row ()
+  "background-copy T9: hooks run with the job directory of a session that is no fork.
+The row goes to working and then done, and the new conversation is stored."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (new "33333333-4444-4555-8666-777777777777")
+           (socket (claude-manager-channel-ensure))
+           (process-environment
+            (cons (concat "CLAUDE_JOB_DIR="
+                          (claude-manager-hook-test-job-dir
+                           "jobs/bg" claude-manager-hook-test-job-state))
+                  process-environment)))
+      (cl-loop
+       for (fixture state label) in '(("user-prompt-submit" working "TRABAJANDO")
+                                      ("stop" done "TERMINÓ"))
+       do
+       (ert-info (fixture)
+         (should (= 0 (claude-manager-pipeline-test--run-script
+                       id socket fixture new)))
+         (should (claude-manager-test-wait-until
+                  (lambda ()
+                    (claude-manager-core-test-flush 1)
+                    (and (eq state (claude-manager-session-state s))
+                         (equal label (nth 0 (claude-manager-core-test-row id)))))
+                  5))))
+      (should (equal new (claude-manager-session-claude-session-id s))))))
 
 (provide 'claude-manager-pipeline-test)
 ;;; claude-manager-pipeline-test.el ends here

@@ -26,6 +26,7 @@
 (require 'claude-manager-host-eat nil t)
 (require 'eat nil t)
 
+(defvar eat-mode-hook)
 (defvar eat-term-name)
 (defvar eat-term-scrollback-size)
 (defvar eat-enable-directory-tracking)
@@ -1202,6 +1203,48 @@ and ESC[nH."
       (let ((new (claude-manager-host-eat-test--timers-since snapshot)))
         (should (= 1 (length new)))
         (should (< 4 (car new) 5.1))))))
+
+;;; Environment of the launched process (ignore-background-copy-events)
+
+(defun claude-manager-host-eat-test--environment-seen ()
+  "Start a `sh' session; return \"JOB-DIR|CM_KEEP|HOME\" as its process saw them.
+JOB-DIR is \"unset\" when CLAUDE_JOB_DIR is not in its environment."
+  (let ((out (expand-file-name "environment-seen" (getenv "HOME"))))
+    (claude-manager-host-eat-test--start
+     (claude-manager-host-eat-create :program "sh")
+     "id" (claude-manager-host-contract--workdir)
+     (list "-c"
+           (concat "printf %s \"${CLAUDE_JOB_DIR-unset}|$CM_KEEP|$HOME\" >\"$1.tmp\""
+                   " && mv \"$1.tmp\" \"$1\"; exec sleep 60")
+           "sh" out))
+    (should (claude-manager-test-wait-until (lambda () (file-exists-p out))))
+    (with-temp-buffer
+      (insert-file-contents out)
+      (buffer-string))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-process-does-not-get-claude-job-dir-and-emacs-keeps-it
+    "background-copy T5: the process lacks CLAUDE_JOB_DIR, keeps the rest; Emacs's environment is unchanged."
+  (let* ((process-environment
+          (append (list "CLAUDE_JOB_DIR=/tmp/jobs/abc" "CM_KEEP=kept")
+                  process-environment))
+         (before (copy-sequence process-environment)))
+    (should (equal (concat "unset|kept|" (getenv "HOME"))
+                   (claude-manager-host-eat-test--environment-seen)))
+    (should (equal "/tmp/jobs/abc" (getenv "CLAUDE_JOB_DIR")))
+    (should (equal before process-environment))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-process-does-not-get-a-buffer-local-claude-job-dir
+    "background-copy T7: nor when it comes from a buffer-local environment of the terminal buffer."
+  (let ((eat-mode-hook
+         (list (lambda ()
+                 (setq-local process-environment
+                             (append (list "CLAUDE_JOB_DIR=/tmp/jobs/abc"
+                                           "CM_KEEP=kept")
+                                     process-environment))))))
+    (should (equal (concat "unset|kept|" (getenv "HOME"))
+                   (claude-manager-host-eat-test--environment-seen)))))
 
 (provide 'claude-manager-host-eat-test)
 ;;; claude-manager-host-eat-test.el ends here

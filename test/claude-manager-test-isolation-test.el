@@ -134,5 +134,17 @@ provided by a different file of FILES."
                                      "printf %s \"${CLAUDE_CONFIG_DIR-unset}\"")
                        (buffer-string)))))))
 
+(ert-deftest claude-manager-test-env-unsets-claude-job-dir ()
+  "background-copy T4: a CLAUDE_JOB_DIR of the developer reaches neither Emacs nor children."
+  (let ((process-environment (cons "CLAUDE_JOB_DIR=/x" process-environment)))
+    (claude-manager-test-with-env
+      (should-not (getenv "CLAUDE_JOB_DIR"))
+      (should (equal "unset"
+                     (with-temp-buffer
+                       (call-process "sh" nil t nil "-c"
+                                     "printf %s \"${CLAUDE_JOB_DIR-unset}\"")
+                       (buffer-string)))))))
+
+
 (provide 'claude-manager-test-isolation-test)
 ;;; claude-manager-test-isolation-test.el ends here

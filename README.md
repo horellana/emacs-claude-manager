@@ -400,6 +400,12 @@ plano[ en HOST]: ábrela con «claude attach ID»`. Si la sesión no se detiene 
 segundo plano ID[ en HOST]`. Si tu `claude` no admite `claude agents`, se retoma
 sin esa comprobación.
 
+La bifurcación que `/fork` deja corriendo en segundo plano no cambia la fila: ni
+su estado, ni su título, ni la conversación que retoma `R`, que sigue siendo la
+original. Tampoco si la abres dentro de esa terminal desde la vista de agentes.
+Un `/clear` o volver de la vista de agentes (`←`) a la misma sesión sí
+actualizan la conversación guardada.
+
 `/background` pasa la conversación a una nueva, con otro id. Al retomar, el
 panel la sigue: si aún está en segundo plano, ofrece detenerla como arriba y la
 abre con lo que se hizo allí; si ya terminó, la abre sin preguntar. Una vez
@@ -631,6 +637,11 @@ avanzan 3 líneas por muesca de la rueda en vez de 1. Para volver a lo que tenga
 configurado en Claude Code, ponla en `nil` (ver
 [Velocidad de la rueda](#velocidad-de-la-rueda)).
 
+En las sesiones remotas abiertas antes de que se ignoraran las bifurcaciones,
+`/fork` todavía puede cambiar la fila. Reinicia Emacs para que cargue el hook
+nuevo y retómalas con `R`. Una fila que una bifurcación ya cambió se queda así:
+`R` abre la bifurcación.
+
 ## Limitaciones
 
 - Solo se muestran sesiones lanzadas desde Emacs con este paquete (no tmux ni
@@ -640,6 +651,10 @@ configurado en Claude Code, ponla en `nil` (ver
   Code (el título de terminal y la entrada `ai-title` del transcript). Es mejor
   esfuerzo: si fallan, se usa el nombre de la carpeta. El título se fija al
   principio de la conversación y no sigue los cambios de tema; usa `r`.
+- Reconocer una bifurcación de `/fork` también depende de un archivo interno de
+  Claude Code. Si cambia, sus eventos volverán a cambiar la fila.
+- Un agente nuevo lanzado desde la vista de agentes (`←`) dentro de la terminal
+  de una sesión todavía puede cambiar la conversación que retoma su fila.
 - Las sesiones lanzadas antes de actualizar no reportan estado hasta que se
   terminan con `k` y se retoman con `R` (ver
   [Actualizar desde una versión anterior](#actualizar-desde-una-versión-anterior)).
