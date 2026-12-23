@@ -35,7 +35,18 @@
 - [x] 5.1 Añadir la `defcustom` `claude-manager-resume-stop-running` (decisión 8) y usarla en la confirmación del segundo plano (local y remoto) y del huérfano remoto. Verificar con tests de core sobre el host fake y el remoto fake, para cada caso (segundo plano local, segundo plano remoto, huérfano remoto): con `t` no hay pregunta, se detiene y se lanza; con `nil` no hay pregunta, sale el `user-error` de rechazo, no se detiene ni se lanza nada; con `ask` se conserva lo actual; con `t` y una parada que falla, `user-error` de fallo sin lanzar; un valor desconocido pregunta; y que el valor por defecto es `ask` y la opción está en el grupo `claude-manager`.
 - [x] 5.2 Documentar la opción en `README.md`, en la sección de retomar sesiones, con sus tres valores. Verificar que los nombres y valores coinciden con la decisión 8.
 
+## 6. Seguir la continuación de la conversación
+
+- [ ] 6.1 Añadir la función local que, dado un `claude-session-id`, devuelve la cadena de ids y el id que se retoma (decisión 9). Verificar con tests unitarios sobre transcripts de prueba: sin `continued-in`; una copia con turnos; una copia sin turnos o sin transcript, que retoma la anterior; dos saltos; turnos posteriores a `continued-in`, que la anulan; dos entradas `continued-in`, donde vale la última; un turno que cita el texto `"type":"continued-in"`; un `continuedInSessionId` que no es UUID; un ciclo; más de 10 saltos; líneas JSON rotas; transcript ausente; y `CLAUDE_CONFIG_DIR` definido.
+- [ ] 6.2 Usarla al retomar en local: detectar el segundo plano con cualquier id de la cadena, volver a calcular el id tras la parada, lanzar con él y guardarlo en el registro. Verificar con tests de core sobre el host fake los escenarios de "Retomar la continuación de una conversación local", y que tras un «no» o una parada fallida el id guardado no cambia.
+- [ ] 6.3 En el script del preflight, con `resume=1`, emitir `chain=` y `target=`, y validarlos como UUID al construir el plist. Verificar bajo `dash` y `bash` con los mismos casos que 6.1, que una respuesta no válida deja el id guardado y que con `resume=0` no se emite nada.
+- [ ] 6.4 Buscar el huérfano con todos los ids de la cadena y excluir los procesos de la sesión en segundo plano (decisión 6). Verificar con tests del preflight: un huérfano de la copia se detecta; el `pid` de una entrada `background` y un proceso con `--bg-pty-host` no cuentan; un huérfano real junto a una sesión en segundo plano sigue contando.
+- [ ] 6.5 Usar la cadena al retomar en remoto: el script de parada devuelve el id que se retoma, y ese id se lanza y se guarda. Verificar con tests del script y de `claude-manager-remote-core-test.el` los escenarios de "Retomar la continuación de una conversación remota", y que no se abre ningún `ssh` más que antes.
+- [ ] 6.6 Documentar en `README.md`, en la sección de retomar sesiones, que tras `/background` se retoma la continuación, y el caso sin turnos. Verificar que coincide con las specs.
+- [ ] 6.7 Ejecutar `nice -n 20 make compile`, `lint` y `test` dentro de `guix shell --pure -m manifest.scm` y verificar que pasan sin avisos.
+- [ ] 6.8 Repetir en `mac` la prueba 4.2 con `/background` y sin tocar el registro a mano: «no», «sí» y `t`, con un turno en la copia y sin ninguno, comprobando que llegan eventos al panel. Comprobar también si `/fork` escribe `continued-in`. Anotar el resultado y marcar 4.2 si todo pasa.
+
 ## Workflow follow-up
 
-- Actualizar el PR #26 (`fix/resume-background-session` → `dev`) cuando `reviewer` dé el visto bueno a 5.1 y 5.2.
+- Abrir un PR nuevo hacia `dev` con el grupo 6 cuando `reviewer` dé el visto bueno. Los grupos 1 a 5 ya están fusionados.
 - Archivar el cambio cuando esté fusionado.
