@@ -40,7 +40,7 @@ Dos costes son de eat y ocurren en cada pasada: vuelve a poner propiedades de te
 
 3. **Reconocer las consultas por su forma**, con la cola de la lectura anterior para las partidas. Son las que eat 0.9.4 contesta: DA (`c`), DSR (`n`), atributos de gráficos (`CSI ? … S`), colores (OSC 10 y 11 con `?`) y portapapeles (OSC 52 con `?`). Las que eat no contesta no se ven afectadas. Una coincidencia de más solo adelanta una actualización. Una consulta no reconocida tarda como mucho un intervalo.
 
-4. **Cancelar los temporizadores de eat antes de su sentinel y en `kill-buffer-hook`.** Comprobado con eat 0.9.4: al terminar un proceso sin salida pendiente, el sentinel programa otro temporizador de corrección y cancela solo ese, así que el anterior queda vivo hasta una hora. Al matar el buffer con salida pendiente queda el de la cola. Con solo el hook del buffer sigue quedando el primero.
+4. **Cancelar los temporizadores de eat antes de su sentinel y en `kill-buffer-hook`.** Comprobado con eat 0.9.4: al terminar un proceso sin salida pendiente, el sentinel programa otro temporizador de corrección y cancela solo ese, así que el anterior queda vivo hasta una hora. Al matar el buffer con salida pendiente queda el de la cola. Con solo el hook del buffer sigue quedando el primero. Se cancelan también los dos temporizadores propios que ajustan el tamaño tras arrancar (0,3 y 2 s), si la sesión termina antes.
 
 5. **Opción `claude-manager-idle-output-interval`**, un número de segundos o `nil`. Se consulta en cada lectura, así que vale para las sesiones abiertas. El segundo de modo inmediato es una constante.
 
