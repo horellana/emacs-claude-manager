@@ -389,5 +389,40 @@ The script gets the five arguments ID SOCKET JQ TIMEOUT NC."
         (claude-manager-pipeline-test--touch "exit")
         (should (claude-manager-core-test-wait-state s 'dead 10))))))
 
+
+;;; Emacs started from a background session (ignore-background-copy-events)
+
+(ert-deftest claude-manager-events-of-a-local-session-arrive-when-emacs-has-claude-job-dir ()
+  "background-copy T6: with CLAUDE_JOB_DIR in Emacs, a new local session still reaches the panel."
+  :tags '(:integration)
+  (claude-manager-pipeline-test-with
+    (let ((process-environment
+           (cons "CLAUDE_JOB_DIR=/tmp/jobs/abc" process-environment)))
+      (let* ((s (claude-manager-core-test-create "proj")))
+        (should (claude-manager-test-wait-until
+                 (lambda () (claude-manager-pipeline-test--exists "ready")) 10))
+        (cl-flet ((step (n)
+                    (claude-manager-pipeline-test--touch (format "go-%d" n))
+                    (should (claude-manager-test-wait-until
+                             (lambda () (claude-manager-pipeline-test--exists
+                                         (format "done-%d" n)))
+                             10)))
+                  (reaches (state)
+                    (claude-manager-test-wait-until
+                     (lambda ()
+                       (claude-manager-core-test-flush 1)
+                       (eq state (claude-manager-session-state s)))
+                     5)))
+          (step 1)
+          (should (reaches 'working))
+          (step 2)
+          (step 3)
+          ;; The Stop must not find the terminal in the selected window.
+          (set-window-buffer (selected-window) (get-buffer-create "*cm-other*"))
+          (step 4)
+          (should (reaches 'done)))
+        (claude-manager-pipeline-test--touch "exit")
+        (should (claude-manager-core-test-wait-state s 'dead 10))))))
+
 (provide 'claude-manager-pipeline-test)
 ;;; claude-manager-pipeline-test.el ends here
