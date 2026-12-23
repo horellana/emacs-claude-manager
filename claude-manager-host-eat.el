@@ -4,7 +4,9 @@
 
 ;; Sessions run in a buffer of their own, in `eat-mode', started with
 ;; `eat-exec'.  The only file that names symbols of eat.  The buffer is named
-;; `*claude-manager:<label or directory name>*'.
+;; `*claude-manager:<label or directory name>*'.  While the user does not
+;; interact with a session, its output is drawn in groups, see
+;; `claude-manager-idle-output-interval'.
 
 ;;; Code:
 
@@ -20,9 +22,18 @@ LABEL, when non-nil, names the buffer instead of the session directory."
   (program "claude")
   (label nil))
 
+(defcustom claude-manager-idle-output-interval 0.2
+  "Seconds that the output of an idle session may wait to be drawn.
+A session is idle a second after the last input sent to it.  nil or 0 draw
+every read at once.  It applies to the sessions already open."
+  :type '(choice (number :tag "Segundos")
+                 (const :tag "Sin agrupar" nil))
+  :group 'claude-manager)
+
 (cl-defstruct (claude-manager-host-eat-handle
                (:constructor claude-manager-host-eat-handle--create))
-  process buffer exited exit-code on-exit-fns title-fns)
+  process buffer exited exit-code on-exit-fns title-fns
+  last-input resync-timers)
 
 (defun claude-manager-host-eat--finish (handle)
   "Mark HANDLE exited and run its on-exit functions once."
@@ -88,13 +99,15 @@ WINDOW-OR-FRAME is the argument of `window-buffer-change-functions'."
   "Sync the size of the process of BUF after the wrapper of eat has run.
 The wrapper runs `stty rows 24 columns 80' just before the program starts,
 which overrides a size set before that.  There is no event for the end of the
-wrapper, so the size is synced from timers, which never block Emacs."
-  (dolist (delay claude-manager-host-eat--resync-delays)
-    (claude-manager-run-at delay
-                           (lambda ()
-                             (when (buffer-live-p buf)
-                               (with-current-buffer buf
-                                 (claude-manager-host-eat--sync-size)))))))
+wrapper, so the size is synced from timers, which never block Emacs.
+Return the timers."
+  (mapcar (lambda (delay)
+            (claude-manager-run-at delay
+                                   (lambda ()
+                                     (when (buffer-live-p buf)
+                                       (with-current-buffer buf
+                                         (claude-manager-host-eat--sync-size))))))
+          claude-manager-host-eat--resync-delays))
 
 ;;; Output
 
@@ -103,21 +116,94 @@ wrapper, so the size is synced from timers, which never block Emacs."
 ;; mean the same, so the rewrite is harmless once eat is fixed, and can then
 ;; be removed.
 
-(defun claude-manager-host-eat--row-only-rewriter ()
-  "Return a `:filter-args' function for the process filter of one session.
+;; Emacs redisplays after every read.  That costs little unless the buffer
+;; changed, and on PGTK it then repaints the whole frame.  So while nobody
+;; types, eat keeps the output and draws it once per interval.  It reads its
+;; latencies on every call of its filter, so they are chosen before each one.
+
+(defconst claude-manager-host-eat--input-window 1
+  "Seconds after an input during which output is drawn at once.")
+
+;; The queries that eat 0.9.4 answers: device attributes and status, graphics
+;; attributes, colours and clipboard.  An answer cannot wait, and one still
+;; pending when the process ends would be sent to a dead process.
+(defconst claude-manager-host-eat--query-regexp
+  (concat "\e\\(?:\\[\\(?:>?0*c\\|0*[56]n\\|\\?[0-9;]*S\\)"
+          "\\|\\]\\(?:1[01]\\|52;[^;\a\e]*\\);\\?\\(?:\a\\|\e\\\\\\)\\)"))
+
+(defconst claude-manager-host-eat--query-tail 32
+  "Characters kept of a read to recognise a query cut at its end.")
+
+(defun claude-manager-host-eat--set-latencies (handle buf query)
+  "Set eat's latencies in BUF, the buffer of HANDLE, for the read at hand.
+QUERY non-nil means the read completes a terminal query."
+  (when (buffer-live-p buf)
+    (with-current-buffer buf
+      (let* ((last (claude-manager-host-eat-handle-last-input handle))
+             (latency
+              (if (or query
+                      (and last (< (- (claude-manager-now) last)
+                                   claude-manager-host-eat--input-window)))
+                  0
+                (or claude-manager-idle-output-interval 0))))
+        (setq-local eat-minimum-latency latency)
+        (setq-local eat-maximum-latency latency)))))
+
+(defun claude-manager-host-eat--note-input (handle term)
+  "Note in HANDLE the time of each input that TERM sends to its program."
+  (let ((send (eat-term-parameter term 'input-function)))
+    (setf (eat-term-parameter term 'input-function)
+          (lambda (terminal input)
+            ;; Before sending: eat reads output while it sends.
+            (setf (claude-manager-host-eat-handle-last-input handle)
+                  (claude-manager-now))
+            (funcall send terminal input)))))
+
+(defun claude-manager-host-eat--row-only-rewriter (handle)
+  "Return a `:filter-args' function for the process filter of HANDLE.
 It adds column 1 to the cursor moves that carry only the row.  The start of
-a sequence cut at the end of a read is held until the next one."
-  (let ((held ""))
+a sequence cut at the end of a read is held until the next one.  It also
+sets how long eat may wait to draw what is read."
+  (let ((held "")
+        (tail ""))
     (lambda (args)
       (pcase-let* ((`(,proc ,output) args)
                    (case-fold-search nil) ; CSI n h and n F are not moves
                    (text (concat held output))
                    (end (or (string-match "\e\\(?:\\[[0-9]*\\)?\\'" text)
-                            (length text))))
+                            (length text)))
+                   (ready (substring text 0 end))
+                   (seen (concat tail ready))
+                   (from 0)
+                   (query nil))
         (setq held (substring text end))
+        (while (string-match claude-manager-host-eat--query-regexp seen from)
+          (setq from (match-end 0)
+                query t))
+        ;; Never keep a query already seen, or it would match again.
+        (setq tail (substring seen (max from (- (length seen)
+                                                claude-manager-host-eat--query-tail))))
+        (claude-manager-host-eat--set-latencies handle (process-buffer proc) query)
         (list proc (replace-regexp-in-string
                     "\e\\[\\([0-9]+\\)\\([Hf]\\)" "\e[\\1;1\\2"
-                    (substring text 0 end) t))))))
+                    ready t))))))
+
+;;; Timers
+
+(defun claude-manager-host-eat--cancel-timers (handle)
+  "Cancel what is still scheduled for the terminal of HANDLE.
+The sentinel of eat leaves its prompt correction timer behind, and killing
+the buffer leaves the one of pending output."
+  (mapc #'claude-manager-cancel-timer
+        (claude-manager-host-eat-handle-resync-timers handle))
+  (let ((buf (claude-manager-host-eat-handle-buffer handle)))
+    (when (buffer-live-p buf)
+      (with-current-buffer buf
+        ;; Internal to eat, so they may be missing or change.
+        (dolist (var '(eat--process-output-queue-timer
+                       eat--shell-prompt-annotation-correction-timer))
+          (when (and (boundp var) (timerp (symbol-value var)))
+            (cancel-timer (symbol-value var))))))))
 
 ;;; Backend
 
@@ -148,16 +234,24 @@ a sequence cut at the end of a read is held until the next one."
                           (lambda (_term title)
                             (dolist (fn (claude-manager-host-eat-handle-title-fns
                                          handle))
-                              (funcall fn title)))))
+                              (funcall fn title))))
+                    (claude-manager-host-eat--note-input handle term))
                   (add-function :filter-args (process-filter proc)
-                                (claude-manager-host-eat--row-only-rewriter))
+                                (claude-manager-host-eat--row-only-rewriter handle))
+                  ;; Before eat's sentinel, which draws what is pending.  It
+                  ;; also runs when the process stops.
+                  (add-function :before (process-sentinel proc)
+                                (lambda (p _event)
+                                  (unless (process-live-p p)
+                                    (claude-manager-host-eat--cancel-timers handle))))
                   (add-function :after (process-sentinel proc)
                                 (lambda (p _event)
                                   (unless (process-live-p p)
                                     (setf (claude-manager-host-eat-handle-exit-code handle)
                                           (process-exit-status p))
                                     (claude-manager-host-eat--finish handle))))
-                  (claude-manager-host-eat--resync-later (process-buffer proc)))
+                  (setf (claude-manager-host-eat-handle-resync-timers handle)
+                        (claude-manager-host-eat--resync-later (process-buffer proc))))
                 eat-exec-hook)))
     (setf (claude-manager-host-eat-handle-buffer handle) buf)
     (condition-case err
@@ -168,14 +262,13 @@ a sequence cut at the end of a read is held until the next one."
           (setq-local eat-enable-directory-tracking nil)
           (setq-local eat-enable-shell-command-history nil)
           (setq-local eat-enable-shell-prompt-annotation nil)
-          ;; Emacs redisplays after every read anyway, so eat's queue only adds
-          ;; a second redisplay; and eat schedules the annotation timer even with
-          ;; annotations off.  On PGTK each redisplay repaints the whole frame.
-          (setq-local eat-minimum-latency 0)
-          (setq-local eat-maximum-latency 0)
+          ;; eat schedules the annotation timer even with annotations off.
           (setq-local eat-shell-prompt-annotation-correction-delay 3600)
           (add-hook 'window-buffer-change-functions
                     #'claude-manager-host-eat--on-window-change nil t)
+          (add-hook 'kill-buffer-hook
+                    (lambda () (claude-manager-host-eat--cancel-timers handle))
+                    nil t)
           ;; With the CLAUDE_JOB_DIR of an Emacs opened from a fork, the hook
           ;; would take the session for that fork and drop its events.
           ;; A name without "=" removes the variable from the child only.
