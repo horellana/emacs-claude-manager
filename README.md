@@ -400,10 +400,11 @@ plano[ en HOST]: ábrela con «claude attach ID»`. Si la sesión no se detiene 
 segundo plano ID[ en HOST]`. Si tu `claude` no admite `claude agents`, se retoma
 sin esa comprobación.
 
-Las copias que `/fork` y `/background` dejan corriendo en segundo plano no
-cambian la fila: ni su estado, ni su título, ni la conversación que retoma `R`.
-Tras `/fork`, `R` abre la original y no la bifurcación. Un `/clear` dentro de
-la terminal de la sesión sí actualiza la conversación guardada.
+La bifurcación que `/fork` deja corriendo en segundo plano no cambia la fila: ni
+su estado, ni su título, ni la conversación que retoma `R`, que sigue siendo la
+original. Tampoco si la abres dentro de esa terminal desde la vista de agentes.
+Un `/clear` o volver de la vista de agentes (`←`) a la misma sesión sí
+actualizan la conversación guardada.
 
 `/background` pasa la conversación a una nueva, con otro id. Al retomar, el
 panel la sigue: si aún está en segundo plano, ofrece detenerla como arriba y la
@@ -636,10 +637,10 @@ avanzan 3 líneas por muesca de la rueda en vez de 1. Para volver a lo que tenga
 configurado en Claude Code, ponla en `nil` (ver
 [Velocidad de la rueda](#velocidad-de-la-rueda)).
 
-Una sesión conserva el hook con el que se lanzó. En las abiertas antes de que
-las copias en segundo plano se ignoraran, `/fork` y `/background` todavía
-pueden cambiar la fila hasta que las termines con `k` y las retomes con `R`.
-Una fila que una copia ya cambió se queda así: `R` abre esa copia.
+En las sesiones remotas abiertas antes de que se ignoraran las bifurcaciones,
+`/fork` todavía puede cambiar la fila. Reinicia Emacs para que cargue el hook
+nuevo y retómalas con `R`. Una fila que una bifurcación ya cambió se queda así:
+`R` abre la bifurcación.
 
 ## Limitaciones
 
