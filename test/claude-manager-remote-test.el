@@ -489,4 +489,87 @@ VAR must be bound by the caller; it is set to the messages, oldest first."
                    (claude-manager-remote-test--bg-entry "aaaa1111")
                    (claude-manager-remote-test--bg-entry "bbbb2222"))))))
 
+;;; The chain of a continued conversation (6.2, 6.3)
+
+(defconst claude-manager-remote-test--a "aaaaaaaa-1111-4111-8111-111111111111")
+(defconst claude-manager-remote-test--b "bbbbbbbb-2222-4222-8222-222222222222")
+(defconst claude-manager-remote-test--other "cccccccc-3333-4333-8333-333333333333")
+
+(defun claude-manager-remote-test--chain-json (&rest specs)
+  "An agents list with a background entry per (SHORT . CLAUDE-ID) of SPECS."
+  (apply #'claude-manager-test-agents-list
+         (mapcar (lambda (spec)
+                   (claude-manager-test-agents-entry "background" (car spec)
+                                                     (cdr spec)))
+                 specs)))
+
+(ert-deftest claude-manager-remote-background-in-chain-prefers-the-newest-conversation ()
+  "T640: chain (A B): B alone, A alone, and both, which gives B."
+  (let ((chain (list claude-manager-remote-test--a claude-manager-remote-test--b))
+        (a (cons "aaaa1111" claude-manager-remote-test--a))
+        (b (cons "bbbb2222" claude-manager-remote-test--b)))
+    (should (equal b (claude-manager-remote--background-in-chain
+                      (claude-manager-remote-test--chain-json b) chain)))
+    (should (equal a (claude-manager-remote--background-in-chain
+                      (claude-manager-remote-test--chain-json a) chain)))
+    (should (equal b (claude-manager-remote--background-in-chain
+                      (claude-manager-remote-test--chain-json a b) chain)))))
+
+(ert-deftest claude-manager-remote-background-in-chain-gives-nil-without-a-match-or-a-readable-list ()
+  "T641: other conversations only, invalid JSON, nil text."
+  (let ((chain (list claude-manager-remote-test--a claude-manager-remote-test--b)))
+    (dolist (json (list (claude-manager-remote-test--chain-json
+                         (cons "cccc3333" claude-manager-remote-test--other))
+                        "[]" "not json" "" nil))
+      (ert-info ((format "json %S" json))
+        (should-not (claude-manager-remote--background-in-chain json chain))))))
+
+(defun claude-manager-remote-test--plist (&rest extra)
+  "The plist of a resume preflight of A that also printed the lines EXTRA."
+  (claude-manager-remote--preflight-plist
+   "h" "/h"
+   (claude-manager-remote--parse-output
+    (mapconcat #'identity
+               (append '("os=Linux" "claude=/bin/claude" "jq=/bin/jq"
+                         "timeout=/bin/timeout" "nc=/bin/nc" "ncunix=1"
+                         "dir=/h" "home=/h" "sockdir=ok" "auth=ok")
+                       extra)
+               "\n"))
+   t claude-manager-remote-test--a))
+
+(ert-deftest claude-manager-remote-preflight-plist-keeps-the-chain-in-order-with-its-target ()
+  "T642: `:chain' as printed, `:target', and the background session of B."
+  (let* ((a claude-manager-remote-test--a)
+         (b claude-manager-remote-test--b)
+         (pre (claude-manager-remote-test--plist
+               (concat "chain=" a) (concat "chain=" b) (concat "target=" b)
+               (concat "agents=" (claude-manager-remote-test--chain-json
+                                  (cons "bbbb2222" b))))))
+    (should (equal (list a b) (plist-get pre :chain)))
+    (should (equal b (plist-get pre :target)))
+    (should (equal "bbbb2222" (plist-get pre :background)))
+    (should (equal b (plist-get pre :background-claude-id)))))
+
+(ert-deftest claude-manager-remote-preflight-plist-keeps-the-stored-id-when-the-chain-is-not-valid ()
+  "T643: missing lines, a bad element or target, a wrong first id."
+  (let* ((a claude-manager-remote-test--a)
+         (b claude-manager-remote-test--b)
+         (ca (concat "chain=" a))
+         (cb (concat "chain=" b))
+         (tb (concat "target=" b)))
+    (dolist (lines (list '()
+                         (list ca cb)
+                         (list tb)
+                         (list ca cb "target=not-a-uuid")
+                         (list ca cb "target=")
+                         (list ca cb (concat "target="
+                                             claude-manager-remote-test--other))
+                         (list ca "chain=--all" cb tb)
+                         (list cb tb)
+                         (list cb ca tb)))
+      (ert-info ((format "lines %S" lines))
+        (let ((pre (apply #'claude-manager-remote-test--plist lines)))
+          (should (equal (list a) (plist-get pre :chain)))
+          (should (equal a (plist-get pre :target))))))))
+
 ;;; claude-manager-remote-test.el ends here
