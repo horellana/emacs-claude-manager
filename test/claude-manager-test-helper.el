@@ -83,8 +83,8 @@ Outside one, delete it when Emacs exits."
                          ;; A bare name unsets it: transcripts are read from
                          ;; the temporary HOME, never the developer's.
                          "CLAUDE_CONFIG_DIR"
-                         ;; Set in a background session: the hook would drop
-                         ;; every event of a test run from one.
+                         ;; Set in a background session: from a fork the hook
+                         ;; would drop every event of a test run.
                          "CLAUDE_JOB_DIR"
                          (concat "PATH=" bin ":" (getenv "PATH")))
                    process-environment))

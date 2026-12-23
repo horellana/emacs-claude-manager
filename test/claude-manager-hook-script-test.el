@@ -424,23 +424,24 @@ The PATH holds the real programs, which would deliver if the script looked them 
                  (claude-manager-hook-test-line-text
                   (car claude-manager-hook-test-lines))))))))
 
-;;; claude-manager-hook-script-test.el ends here
+;;; Events of background sessions (ignore-background-copy-events)
 
-;;; Events of background copies (ignore-background-copy-events)
-
-(ert-deftest claude-manager-hook-script-sends-nothing-from-a-background-copy ()
-  "background-copy T1: with CLAUDE_JOB_DIR set, even to a path with spaces, nothing is sent."
+(ert-deftest claude-manager-hook-script-sends-nothing-from-a-fork ()
+  "background-copy T1: with the state.json of a fork in CLAUDE_JOB_DIR, nothing is sent.
+Also when the path of the job directory has spaces."
   :tags '(:integration)
   (claude-manager-test-with-env
     (claude-manager-hook-test-with-recorder socket
       (claude-manager-hook-script-test--deliver-one socket)
-      (dolist (dir '("/tmp/jobs/abc" "/tmp/my jobs/a b"))
-        (ert-info (dir)
-          (claude-manager-hook-test-should-be-silent
-           (claude-manager-hook-test-run-script
-            claude-manager-hook-test-id socket
-            (claude-manager-test-fixture "stop")
-            (list (concat "CLAUDE_JOB_DIR=" dir))))))
+      (dolist (name '("jobs/abc" "my jobs/a b"))
+        (ert-info (name)
+          (let ((dir (claude-manager-hook-test-job-dir
+                      name claude-manager-hook-test-fork-state)))
+            (claude-manager-hook-test-should-be-silent
+             (claude-manager-hook-test-run-script
+              claude-manager-hook-test-id socket
+              (claude-manager-test-fixture "stop")
+              (list (concat "CLAUDE_JOB_DIR=" dir)))))))
       (claude-manager-test-settle 0.5)
       (should (= 1 (length claude-manager-hook-test-lines))))))
 
@@ -466,8 +467,8 @@ The PATH holds the real programs, which would deliver if the script looked them 
                                     (claude-manager-hook-script-test--event
                                      line)))))))))
 
-(ert-deftest claude-manager-the-generated-remote-hook-command-sends-nothing-from-a-background-copy ()
-  "background-copy T3: the remote form delivers with CLAUDE_JOB_DIR unset or empty, not with it set."
+(ert-deftest claude-manager-the-generated-remote-hook-command-sends-nothing-from-a-fork ()
+  "background-copy T3: the remote form delivers unless CLAUDE_JOB_DIR is that of a fork."
   :tags '(:integration)
   (claude-manager-test-with-env
     (claude-manager-hook-test-with-recorder socket
@@ -479,7 +480,11 @@ The PATH holds the real programs, which would deliver if the script looked them 
                               :nc (nth 2 programs))))
              (obj (json-parse-string settings :object-type 'alist))
              (stop (aref (alist-get 'Stop (alist-get 'hooks obj)) 0))
-             (cmd (alist-get 'command (aref (alist-get 'hooks stop) 0))))
+             (cmd (alist-get 'command (aref (alist-get 'hooks stop) 0)))
+             (no-fork (claude-manager-hook-test-job-dir
+                       "jobs/bg" claude-manager-hook-test-job-state))
+             (fork (claude-manager-hook-test-job-dir
+                    "jobs/fork" claude-manager-hook-test-fork-state)))
         (cl-flet ((run (env)
                     (claude-manager-hook-test-should-be-silent
                      (claude-manager-hook-test-run
@@ -491,9 +496,74 @@ The PATH holds the real programs, which would deliver if the script looked them 
           (ert-info ("empty")
             (run '("CLAUDE_JOB_DIR="))
             (should (= 2 (length (claude-manager-hook-test-wait-lines 2)))))
-          (ert-info ("set")
-            (run '("CLAUDE_JOB_DIR=/tmp/jobs/abc"))
+          (ert-info ("not a fork")
+            (run (list (concat "CLAUDE_JOB_DIR=" no-fork)))
+            (should (= 3 (length (claude-manager-hook-test-wait-lines 3)))))
+          (ert-info ("fork")
+            (run (list (concat "CLAUDE_JOB_DIR=" fork)))
             (claude-manager-test-settle 0.5)
-            (should (= 2 (length claude-manager-hook-test-lines)))))))))
+            (should (= 3 (length claude-manager-hook-test-lines)))))))))
 
+(defun claude-manager-hook-script-test--each-job-dir-delivers (socket cases)
+  "Check that each of CASES delivers exactly one line to SOCKET.
+CASES is a list of (LABEL . DIR); DIR is the CLAUDE_JOB_DIR of a run of the script."
+  (let ((n 0))
+    (pcase-dolist (`(,label . ,dir) cases)
+      (ert-info (label)
+        (claude-manager-hook-test-should-be-silent
+         (claude-manager-hook-test-run-script
+          claude-manager-hook-test-id socket
+          (claude-manager-test-fixture "stop")
+          (list (concat "CLAUDE_JOB_DIR=" dir))))
+        (setq n (1+ n))
+        (should (= n (length (claude-manager-hook-test-wait-lines n))))
+        (claude-manager-test-settle 0.2)
+        (should (= n (length claude-manager-hook-test-lines)))
+        (should (equal claude-manager-hook-test-id
+                       (alist-get 'emacs_id
+                                  (claude-manager-hook-test-line-json
+                                   (car (last claude-manager-hook-test-lines))))))))))
 
+(ert-deftest claude-manager-hook-script-delivers-the-event-when-the-job-state-names-no-fork-parent ()
+  "background-copy T8: a state.json without a non-empty string `forkParentSessionId' is no fork."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (let ((with-parent
+             (lambda (value)
+               (concat (substring claude-manager-hook-test-job-state 0 -1)
+                       ",\"forkParentSessionId\":" value "}"))))
+        (claude-manager-hook-script-test--each-job-dir-delivers
+         socket
+         (cl-loop
+          for (label state)
+          in `(("no key" ,claude-manager-hook-test-job-state)
+               ("null" ,(funcall with-parent "null"))
+               ("empty string" ,(funcall with-parent "\"\""))
+               ("number" ,(funcall with-parent "7")))
+          for i from 0
+          collect (cons label (claude-manager-hook-test-job-dir
+                               (format "jobs/%d" i) state))))))))
+
+(ert-deftest claude-manager-hook-script-delivers-the-event-when-the-job-state-cannot-be-read ()
+  "background-copy T8: with no state.json object to read, the event is sent."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (claude-manager-hook-script-test--each-job-dir-delivers
+       socket
+       (cons
+        (cons "no such directory"
+              (expand-file-name "no-such-job" claude-manager-test-root))
+        (cl-loop
+         for (label state)
+         in '(("no state.json" nil)
+              ("invalid JSON" "{\"forkParentSessionId\":\"abc\"")
+              ("array" "[{\"forkParentSessionId\":\"abc\"}]")
+              ("null" "null")
+              ("string" "\"forkParentSessionId\""))
+         for i from 0
+         collect (cons label (claude-manager-hook-test-job-dir
+                              (format "jobs/%d" i) state))))))))
+
+;;; claude-manager-hook-script-test.el ends here

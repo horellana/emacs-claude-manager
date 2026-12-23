@@ -1246,6 +1246,5 @@ JOB-DIR is \"unset\" when CLAUDE_JOB_DIR is not in its environment."
     (should (equal (concat "unset|kept|" (getenv "HOME"))
                    (claude-manager-host-eat-test--environment-seen)))))
 
-
 (provide 'claude-manager-host-eat-test)
 ;;; claude-manager-host-eat-test.el ends here
