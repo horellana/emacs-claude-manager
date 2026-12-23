@@ -23,6 +23,12 @@
 
 - [x] 4.1 Ejecutar `make compile`, `make lint` y `make test` dentro de `guix shell --pure -m manifest.scm` y verificar que pasan sin avisos.
 - [ ] 4.2 Prueba manual en `mac` con una sesión remota pasada a segundo plano: retomar y responder que no (sigue en marcha y el mensaje nombra `claude attach`), luego retomar y responder que sí (se detiene, se abre la terminal, llegan eventos al panel), y repetir con `claude-manager-resume-stop-running` en `t` (se detiene sin preguntar). Anotar si `claude agents` arrancó algún daemon y si una entrada `blocked` sin `pid` impedía `--resume` (riesgos del diseño), y que una parada colgada no deja procesos de `claude` en el host (`timeout --foreground`, decisión 5).
+  - Resultado (2026-12-23, `mac`, Claude Code 2.1.357, Emacs aislado): **no pasa, sin cerrar**. `/background` crea una conversación con un `sessionId` nuevo, distinto del `claude-session-id` del panel, así que la detección no coincide: al retomar no se pregunta nada y se reabre la conversación antigua, sin lo hecho en segundo plano, mientras la copia sigue viva. El transcript antiguo sí lo enlaza: `{"type":"continued-in","sessionId":VIEJO,"continuedInSessionId":NUEVO}`.
+  - Con el `claude-session-id` cambiado a mano al id nuevo, el resto funciona: con «no» sigue en marcha y el mensaje nombra `claude attach ID`; con «sí» y con la opción en `t` (sin preguntar) se detiene, se abre la terminal con los turnos hechos en segundo plano y llegan `UserPromptSubmit` y `Stop` al panel. El «sí» con eventos se probó sobre una entrada sin `pid`; sobre una con `pid` se confirmó la parada, pero no tenía turnos propios.
+  - Una sesión pasada a segundo plano sin ningún turno propio no se puede retomar tras detenerla: `--resume` dice "No conversation found with session ID" y la terminal muere.
+  - Una entrada `blocked` sin `pid` no impide `--resume` (probado con `claude -p --resume`): ahí la pregunta sobra.
+  - `claude agents --json` no arrancó ningún daemon, tampoco con un `CLAUDE_CONFIG_DIR` vacío. Ya había uno en marcha con la configuración normal.
+  - Paradas colgadas (stub en `mac`, con `stop` y con `agents` colgados): salida 124 a los 14 s y ningún proceso restante.
 
 ## 5. Opción para detener sin preguntar
 
