@@ -400,6 +400,11 @@ plano[ en HOST]: ábrela con «claude attach ID»`. Si la sesión no se detiene 
 segundo plano ID[ en HOST]`. Si tu `claude` no admite `claude agents`, se retoma
 sin esa comprobación.
 
+Las copias que `/fork` y `/background` dejan corriendo en segundo plano no
+cambian la fila: ni su estado, ni su título, ni la conversación que retoma `R`.
+Tras `/fork`, `R` abre la original y no la bifurcación. Un `/clear` dentro de
+la terminal de la sesión sí actualiza la conversación guardada.
+
 `/background` pasa la conversación a una nueva, con otro id. Al retomar, el
 panel la sigue: si aún está en segundo plano, ofrece detenerla como arriba y la
 abre con lo que se hizo allí; si ya terminó, la abre sin preguntar. Una vez
@@ -630,6 +635,11 @@ Desde que existe `claude-manager-scroll-speed`, las sesiones nuevas y retomadas
 avanzan 3 líneas por muesca de la rueda en vez de 1. Para volver a lo que tengas
 configurado en Claude Code, ponla en `nil` (ver
 [Velocidad de la rueda](#velocidad-de-la-rueda)).
+
+Una sesión conserva el hook con el que se lanzó. En las abiertas antes de que
+las copias en segundo plano se ignoraran, `/fork` y `/background` todavía
+pueden cambiar la fila hasta que las termines con `k` y las retomes con `R`.
+Una fila que una copia ya cambió se queda así: `R` abre esa copia.
 
 ## Limitaciones
 
