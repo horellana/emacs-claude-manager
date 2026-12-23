@@ -2,9 +2,9 @@
 
 ;;; Commentary:
 
-;; Project tags (via project.el), the effective display name of a session and
-;; a best-effort reader for the `ai-title' and the token usage of a Claude Code
-;; transcript.
+;; Project tags (via project.el), the effective display name of a session, a
+;; best-effort reader for the `ai-title' and the token usage of a Claude Code
+;; transcript, and the chain of ids a conversation was continued in.
 
 ;;; Code:
 
@@ -162,21 +162,104 @@ usage are parsed; the scan stops once both are found."
                 (setq usage (plist-get info :usage))))))))
     (list :title title :usage usage)))
 
+(defun claude-manager-naming--read-tail (path)
+  "Return the final `claude-manager-naming--tail-bytes' of the file PATH.
+The result is a unibyte string.  Signal if PATH cannot be read."
+  (let* ((size (file-attribute-size (file-attributes path)))
+         (start (max 0 (- size claude-manager-naming--tail-bytes))))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (insert-file-contents-literally path nil start size)
+      (buffer-string))))
+
 (defun claude-manager-naming-read-transcript (transcript-path)
   "Read the tail of TRANSCRIPT-PATH: (:title TITLE :usage USAGE), or nil.
 TITLE is the last `ai-title'; USAGE the usage of the last main-chain
 assistant entry, as (:tokens N :requested-model M :model M).  Either may be
 nil.  Return nil when the file cannot be read.  Best effort: never signals."
   (ignore-errors
-    (let* ((size (file-attribute-size (file-attributes transcript-path)))
-           (start (max 0 (- size claude-manager-naming--tail-bytes)))
-           (output
-            (with-temp-buffer
-              (set-buffer-multibyte nil)
-              (insert-file-contents-literally transcript-path nil start size)
-              (buffer-string))))
-      (claude-manager-naming-parse-tail
-       output))))
+    (claude-manager-naming-parse-tail
+     (claude-manager-naming--read-tail transcript-path))))
+
+;;; Continued conversations
+
+(defconst claude-manager-naming--uuid-regexp
+  "\\`[0-9a-fA-F]\\{8\\}-[0-9a-fA-F]\\{4\\}-[0-9a-fA-F]\\{4\\}-[0-9a-fA-F]\\{4\\}-[0-9a-fA-F]\\{12\\}\\'"
+  "Shape of a conversation id.")
+
+(defconst claude-manager-naming--chain-hops 10
+  "How many `continued-in' entries are followed from a conversation.")
+
+(defun claude-manager-naming--transcript-file (claude-id)
+  "Return the readable transcript of conversation CLAUDE-ID, or nil.
+It is looked for in every project of the configuration directory of Claude
+Code: CLAUDE_CONFIG_DIR, or ~/.claude when that is unset or empty."
+  (let* ((config (getenv "CLAUDE_CONFIG_DIR"))
+         (projects (expand-file-name
+                    "projects"
+                    (if (member config '(nil ""))
+                        (expand-file-name ".claude" (getenv "HOME"))
+                      config))))
+    (cl-some (lambda (project)
+               (let ((file (expand-file-name (concat claude-id ".jsonl")
+                                             project)))
+                 (and (file-regular-p file) (file-readable-p file) file)))
+             (and (file-directory-p projects)
+                  (directory-files projects t "\\`[^.]")))))
+
+(defun claude-manager-naming--scan-conversation (claude-id)
+  "Return (TURNS . NEXT) from the end of the transcript of CLAUDE-ID.
+TURNS is non-nil when it holds a `user' or `assistant' entry.  NEXT is the id
+it was continued in, when a `continued-in' entry follows the last turn, else
+nil.  Best effort: nil for both when there is nothing to read."
+  (let (turns next)
+    (ignore-errors
+      (when-let* ((file (claude-manager-naming--transcript-file claude-id)))
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (insert (claude-manager-naming--read-tail file))
+          (while (and (not turns) (not (bobp)))
+            (forward-line -1)
+            (let ((line (buffer-substring-no-properties
+                         (point) (line-end-position))))
+              (when (string-match-p "\"\\(?:user\\|assistant\\|continued-in\\)\"" line)
+                (ignore-errors
+                  (let* ((obj (json-parse-string
+                               (decode-coding-string line 'utf-8)
+                               :object-type 'alist))
+                         (type (alist-get 'type obj))
+                         (to (alist-get 'continuedInSessionId obj)))
+                    (cond
+                     ((member type '("user" "assistant")) (setq turns t))
+                     ((and (not next)
+                           (equal type "continued-in")
+                           (stringp to)
+                           (string-match-p claude-manager-naming--uuid-regexp to))
+                      (setq next to)))))))))))
+    (cons turns next)))
+
+(defun claude-manager-naming-conversation-chain (claude-id)
+  "Return (:chain (ID...) :target ID) for conversation CLAUDE-ID.
+The chain starts with CLAUDE-ID and follows the continuations of its
+transcripts, as `/background' leaves them, up to a repeated id or
+`claude-manager-naming--chain-hops'.  The target, the conversation to resume,
+is the last one of the chain with a turn, else CLAUDE-ID.  Never signals; an
+id that is not a UUID is its own chain."
+  (let ((chain (list claude-id))
+        (target claude-id)
+        (current (and (stringp claude-id)
+                      (string-match-p claude-manager-naming--uuid-regexp claude-id)
+                      claude-id)))
+    (while current
+      (pcase-let ((`(,turns . ,next)
+                   (claude-manager-naming--scan-conversation current)))
+        (when turns (setq target current))
+        (setq current (and next
+                           (<= (length chain) claude-manager-naming--chain-hops)
+                           (not (member next chain))
+                           next))
+        (when current (push current chain))))
+    (list :chain (nreverse chain) :target target)))
 
 (defun claude-manager-naming-context-window (usage)
   "Return the context window in tokens for the model of USAGE."

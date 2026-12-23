@@ -922,7 +922,8 @@ Either may be nil.  The body is attachment lines, generated here."
 
 (defun claude-manager-remote-preflight-test--without-background (plist)
   (cl-loop for (k v) on plist by #'cddr
-           unless (eq k :background) append (list k v)))
+           unless (memq k '(:background :background-claude-id))
+           append (list k v)))
 
 (defun claude-manager-remote-preflight-test--agents-calls ()
   (claude-manager-test-agents-calls-of claude-manager-remote-test-home "agents"))

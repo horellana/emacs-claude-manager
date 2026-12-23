@@ -25,6 +25,7 @@
 (require 'claude-manager-test-helper)
 (require 'claude-manager-core-test-helper)
 (require 'claude-manager-remote-test-helper)
+(require 'claude-manager-chain-test-helper)
 (require 'claude-manager-commands nil t)
 
 (defvar claude-manager-core--agents-timeout)
@@ -832,6 +833,343 @@ process may hang meanwhile."
                claude-manager-test-bg-short-id))
       (should (= 1 (claude-manager-local-operations-test--starts)))
       (should (equal "MUERTA" (claude-manager-local-operations-test--label id))))))
+
+;;; The stub switch `stop-appends'
+
+(ert-deftest claude-manager-agents-stub-stop-appends-to-the-named-file-and-still-removes-the-entry ()
+  "T602: the switch adds its text to its file during `stop'."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-test-with-agents-stub
+      (let ((file (expand-file-name "appended" home)))
+        (claude-manager-test-agents-install home "background-pretty")
+        (write-region "old\n" nil file nil 'silent)
+        (claude-manager-test-agents-flag home "stop-appends"
+                                         (concat file "\nnew one\nnew two\n"))
+        (should (eql 0 (call-process "claude" nil nil nil "stop"
+                                     claude-manager-test-bg-short-id)))
+        (should (equal "old\nnew one\nnew two\n"
+                       (with-temp-buffer (insert-file-contents file)
+                                         (buffer-string))))
+        (should-not (claude-manager-test-agents-listed-p
+                     home claude-manager-test-bg-short-id))))))
+
+;;; Following the continuation (6.2)
+;;
+;; The session has stored the id of conversation A; B is the background one.
+;; "Registry" is the file, read after the due timers ran.
+
+(defun claude-manager-local-operations-test--seed-chain ()
+  "A dead local session \"api\", tagged t1 t2, whose stored conversation is A."
+  (let* ((s (claude-manager-core-test-create "proj"))
+         (id (claude-manager-session-id s)))
+    (setf (claude-manager-session-claude-session-id s)
+          (claude-manager-chain-test-id "A"))
+    (claude-manager-rename id "api")
+    (claude-manager-set-tags id '("t1" "t2"))
+    (claude-manager-core-test-die s)
+    s))
+
+(defun claude-manager-local-operations-test--listed (&rest letters)
+  "Have the stub list a background session of B, or of each of LETTERS."
+  (claude-manager-test-agents-write
+   (claude-manager-local-operations-test--home)
+   (apply #'claude-manager-test-agents-list
+          (mapcar (lambda (letter)
+                    (claude-manager-test-agents-entry
+                     "background" claude-manager-test-bg-short-id
+                     (claude-manager-chain-test-id letter)))
+                  (or letters '("B"))))))
+
+(defun claude-manager-local-operations-test--stored-is (session letter)
+  "Check that SESSION has stored conversation LETTER, in memory and on disk."
+  (claude-manager-test-run-timers)
+  (let ((expected (claude-manager-chain-test-id letter)))
+    (should (equal expected (claude-manager-session-claude-session-id session)))
+    (should (equal expected
+                   (plist-get (claude-manager-core-test-saved-entry
+                               (claude-manager-session-id session))
+                              :claude-session-id)))))
+
+(defun claude-manager-local-operations-test--resumed (n)
+  "The conversation id given to --resume by launch number N (from 1)."
+  (let ((starts (claude-manager-core-test--starts)))
+    (should (= n (length starts)))
+    (cadr (member "--resume" (plist-get (nth (1- n) starts) :args)))))
+
+(defun claude-manager-local-operations-test--resume (id)
+  "Resume ID to its end; return (STATUS SESSION ERR PAUSES)."
+  (claude-manager-core-test-await-answering (claude-manager-resume id)))
+
+(defun claude-manager-local-operations-test--stopped ()
+  "The calls that should have stopped the background session."
+  (list (list "stop" claude-manager-test-bg-short-id)))
+
+(ert-deftest claude-manager-local-resume-asks-about-the-continuation-running-in-background ()
+  "T660: A was continued in B, which is in background: CONFIRMAR, B's short id."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed-chain))
+           (id (claude-manager-session-id s)))
+      (claude-manager-chain-test-walk (claude-manager-chain-test-base) "AB")
+      (claude-manager-local-operations-test--listed)
+      (claude-manager-local-operations-test--ui nil
+        (let ((result (claude-manager-local-operations-test--resume id)))
+          (should (eq 'declined (nth 0 result)))
+          (should (= 1 (nth 3 result))))
+        (should (equal (list claude-manager-local-operations-test--question)
+                       (claude-manager-local-operations-test--asked)))))))
+
+(ert-deftest claude-manager-local-resume-stops-the-continuation-and-resumes-it-from-then-on ()
+  "T661: yes: B stopped and resumed, name and tags kept, B stored and reused."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed-chain))
+           (id (claude-manager-session-id s)))
+      (claude-manager-chain-test-walk (claude-manager-chain-test-base) "AB")
+      (claude-manager-local-operations-test--listed)
+      (claude-manager-local-operations-test--ui t
+        (should (eq 'ok (car (claude-manager-local-operations-test--resume id)))))
+      (should (equal (claude-manager-local-operations-test--stopped)
+                     (claude-manager-local-operations-test--calls "stop")))
+      (should (equal (claude-manager-chain-test-id "B")
+                     (claude-manager-local-operations-test--resumed 2)))
+      (should (equal "api" (cadr (member "--name"
+                                         (plist-get (cadr (claude-manager-core-test--starts))
+                                                    :args)))))
+      (should (equal '("t1" "t2") (claude-manager-session-tags s)))
+      (claude-manager-local-operations-test--stored-is s "B")
+      (claude-manager-core-test-die s)
+      (claude-manager-local-operations-test--ui nil
+        (let ((result (claude-manager-local-operations-test--resume id)))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 0 (nth 3 result))))
+        (should (null claude-manager-local-operations-test--prompts)))
+      (should (equal (claude-manager-chain-test-id "B")
+                     (claude-manager-local-operations-test--resumed 3))))))
+
+(ert-deftest claude-manager-local-resume-takes-a-finished-continuation-without-asking ()
+  "T662: B has turns and is not listed: no question or stop, B resumed and stored."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed-chain))
+           (id (claude-manager-session-id s)))
+      (claude-manager-chain-test-walk (claude-manager-chain-test-base) "AB")
+      (claude-manager-local-operations-test--ui t
+        (let ((result (claude-manager-local-operations-test--resume id)))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 0 (nth 3 result))))
+        (should (null claude-manager-local-operations-test--prompts)))
+      (should (null (claude-manager-local-operations-test--calls "stop")))
+      (should (equal (claude-manager-chain-test-id "B")
+                     (claude-manager-local-operations-test--resumed 2)))
+      (claude-manager-local-operations-test--stored-is s "B"))))
+
+(ert-deftest claude-manager-local-resume-stops-a-copy-without-turns-and-resumes-the-previous-conversation ()
+  "T663: B is bare and listed, yes: B stopped, A resumed and stored."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed-chain))
+           (id (claude-manager-session-id s))
+           (base (claude-manager-chain-test-base)))
+      (claude-manager-chain-test-moved base "A" "B")
+      (claude-manager-chain-test-copy base "B")
+      (claude-manager-local-operations-test--listed)
+      (claude-manager-local-operations-test--ui t
+        (let ((result (claude-manager-local-operations-test--resume id)))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 1 (nth 3 result)))))
+      (should (equal (claude-manager-local-operations-test--stopped)
+                     (claude-manager-local-operations-test--calls "stop")))
+      (should (equal (claude-manager-chain-test-id "A")
+                     (claude-manager-local-operations-test--resumed 2)))
+      (claude-manager-local-operations-test--stored-is s "A"))))
+
+(ert-deftest claude-manager-local-resume-takes-a-first-turn-written-while-the-question-was-open ()
+  "T664: B gets its first turn before the answer: B resumed."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed-chain))
+           (id (claude-manager-session-id s))
+           (base (claude-manager-chain-test-base)))
+      (claude-manager-chain-test-moved base "A" "B")
+      (claude-manager-chain-test-copy base "B")
+      (claude-manager-local-operations-test--listed)
+      (claude-manager-local-operations-test--ui
+          (progn (claude-manager-chain-test-append
+                  base "B" (claude-manager-chain-test-turn "B"))
+                 t)
+        (should (eq 'ok (car (claude-manager-local-operations-test--resume id)))))
+      (should (equal (claude-manager-chain-test-id "B")
+                     (claude-manager-local-operations-test--resumed 2)))
+      (claude-manager-local-operations-test--stored-is s "B"))))
+
+(ert-deftest claude-manager-local-resume-takes-a-first-turn-written-while-stopping ()
+  "T665: B gets its first turn during `claude stop': B resumed."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed-chain))
+           (id (claude-manager-session-id s))
+           (base (claude-manager-chain-test-base)))
+      (claude-manager-chain-test-moved base "A" "B")
+      (claude-manager-chain-test-copy base "B")
+      (claude-manager-local-operations-test--listed)
+      (claude-manager-test-agents-flag
+       (claude-manager-local-operations-test--home) "stop-appends"
+       (concat (claude-manager-chain-test-file base "B") "\n"
+               (claude-manager-chain-test-turn "B")))
+      (claude-manager-local-operations-test--ui t
+        (should (eq 'ok (car (claude-manager-local-operations-test--resume id)))))
+      (should (equal (claude-manager-chain-test-id "B")
+                     (claude-manager-local-operations-test--resumed 2)))
+      (claude-manager-local-operations-test--stored-is s "B"))))
+
+(ert-deftest claude-manager-local-resume-stays-on-a-conversation-the-user-went-on-with ()
+  "T666 (guard): turns in A after `continued-in': A resumed, B left running."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed-chain))
+           (id (claude-manager-session-id s))
+           (base (claude-manager-chain-test-base)))
+      (claude-manager-chain-test-walk base "AB")
+      (claude-manager-chain-test-append
+       base "A" (claude-manager-chain-test-turn "A"))
+      (claude-manager-local-operations-test--listed)
+      (claude-manager-local-operations-test--ui t
+        (let ((result (claude-manager-local-operations-test--resume id)))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 0 (nth 3 result))))
+        (should (null claude-manager-local-operations-test--prompts)))
+      (should (null (claude-manager-local-operations-test--calls "stop")))
+      (should (equal (claude-manager-chain-test-id "A")
+                     (claude-manager-local-operations-test--resumed 2)))
+      (should (claude-manager-test-agents-listed-p
+               (claude-manager-local-operations-test--home)
+               claude-manager-test-bg-short-id))
+      (claude-manager-local-operations-test--stored-is s "A"))))
+
+(ert-deftest claude-manager-local-resume-declined-on-a-continuation-changes-nothing-and-asks-again ()
+  "T667: no: refusal, no stop or launch, MUERTA, A stored; asked again next time."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed-chain))
+           (id (claude-manager-session-id s)))
+      (claude-manager-chain-test-walk (claude-manager-chain-test-base) "AB")
+      (claude-manager-local-operations-test--listed)
+      (claude-manager-local-operations-test--ui nil
+        (let ((result (claude-manager-local-operations-test--resume id)))
+          (should (eq 'declined (nth 0 result)))
+          (should (equal claude-manager-local-operations-test--refusal
+                         (nth 2 result))))
+        (should (null (claude-manager-local-operations-test--calls "stop")))
+        (should (= 1 (claude-manager-local-operations-test--starts)))
+        (should (equal "MUERTA" (claude-manager-local-operations-test--label id)))
+        (claude-manager-local-operations-test--stored-is s "A")
+        (should (eq 'declined
+                    (car (claude-manager-local-operations-test--resume id))))
+        (should (equal (list claude-manager-local-operations-test--question
+                             claude-manager-local-operations-test--question)
+                       (claude-manager-local-operations-test--asked)))))))
+
+(ert-deftest claude-manager-local-resume-fails-and-keeps-the-stored-id-when-the-continuation-does-not-stop ()
+  "T668 (wait 2 s): stop ignored: failure, no launch, A stored.
+Waiting for A, which is not listed, would report success and launch."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((claude-manager-core--background-stop-wait 2)
+           (s (claude-manager-local-operations-test--seed-chain))
+           (id (claude-manager-session-id s)))
+      (claude-manager-chain-test-walk (claude-manager-chain-test-base) "AB")
+      (claude-manager-local-operations-test--listed)
+      (claude-manager-test-agents-flag
+       (claude-manager-local-operations-test--home) "stop-ignored")
+      (claude-manager-local-operations-test--ui t
+        (should (equal claude-manager-local-operations-test--failure
+                       (claude-manager-core-test-late-error
+                         (claude-manager-resume id)))))
+      (should (= 1 (claude-manager-local-operations-test--starts)))
+      (claude-manager-local-operations-test--stored-is s "A"))))
+
+(ert-deftest claude-manager-local-resume-takes-the-stored-conversation-when-its-transcript-is-unreadable ()
+  "T669 (guard): no transcript of A, or a directory in its place: A, no error."
+  :tags '(:integration)
+  (dolist (kind '(missing directory))
+    (ert-info ((format "%s" kind))
+      (claude-manager-local-operations-test-with
+        (let* ((s (claude-manager-local-operations-test--seed-chain))
+               (id (claude-manager-session-id s)))
+          (when (eq kind 'directory)
+            (make-directory (claude-manager-chain-test-file
+                             (claude-manager-chain-test-base) "A")
+                            t))
+          (claude-manager-local-operations-test--ui t
+            (let ((result (claude-manager-local-operations-test--resume id)))
+              (should (eq 'ok (nth 0 result)))
+              (should (null (nth 2 result)))
+              (should (= 0 (nth 3 result)))))
+          (should (equal (claude-manager-chain-test-id "A")
+                         (claude-manager-local-operations-test--resumed 2)))
+          (claude-manager-local-operations-test--stored-is s "A"))))))
+
+(ert-deftest claude-manager-local-resume-stops-any-conversation-of-the-chain-and-takes-the-last ()
+  "T670: A, B, C with B in background and turns in C: stop B, resume C."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed-chain))
+           (id (claude-manager-session-id s)))
+      (claude-manager-chain-test-walk (claude-manager-chain-test-base) "ABC")
+      (claude-manager-local-operations-test--listed)
+      (claude-manager-local-operations-test--ui t
+        (let ((result (claude-manager-local-operations-test--resume id)))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 1 (nth 3 result)))))
+      (should (equal (claude-manager-local-operations-test--stopped)
+                     (claude-manager-local-operations-test--calls "stop")))
+      (should (equal (claude-manager-chain-test-id "C")
+                     (claude-manager-local-operations-test--resumed 2)))
+      (claude-manager-local-operations-test--stored-is s "C"))))
+
+(ert-deftest claude-manager-local-resume-keeps-the-stored-id-when-launching-the-continuation-fails ()
+  "T671: the backend signals: error, A still stored."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed-chain))
+           (id (claude-manager-session-id s))
+           (attempted nil)
+           (refuse (lambda (_backend _id _dir args)
+                     (push args attempted)
+                     (error "The backend refused to start"))))
+      (claude-manager-chain-test-walk (claude-manager-chain-test-base) "AB")
+      (advice-add 'claude-manager-host-start :before refuse
+                  '((name . cm-test-chain-refuse)))
+      (unwind-protect
+          (claude-manager-local-operations-test--ui t
+            (should (eq 'error
+                        (car (claude-manager-local-operations-test--resume id)))))
+        (advice-remove 'claude-manager-host-start 'cm-test-chain-refuse))
+      (should (= 1 (length attempted)))
+      (should (equal (claude-manager-chain-test-id "B")
+                     (cadr (member "--resume" (car attempted)))))
+      (claude-manager-local-operations-test--stored-is s "A"))))
+
+(ert-deftest claude-manager-local-resume-with-stop-running-t-stops-the-continuation-without-asking ()
+  "T672: option t: no question, stop, B resumed."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((claude-manager-resume-stop-running t)
+           (s (claude-manager-local-operations-test--seed-chain))
+           (id (claude-manager-session-id s)))
+      (claude-manager-chain-test-walk (claude-manager-chain-test-base) "AB")
+      (claude-manager-local-operations-test--listed)
+      (claude-manager-local-operations-test--ui nil
+        (let ((result (claude-manager-local-operations-test--resume id)))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 0 (nth 3 result))))
+        (should (null claude-manager-local-operations-test--prompts)))
+      (should (equal (claude-manager-local-operations-test--stopped)
+                     (claude-manager-local-operations-test--calls "stop")))
+      (should (equal (claude-manager-chain-test-id "B")
+                     (claude-manager-local-operations-test--resumed 2))))))
 
 (provide 'claude-manager-local-operations-test)
 ;;; claude-manager-local-operations-test.el ends here

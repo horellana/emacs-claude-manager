@@ -718,18 +718,19 @@ dash rejects that form."
 (defun claude-manager-core--op-remote-call (op remote script failure then)
   "Run SCRIPT on REMOTE in the background as a step of OP, showing DETENIENDO.
 The ssh call is capped at `claude-manager-core--remote-call-cap' seconds.  When
-it ends with 0, call THEN; otherwise OP ends with an error, the text FAILURE."
+it ends with 0, call THEN with its stdout; otherwise OP ends with an error, the
+text FAILURE."
   (claude-manager-core--op-set-step op 'stopping)
   (setf (claude-manager-op-process op)
         (claude-manager-remote--run-async
          remote (claude-manager-remote--login-command script) nil
          claude-manager-core--remote-call-cap
-         (lambda (exit _stdout _stderr)
+         (lambda (exit stdout _stderr)
            (setf (claude-manager-op-process op) nil)
            (claude-manager-core--op-run
             op (lambda ()
                  (if (eql exit 0)
-                     (funcall then)
+                     (funcall then stdout)
                    (claude-manager-core--op-finish op 'error failure))))))))
 
 (defun claude-manager-core--end-orphan (op remote pgid then)
@@ -741,15 +742,19 @@ with an error if the group is still there or the call is not done in
    op remote (claude-manager-core--end-orphan-script pgid)
    (format "No se pudo terminar la conversación activa en %s"
            (plist-get remote :host))
-   then))
+   (lambda (_stdout) (funcall then))))
 
-(defun claude-manager-core--stop-background-script (claude jq timeout short-id claude-id)
+(defun claude-manager-core--stop-background-script
+    (claude jq timeout short-id claude-id root-id)
   "Return the sh script that stops the background session SHORT-ID.
 It runs CLAUDE stop under TIMEOUT `--stop-script-stop-timeout' seconds, then
 waits up to `--stop-script-wait' seconds for JQ to confirm that the list of
 `agents', each read under TIMEOUT `--stop-script-agents-timeout' seconds, no
 longer holds a background session of CLAUDE-ID.  A failed or unreadable list
-counts as still running.  Exit 0 if gone, else 1.  The whole script runs under
+counts as still running.  Exit 0 if gone, else 1.  Once it is gone, print
+`target=ID', the conversation to resume of the chain that starts at ROOT-ID,
+read then because the stopped session may have had its first turn meanwhile.
+The whole script runs under
 TIMEOUT `--stop-script-cap' seconds (all `claude-manager-core' variables), so
 it ends by itself, with a status other than 0, before the ssh cap.  The inner
 timeouts use `--foreground' so they stay in the process group the outer one
@@ -757,6 +762,7 @@ terminates, and no hung `claude' outlives the script."
   (let* ((q #'claude-manager-remote--quote)
          (inner
           (concat
+           claude-manager-remote--chain-function "\n"
            (format "%s --foreground %d %s stop %s </dev/null >/dev/null 2>&1\n"
                    (funcall q timeout) claude-manager-core--stop-script-stop-timeout
                    (funcall q claude) (funcall q short-id))
@@ -766,29 +772,41 @@ terminates, and no hung `claude' outlives the script."
                            "    printf '%%s' \"$l\" | %s -e --arg s %s"
                            " 'type == \"array\" and"
                            " (any(.[]; .kind == \"background\" and .sessionId == $s) | not)'"
-                           " >/dev/null 2>&1 && exit 0\n"
+                           " >/dev/null 2>&1 &&\n"
+                           "    { claude_manager_chain %s %s; echo \"target=$target\"; exit 0; }\n"
                            "  sleep 0.2; i=$((i + 1))\n"
                            "done\n"
                            "exit 1")
                    (* claude-manager-core--stop-script-wait 5)
                    (funcall q timeout) claude-manager-core--stop-script-agents-timeout
-                   (funcall q claude) (funcall q jq) (funcall q claude-id)))))
+                   (funcall q claude) (funcall q jq) (funcall q claude-id)
+                   (funcall q root-id) (funcall q jq)))))
     (format "exec %s %d sh -c %s" (funcall q timeout)
             claude-manager-core--stop-script-cap (funcall q inner))))
 
-(defun claude-manager-core--stop-remote-background (op remote pre short-id claude-id then)
-  "Stop the background session SHORT-ID of CLAUDE-ID on REMOTE for OP; call THEN.
-PRE is its preflight.  One ssh call, capped at
-`claude-manager-core--remote-call-cap' seconds; OP ends with an error if the
-session is still there."
-  (claude-manager-core--op-remote-call
-   op remote
-   (claude-manager-core--stop-background-script
-    (plist-get pre :claude) (plist-get pre :jq)
-    (plist-get pre :timeout) short-id claude-id)
-   (format "No se pudo detener la sesión en segundo plano %s en %s"
-           short-id (plist-get remote :host))
-   then))
+(defun claude-manager-core--stop-remote-background (op remote pre root-id then)
+  "Stop the background session on REMOTE for OP, then call THEN.
+PRE is its preflight and ROOT-ID the stored conversation.  THEN gets the
+conversation to resume, the one of PRE when the script names none.  One ssh
+call, capped at `claude-manager-core--remote-call-cap' seconds; OP ends with an
+error if the session is still there."
+  (let ((short-id (plist-get pre :background)))
+    (claude-manager-core--op-remote-call
+     op remote
+     (claude-manager-core--stop-background-script
+      (plist-get pre :claude) (plist-get pre :jq) (plist-get pre :timeout)
+      short-id (plist-get pre :background-claude-id) root-id)
+     (format "No se pudo detener la sesión en segundo plano %s en %s"
+             short-id (plist-get remote :host))
+     (lambda (stdout)
+       (let ((target (alist-get "target"
+                                (claude-manager-remote--parse-output stdout)
+                                nil nil #'equal)))
+         (funcall then
+                  (if (and target
+                           (string-match-p claude-manager-remote--id-regexp target))
+                      target
+                    (plist-get pre :target))))))))
 
 (defun claude-manager-core--background-texts (short-id host)
   "Return (QUESTION . REFUSAL) for background session SHORT-ID, on HOST or nil."
@@ -828,28 +846,38 @@ over; PRE then still names the orphan."
                              op remote claude-id pre then))))))))
       (funcall then pre))))
 
+(defun claude-manager-core--resumed (op claude-id)
+  "End OP, a resume whose launch of conversation CLAUDE-ID succeeded."
+  (let ((session (claude-manager-op-session op)))
+    (unless (equal claude-id (claude-manager-session-claude-session-id session))
+      (setf (claude-manager-session-claude-session-id session) claude-id)
+      (claude-manager-core--schedule-save))
+    (setf (claude-manager-session-lost-connection session) nil)
+    (claude-manager-events-apply session (list :name 'resume))
+    (claude-manager-core--op-finish op 'ok)))
+
 (defun claude-manager-core--resume-remote-launch (op remote claude-id pre)
   "Relaunch the session of OP on REMOTE, continuing conversation CLAUDE-ID.
-PRE is its preflight.  The keychain is unlocked first; a background session or
-live process of the conversation on the host is ended next, if the user agrees."
+PRE is its preflight, which says in which conversation CLAUDE-ID went on.  The
+keychain is unlocked first; a background session or live process of the
+conversation on the host is ended next, if the user agrees."
   (claude-manager-core--op-keychain
    op remote pre
    (lambda (password)
      (let* ((session (claude-manager-op-session op))
             (host (plist-get remote :host))
             (pgid (plist-get pre :orphan))
-            (background (plist-get pre :background)))
+            (background (plist-get pre :background))
+            (target (plist-get pre :target)))
        (cl-labels
            ((launch ()
               (claude-manager-core--op-set-step op 'resuming)
               (claude-manager-core--remote-launch
-               session remote pre (list "--resume" claude-id)
+               session remote pre (list "--resume" target)
                (and (claude-manager-core--manual-name-p session)
                     (list "--name" (claude-manager-session-name session)))
                password)
-              (setf (claude-manager-session-lost-connection session) nil)
-              (claude-manager-events-apply session (list :name 'resume))
-              (claude-manager-core--op-finish op 'ok))
+              (claude-manager-core--resumed op target))
             (end-orphan ()
               (if pgid
                   (pcase-let ((`(,question . ,decline)
@@ -868,7 +896,10 @@ live process of the conversation on the host is ended next, if the user agrees."
                      op question decline
                      (lambda ()
                        (claude-manager-core--stop-remote-background
-                        op remote pre background claude-id #'end-orphan))))
+                        op remote pre claude-id
+                        (lambda (stopped)
+                          (setq target stopped)
+                          (end-orphan))))))
                 (end-orphan))))
          (stop-background))))))
 
@@ -1009,7 +1040,8 @@ Call THEN once it is gone."
       then))))
 
 (defun claude-manager-core--resume-local-launch (op claude-id)
-  "Relaunch the local session of OP, continuing conversation CLAUDE-ID."
+  "Relaunch the local session of OP, continuing conversation CLAUDE-ID.
+CLAUDE-ID becomes the conversation of the session."
   (let ((session (claude-manager-op-session op)))
     (claude-manager-core--op-set-step op 'resuming)
     (claude-manager-core--launch
@@ -1017,13 +1049,12 @@ Call THEN once it is gone."
      (list "--resume" claude-id)
      (and (claude-manager-core--manual-name-p session)
           (list "--name" (claude-manager-session-name session))))
-    (setf (claude-manager-session-lost-connection session) nil)
-    (claude-manager-events-apply session (list :name 'resume))
-    (claude-manager-core--op-finish op 'ok)))
+    (claude-manager-core--resumed op claude-id)))
 
 (defun claude-manager-core--resume-local (session claude-id callback)
   "Relaunch the local SESSION, continuing conversation CLAUDE-ID; return at once.
-A background session of the conversation is stopped first, if the user agrees.
+What is resumed is the conversation CLAUDE-ID went on in, if it did.  A
+background session of any of them is stopped first, if the user agrees.
 CALLBACK is that of the caller."
   (let* ((claude (plist-get (claude-manager-hooks-programs) :claude))
          (op (claude-manager-core--op-begin session 'resume 'resuming callback)))
@@ -1032,21 +1063,28 @@ CALLBACK is that of the caller."
           (claude-manager-core--op-local-call
            op claude '("agents" "--json")
            (lambda (exit stdout)
-             (let ((short-id (and (eql exit 0)
-                                  (claude-manager-remote--background-id
-                                   stdout claude-id))))
-               (if (not short-id)
-                   (claude-manager-core--resume-local-launch op claude-id)
+             (let* ((chain (claude-manager-naming-conversation-chain claude-id))
+                    (background (and (eql exit 0)
+                                     (claude-manager-remote--background-in-chain
+                                      stdout (plist-get chain :chain)))))
+               (if (not background)
+                   (claude-manager-core--resume-local-launch
+                    op (plist-get chain :target))
                  (pcase-let ((`(,question . ,decline)
-                              (claude-manager-core--background-texts short-id nil)))
+                              (claude-manager-core--background-texts
+                               (car background) nil)))
                    (claude-manager-core--op-ask
                     op question decline
                     (lambda ()
                       (claude-manager-core--stop-local-async
-                       op claude short-id claude-id
+                       op claude (car background) (cdr background)
                        (lambda ()
+                         ;; Read again: the copy may have had its first turn.
                          (claude-manager-core--resume-local-launch
-                          op claude-id))))))))))))))
+                          op (plist-get
+                              (claude-manager-naming-conversation-chain
+                               claude-id)
+                              :target)))))))))))))))
 
 (defun claude-manager-resume (id &optional callback)
   "Relaunch the dead session with ID, continuing its conversation.

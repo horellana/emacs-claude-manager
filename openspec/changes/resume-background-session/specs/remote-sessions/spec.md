@@ -91,3 +91,53 @@ Si en el host remoto la conversación de una sesión MUERTA está en una sesión
 - **GIVEN** un host cuyo Claude Code no admite `claude agents --json` o cuya respuesta no se puede leer
 - **WHEN** el usuario retoma una sesión remota MUERTA
 - **THEN** la sesión se retoma como antes de este cambio, sin error por esa causa
+
+### Requirement: Retomar la continuación de una conversación remota
+Si Claude Code continuó la conversación de una sesión remota MUERTA en otra conversación, como hace `/background`, el sistema SHALL tratar esa continuación como la conversación de la sesión: comprueba si sigue en segundo plano y es la que se retoma. Si la continuación no tiene ningún turno, SHALL retomarse la conversación anterior. La comprobación MUST NOT abrir conexiones ssh adicionales.
+
+#### Scenario: La continuación sigue en segundo plano
+- **GIVEN** una sesión remota que el usuario pasó a segundo plano con `/background`, cuya continuación sigue en marcha en el host con id corto `e39f6161`
+- **WHEN** el usuario la retoma
+- **THEN** el sistema pregunta si detener la sesión en segundo plano `e39f6161` para retomarla aquí
+
+#### Scenario: Retomar con lo hecho en segundo plano
+- **GIVEN** una sesión remota pasada a segundo plano con `/background`, en cuya continuación hubo al menos un turno
+- **WHEN** el usuario la retoma y acepta detener la sesión en segundo plano
+- **THEN** se abre una terminal con la conversación entera, incluido lo hecho en segundo plano
+- **AND** la fila conserva su nombre y sus tags, y las siguientes veces que se retome parte de esa conversación
+
+#### Scenario: La continuación ya terminó
+- **GIVEN** una sesión remota MUERTA cuya continuación tiene turnos y ya no está en segundo plano
+- **WHEN** el usuario la retoma
+- **THEN** no se pregunta nada y se abre una terminal con la continuación
+
+#### Scenario: La continuación no tiene turnos
+- **GIVEN** una sesión remota pasada a segundo plano con `/background`, sin ningún turno en la continuación
+- **WHEN** el usuario la retoma y acepta detener la sesión en segundo plano
+- **THEN** la sesión en segundo plano se detiene y se abre una terminal con la conversación anterior
+
+#### Scenario: Primer turno mientras la pregunta está abierta
+- **GIVEN** la pregunta para detener una continuación que no tenía turnos al empezar a retomar
+- **WHEN** la continuación completa su primer turno y después el usuario responde que sí
+- **THEN** se abre una terminal con la continuación, incluido ese turno
+
+#### Scenario: El usuario siguió en la conversación anterior
+- **GIVEN** una sesión remota MUERTA cuya conversación tiene turnos posteriores a su paso a segundo plano
+- **WHEN** el usuario la retoma
+- **THEN** se retoma esa conversación y no la continuación
+
+#### Scenario: El usuario rechaza detener la continuación
+- **GIVEN** una sesión remota MUERTA cuya continuación sigue en segundo plano en el host
+- **WHEN** el usuario la retoma y responde que no
+- **THEN** no se lanza Claude Code, la continuación sigue en marcha y la sesión sigue MUERTA
+- **AND** si la vuelve a retomar, el sistema pregunta otra vez
+
+#### Scenario: Transcript ilegible
+- **GIVEN** una sesión remota MUERTA cuyo transcript no existe o no se puede leer
+- **WHEN** el usuario la retoma
+- **THEN** se retoma la conversación guardada, sin error por esa causa
+
+#### Scenario: Una sola pregunta por la misma sesión en segundo plano
+- **GIVEN** una sesión remota MUERTA cuya única conversación viva en el host es una sesión en segundo plano que corre como `claude --session-id ID`
+- **WHEN** el usuario la retoma y acepta detenerla
+- **THEN** no se pregunta además por un proceso activo de la conversación
