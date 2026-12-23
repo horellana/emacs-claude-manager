@@ -44,6 +44,7 @@
 (require 'claude-manager-core-test-helper)
 (require 'claude-manager-remote-core-test-helper)
 (require 'claude-manager-remote-test-helper)
+(require 'claude-manager-chain-test-helper)
 (require 'claude-manager-remote nil t)
 (require 'claude-manager-channel nil t)
 (require 'claude-manager-commands nil t)
@@ -1445,5 +1446,323 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
         (should (alist-get 'hooks parsed)))
       (should-not (file-exists-p
                    (claude-manager-remote-test-file ".claude/settings.json"))))))
+
+;;; Following the continuation on the host (6.5, T690-T702)
+;;
+;; The session has stored the id of conversation A; B is the background one.
+
+(defun claude-manager-remote-core-test--base ()
+  (claude-manager-chain-test-base claude-manager-remote-test-home))
+
+(defun claude-manager-remote-core-test--chain-seed ()
+  "Seed a dead remote session of conversation A; return its id."
+  (let ((id (claude-manager-uuid)))
+    (claude-manager-remote-core-test-seed
+     (list :id id :claude-id (claude-manager-chain-test-id "A")
+           :dir (claude-manager-remote-core-test-dir "proj")
+           :name "api" :tags '("t1" "t2")))
+    id))
+
+(defun claude-manager-remote-core-test--listed (&optional pid)
+  "Have the fake remote list a background session of B, with PID or none."
+  (claude-manager-remote-test-agents-write
+   (claude-manager-test-agents-list
+    (claude-manager-test-agents-entry
+     "background" claude-manager-test-bg-short-id
+     (claude-manager-chain-test-id "B") "working" pid))))
+
+(defun claude-manager-remote-core-test--moved ()
+  "A was continued in B, which has turns."
+  (claude-manager-chain-test-walk (claude-manager-remote-core-test--base) "AB"))
+
+(defun claude-manager-remote-core-test--moved-to-a-copy ()
+  "A was continued in B, which has no turns."
+  (let ((base (claude-manager-remote-core-test--base)))
+    (claude-manager-chain-test-moved base "A" "B")
+    (claude-manager-chain-test-copy base "B")))
+
+(defun claude-manager-remote-core-test--resume (id)
+  "Resume ID to its end; return (STATUS SESSION ERR PAUSES)."
+  (claude-manager-core-test-await-answering (claude-manager-resume id)))
+
+(defun claude-manager-remote-core-test--resumed ()
+  "The conversation id the fake remote claude got with --resume."
+  (should (claude-manager-remote-core-test-wait-ready))
+  (cadr (member "--resume" (claude-manager-remote-core-test-stub-args))))
+
+(defun claude-manager-remote-core-test--counts (calls launches)
+  "Check the number of ssh CALLS without tty and of LAUNCHES."
+  (claude-manager-remote-core-test-wait-launches launches 5)
+  (should (= calls (length (claude-manager-remote-test-preflight-calls))))
+  (should (= launches (length (claude-manager-remote-test-launch-calls)))))
+
+(defun claude-manager-remote-core-test--stored-is (id letter)
+  "Check that session ID has stored conversation LETTER, in memory and on disk."
+  (claude-manager-test-run-timers)
+  (let ((expected (claude-manager-chain-test-id letter)))
+    (should (equal expected (claude-manager-session-claude-session-id
+                             (claude-manager-session-get id))))
+    (should (equal expected
+                   (plist-get (claude-manager-core-test-saved-entry id)
+                              :claude-session-id)))))
+
+(defun claude-manager-remote-core-test--stopped ()
+  (list (list "stop" claude-manager-test-bg-short-id)))
+
+(ert-deftest claude-manager-remote-resume-asks-about-the-continuation-running-in-background ()
+  "T690: the question has B's short id and the host."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let ((id (claude-manager-remote-core-test--chain-seed)))
+      (claude-manager-remote-core-test--moved)
+      (claude-manager-remote-core-test--listed)
+      (claude-manager-remote-core-test-ui nil nil
+        (let ((result (claude-manager-remote-core-test--resume id)))
+          (should (eq 'declined (nth 0 result))))
+        (should (equal (list claude-manager-remote-core-test--bg-question)
+                       claude-manager-remote-core-test--confirm-prompts))))))
+
+(ert-deftest claude-manager-remote-resume-stops-the-continuation-and-resumes-it-from-then-on ()
+  "T691: yes: two calls and one launch, B resumed, stored and reused."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let ((id (claude-manager-remote-core-test--chain-seed)))
+      (claude-manager-remote-core-test--moved)
+      (claude-manager-remote-core-test--listed)
+      (claude-manager-remote-core-test-ui nil t
+        (should (eq 'ok (car (claude-manager-remote-core-test--resume id)))))
+      (should (equal (claude-manager-remote-core-test--stopped)
+                     (claude-manager-remote-core-test--stop-calls)))
+      (claude-manager-remote-core-test--counts 2 1)
+      (should (equal (claude-manager-chain-test-id "B")
+                     (claude-manager-remote-core-test--resumed)))
+      (should (equal "api" (cadr (member "--name"
+                                         (claude-manager-remote-core-test-stub-args)))))
+      (should (equal '("t1" "t2") (claude-manager-session-tags
+                                   (claude-manager-session-get id))))
+      (should (claude-manager-remote-core-test-wait-label id "ESPERA"))
+      (claude-manager-remote-core-test--stored-is id "B")
+      (claude-manager-remote-core-test-finish-claude)
+      (should (claude-manager-core-test-wait-state
+               (claude-manager-session-get id) 'dead 10))
+      (claude-manager-remote-core-test-reset-pipe)
+      (claude-manager-remote-core-test-ui nil nil
+        (let ((result (claude-manager-remote-core-test--resume id)))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 0 (nth 3 result))))
+        (should-not claude-manager-remote-core-test--confirm-prompts))
+      (should (equal (claude-manager-chain-test-id "B")
+                     (claude-manager-remote-core-test--resumed))))))
+
+(ert-deftest claude-manager-remote-resume-takes-a-finished-continuation-without-asking ()
+  "T692: B has turns and is not listed: one call, one launch, B."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let ((id (claude-manager-remote-core-test--chain-seed)))
+      (claude-manager-remote-core-test--moved)
+      (claude-manager-remote-core-test-ui nil t
+        (let ((result (claude-manager-remote-core-test--resume id)))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 0 (nth 3 result))))
+        (should-not claude-manager-remote-core-test--confirm-prompts))
+      (claude-manager-remote-core-test--counts 1 1)
+      (should (equal (claude-manager-chain-test-id "B")
+                     (claude-manager-remote-core-test--resumed)))
+      (claude-manager-remote-core-test--stored-is id "B"))))
+
+(ert-deftest claude-manager-remote-resume-stops-a-copy-without-turns-and-resumes-the-previous-conversation ()
+  "T693: B is bare and listed, yes: B stopped, A resumed."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let ((id (claude-manager-remote-core-test--chain-seed)))
+      (claude-manager-remote-core-test--moved-to-a-copy)
+      (claude-manager-remote-core-test--listed)
+      (claude-manager-remote-core-test-ui nil t
+        (let ((result (claude-manager-remote-core-test--resume id)))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 1 (nth 3 result)))))
+      (should (equal (claude-manager-remote-core-test--stopped)
+                     (claude-manager-remote-core-test--stop-calls)))
+      (should (equal (claude-manager-chain-test-id "A")
+                     (claude-manager-remote-core-test--resumed)))
+      (claude-manager-remote-core-test--stored-is id "A"))))
+
+(ert-deftest claude-manager-remote-resume-takes-a-first-turn-written-while-the-question-was-open ()
+  "T694: B gets its first turn before the answer: B resumed, still two calls."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let ((id (claude-manager-remote-core-test--chain-seed)))
+      (claude-manager-remote-core-test--moved-to-a-copy)
+      (claude-manager-remote-core-test--listed)
+      (claude-manager-remote-core-test-ui
+          nil (progn (claude-manager-chain-test-append
+                      (claude-manager-remote-core-test--base) "B"
+                      (claude-manager-chain-test-turn "B"))
+                     t)
+        (should (eq 'ok (car (claude-manager-remote-core-test--resume id)))))
+      (claude-manager-remote-core-test--counts 2 1)
+      (should (equal (claude-manager-chain-test-id "B")
+                     (claude-manager-remote-core-test--resumed)))
+      (claude-manager-remote-core-test--stored-is id "B"))))
+
+(ert-deftest claude-manager-remote-resume-stays-on-a-conversation-the-user-went-on-with ()
+  "T695 (guard): turns in A after `continued-in': A resumed, B left running."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let ((id (claude-manager-remote-core-test--chain-seed)))
+      (claude-manager-remote-core-test--moved)
+      (claude-manager-chain-test-append
+       (claude-manager-remote-core-test--base) "A"
+       (claude-manager-chain-test-turn "A"))
+      (claude-manager-remote-core-test--listed)
+      (claude-manager-remote-core-test-ui nil t
+        (let ((result (claude-manager-remote-core-test--resume id)))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 0 (nth 3 result))))
+        (should-not claude-manager-remote-core-test--confirm-prompts))
+      (claude-manager-remote-core-test--counts 1 1)
+      (should (equal (claude-manager-chain-test-id "A")
+                     (claude-manager-remote-core-test--resumed)))
+      (should (claude-manager-remote-test-agents-listed-p
+               claude-manager-test-bg-short-id))
+      (claude-manager-remote-core-test--stored-is id "A"))))
+
+(ert-deftest claude-manager-remote-resume-declined-on-a-continuation-changes-nothing-and-asks-again ()
+  "T696: no: refusal, no stop or launch, MUERTA, A stored; asked again next time."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let ((id (claude-manager-remote-core-test--chain-seed)))
+      (claude-manager-remote-core-test--moved)
+      (claude-manager-remote-core-test--listed)
+      (claude-manager-remote-core-test-ui nil nil
+        (let ((result (claude-manager-remote-core-test--resume id)))
+          (should (eq 'declined (nth 0 result)))
+          (should (equal claude-manager-remote-core-test--bg-refusal
+                         (nth 2 result))))
+        (should-not (claude-manager-remote-core-test--stop-calls))
+        (should-not (claude-manager-remote-test-launch-calls))
+        (should (claude-manager-remote-test-agents-listed-p
+                 claude-manager-test-bg-short-id))
+        (should (equal "MUERTA" (claude-manager-remote-core-test-label id)))
+        (claude-manager-remote-core-test--stored-is id "A")
+        (should (eq 'declined
+                    (car (claude-manager-remote-core-test--resume id))))
+        (should (equal (list claude-manager-remote-core-test--bg-question
+                             claude-manager-remote-core-test--bg-question)
+                       claude-manager-remote-core-test--confirm-prompts))))))
+
+(ert-deftest claude-manager-remote-resume-fails-and-keeps-the-stored-id-when-the-continuation-does-not-stop ()
+  "T697 (script wait 1 s): stop ignored: failure, no launch, A stored."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let ((claude-manager-core--stop-script-wait 1)
+          (id (claude-manager-remote-core-test--chain-seed)))
+      (claude-manager-remote-core-test--moved)
+      (claude-manager-remote-core-test--listed)
+      (claude-manager-remote-test-agents-flag "stop-ignored")
+      (claude-manager-remote-core-test-ui nil t
+        (should (equal claude-manager-remote-core-test--bg-failure
+                       (claude-manager-remote-core-test--late-error id))))
+      (should-not (claude-manager-remote-test-launch-calls))
+      (claude-manager-remote-core-test--stored-is id "A"))))
+
+(ert-deftest claude-manager-remote-resume-takes-the-stored-conversation-when-its-transcript-is-unreadable ()
+  "T698 (guard): no transcript of A, or a directory: A, no error, one call."
+  :tags '(:integration)
+  (dolist (kind '(missing directory))
+    (ert-info ((format "%s" kind))
+      (claude-manager-remote-core-test-with
+        (let ((id (claude-manager-remote-core-test--chain-seed)))
+          (when (eq kind 'directory)
+            (make-directory (claude-manager-chain-test-file
+                             (claude-manager-remote-core-test--base) "A")
+                            t))
+          (claude-manager-remote-core-test-ui nil t
+            (let ((result (claude-manager-remote-core-test--resume id)))
+              (should (eq 'ok (nth 0 result)))
+              (should (null (nth 2 result)))
+              (should (= 0 (nth 3 result)))))
+          (claude-manager-remote-core-test--counts 1 1)
+          (should (equal (claude-manager-chain-test-id "A")
+                         (claude-manager-remote-core-test--resumed)))
+          (claude-manager-remote-core-test--stored-is id "A"))))))
+
+(ert-deftest claude-manager-remote-resume-asks-a-single-question-about-a-forked-background-process ()
+  "T699: the background session runs as `--session-id B': one question only."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let ((id (claude-manager-remote-core-test--chain-seed))
+          (bg (claude-manager-remote-test-spawn
+               "claude" "--session-id" (claude-manager-chain-test-id "B"))))
+      (claude-manager-remote-core-test--moved)
+      (claude-manager-remote-core-test--listed (car bg))
+      (claude-manager-remote-core-test-ui nil t
+        (let ((result (claude-manager-remote-core-test--resume id)))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 1 (nth 3 result))))
+        (should (equal (list claude-manager-remote-core-test--bg-question)
+                       claude-manager-remote-core-test--confirm-prompts)))
+      (should (equal (claude-manager-chain-test-id "B")
+                     (claude-manager-remote-core-test--resumed))))))
+
+(ert-deftest claude-manager-remote-resume-takes-the-preflight-target-when-the-stop-names-none ()
+  "T700: the stop succeeds without a usable `target=': the preflight's B."
+  :tags '(:integration)
+  (dolist (script '("exit 0" "echo target=not-a-uuid\nexit 0"
+                    "echo target=--all\nexit 0"))
+    (ert-info (script)
+      (claude-manager-remote-core-test-with
+        (let ((id (claude-manager-remote-core-test--chain-seed))
+              (replaced 0))
+          (claude-manager-remote-core-test--moved)
+          (claude-manager-remote-core-test--listed)
+          (cl-letf (((symbol-function 'claude-manager-core--stop-background-script)
+                     (lambda (&rest _) (cl-incf replaced) script)))
+            (claude-manager-remote-core-test-ui nil t
+              (should (eq 'ok (car (claude-manager-remote-core-test--resume id))))))
+          (should (= 1 replaced))
+          (should (equal (claude-manager-chain-test-id "B")
+                         (claude-manager-remote-core-test--resumed)))
+          (claude-manager-remote-core-test--stored-is id "B"))))))
+
+(ert-deftest claude-manager-remote-resume-ends-a-live-process-of-a-finished-continuation ()
+  "T701: B not in background, a live `--resume B': orphan question, ended, B."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let ((id (claude-manager-remote-core-test--chain-seed))
+          (pgid (claude-manager-remote-test-spawn-orphan
+                 (claude-manager-chain-test-id "B"))))
+      (claude-manager-remote-core-test--moved)
+      (claude-manager-remote-core-test-ui nil t
+        (let ((result (claude-manager-remote-core-test--resume id)))
+          (should (eq 'ok (nth 0 result)))
+          (should (= 1 (nth 3 result))))
+        (should (equal (list claude-manager-remote-core-test--orphan-question)
+                       claude-manager-remote-core-test--confirm-prompts)))
+      (should-not (claude-manager-remote-test-group-alive-p pgid))
+      (should (equal (claude-manager-chain-test-id "B")
+                     (claude-manager-remote-core-test--resumed))))))
+
+(ert-deftest claude-manager-remote-resume-keeps-the-stored-id-when-launching-the-continuation-fails ()
+  "T702: starting the terminal signals: error, A still stored."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (let* ((id (claude-manager-remote-core-test--chain-seed))
+           (attempted nil)
+           (refuse (lambda (_backend _id _dir args)
+                     (push args attempted)
+                     (error "The backend refused to start"))))
+      (claude-manager-remote-core-test--moved)
+      (advice-add 'claude-manager-host-start :before refuse
+                  '((name . cm-test-remote-chain-refuse)))
+      (unwind-protect
+          (claude-manager-remote-core-test-ui nil t
+            (should (eq 'error
+                        (car (claude-manager-remote-core-test--resume id)))))
+        (advice-remove 'claude-manager-host-start 'cm-test-remote-chain-refuse))
+      (should (= 1 (length attempted)))
+      (should (string-search (claude-manager-chain-test-id "B")
+                             (car (last (car attempted)))))
+      (claude-manager-remote-core-test--stored-is id "A"))))
 
 ;;; claude-manager-remote-core-test.el ends here

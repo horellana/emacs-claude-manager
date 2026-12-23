@@ -44,8 +44,7 @@ The remote host does not have the terminfo entry of the local terminal."
 (defvar claude-manager-remote--password-lifetime 120
   "Seconds a registered password waits to be collected before it is dropped.")
 
-(defconst claude-manager-remote--id-regexp
-  "\\`[0-9a-fA-F]\\{8\\}-[0-9a-fA-F]\\{4\\}-[0-9a-fA-F]\\{4\\}-[0-9a-fA-F]\\{4\\}-[0-9a-fA-F]\\{12\\}\\'"
+(defconst claude-manager-remote--id-regexp claude-manager-naming--uuid-regexp
   "Shape of a conversation id.")
 
 ;;; Parsing and quoting
@@ -213,10 +212,57 @@ dropped; anything unreadable gives nil without signaling."
                 (message "claude-manager: id de segundo plano no válido: %S" id)
                 (throw 'found nil)))))))))
 
+(defun claude-manager-remote--background-in-chain (json chain)
+  "Return (SHORT-ID . CLAUDE-ID) of a background session of CHAIN in JSON.
+CHAIN is a list of conversation ids; the last one in background counts.  Nil
+when none is, as `claude-manager-remote--background-id' reads JSON."
+  (cl-some (lambda (claude-id)
+             (when-let* ((short (claude-manager-remote--background-id
+                                 json claude-id)))
+               (cons short claude-id)))
+           (reverse chain)))
+
+(defconst claude-manager-remote--chain-function
+  (mapconcat
+   #'identity
+   (list
+    ;; The sh twin of `claude-manager-naming-conversation-chain'; $1 is the
+    ;; stored id and $2 jq.
+    "claude_manager_chain() {"
+    "  chain=$1; target=$1; cur=$1; n=0"
+    "  base=${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+    "  while :; do"
+    "    r="
+    "    for f in \"$base\"/projects/*/\"$cur\".jsonl; do"
+    "      [ -f \"$f\" ] && [ -r \"$f\" ] || continue"
+    (format "      r=$(tail -c %d \"$f\" 2>/dev/null | \"$2\" -Rnr '"
+            claude-manager-naming--tail-bytes)
+    "        def uuid: type == \"string\" and length == 36 and"
+    "          test(\"^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$\");"
+    "        reduce (inputs | fromjson? | objects) as $e ({t: \"0\", n: \"\"};"
+    "          if $e.type == \"user\" or $e.type == \"assistant\" then {t: \"1\", n: \"\"}"
+    "          elif $e.type == \"continued-in\" and ($e.continuedInSessionId | uuid)"
+    "          then .n = $e.continuedInSessionId else . end)"
+    "        | .t + \" \" + .n' 2>/dev/null)"
+    "      break"
+    "    done"
+    "    case $r in 1*) target=$cur ;; esac"
+    "    cur=${r#* }"
+    (format "    [ -n \"$cur\" ] && [ $n -lt %d ] || break"
+            claude-manager-naming--chain-hops)
+    "    case \" $chain \" in *\" $cur \"*) break ;; esac"
+    "    chain=\"$chain $cur\"; n=$((n + 1))"
+    "  done"
+    "}")
+   "\n")
+  "The sh function that sets `chain' and `target' from the id $1, with jq $2.")
+
 (defconst claude-manager-remote--preflight-script
   (mapconcat
    #'identity
-   '("case $dir in"
+   (list
+    claude-manager-remote--chain-function
+    "case $dir in"
      "  '') dir=$HOME ;;"
      "  '~') dir=$HOME ;;"
      "  '~/'*) dir=$HOME/${dir#??} ;;"
@@ -237,9 +283,13 @@ dropped; anything unreadable gives nil without signaling."
      "  top=$(git -C \"$real\" rev-parse --show-toplevel 2>/dev/null)"
      "  case $top in /*) echo \"toplevel=$top\" ;; esac"
      "fi"
+     "chain=$id; a="
      "if [ \"$resume\" = 1 ]; then"
      "  c=$(command -v claude 2>/dev/null); j=$(command -v jq 2>/dev/null)"
      "  t=$(command -v timeout 2>/dev/null)"
+     "  claude_manager_chain \"$id\" \"$j\""
+     "  for i in $chain; do echo \"chain=$i\"; done"
+     "  echo \"target=$target\""
      "  if [ -n \"$c\" ] && [ -n \"$j\" ] && [ -n \"$t\" ]; then"
      "    a=$(\"$t\" 5 \"$c\" agents --json </dev/null 2>/dev/null | \"$j\" -c . 2>/dev/null)"
      "    case $a in ?*) echo \"agents=$a\" ;; esac"
@@ -252,11 +302,20 @@ dropped; anything unreadable gives nil without signaling."
      "if [ -d \"$sd\" ] && [ -O \"$sd\" ] && chmod 700 \"$sd\" 2>/dev/null; then"
      "  echo sockdir=ok"
      "  if command -v pgrep >/dev/null 2>&1; then"
-     "    pids=$(pgrep -f \"(^| )--(resume|session-id) $id( |\\$)\" 2>/dev/null)"
+     "    re=$(printf %s \"$chain\" | tr ' ' '|')"
+     "    pids=$(pgrep -f \"(^| )--(resume|session-id) ($re)( |\\$)\" 2>/dev/null)"
      "    if [ -z \"$pids\" ]; then"
      "      rm -f \"$sd/$sid\"-*.sock 2>/dev/null"
      "    elif [ \"$resume\" = 1 ]; then"
+     ;; A background session is not an orphan: it is asked about apart.
+     "      bg=$(printf '%s\\n' \"$a\" |"
+     "        \"$j\" -r '.[]? | objects | select(.kind == \"background\") | .pid | numbers' 2>/dev/null |"
+     "        tr '\\n' ' ')"
      "      for pid in $pids; do"
+     "        case \" $bg\" in *\" $pid \"*) continue ;; esac"
+     "        case \" $(ps -ww -o args= -p \"$pid\" 2>/dev/null) \" in"
+     "          *' --bg-pty-host '*) continue ;;"
+     "        esac"
      "        g=$(ps -o pgid= -p \"$pid\" 2>/dev/null | tr -d ' ')"
      "        case $g in ''|*[!0-9]*) ;; *) echo \"orphan=$g\"; break ;; esac"
      "      done"
@@ -329,10 +388,26 @@ signals a `user-error' before anything is started."
                           nil))
                 (user-error (list nil (cadr err)))))))))
 
+(defun claude-manager-remote--chain (alist claude-id)
+  "Return (:chain IDS :target ID) from the parsed preflight ALIST.
+The `chain' lines must be conversation ids starting with CLAUDE-ID and the
+`target' line one of them; else CLAUDE-ID alone is both."
+  (let ((chain (nreverse (cl-loop for (key . value) in alist
+                                  when (equal key "chain") collect value)))
+        (target (alist-get "target" alist nil nil #'equal)))
+    (if (and (equal (car chain) claude-id)
+             (cl-every (lambda (id)
+                         (string-match-p claude-manager-remote--id-regexp id))
+                       chain)
+             (member target chain))
+        (list :chain chain :target target)
+      (list :chain (list claude-id) :target claude-id))))
+
 (defun claude-manager-remote--preflight-plist (host dir alist resume claude-id)
   "Validate the parsed preflight ALIST of HOST and DIR; return the plist.
 RESUME is as in `claude-manager-remote--preflight'; CLAUDE-ID is the
-conversation whose background session `:background' reports."
+conversation whose continuations `:chain' and `:target' give, and whose
+background session `:background' and `:background-claude-id' report."
   (let* ((get (lambda (key) (alist-get key alist nil nil #'equal)))
          (os (funcall get "os"))
          (darwin (equal os "Darwin"))
@@ -344,7 +419,11 @@ conversation whose background session `:background' reports."
                    names))
          (real (claude-manager-remote--absolute (funcall get "dir")))
          (home (claude-manager-remote--absolute (funcall get "home")))
-         (auth (funcall get "auth")))
+         (auth (funcall get "auth"))
+         (chain (and resume (claude-manager-remote--chain alist claude-id)))
+         (background (and resume
+                          (claude-manager-remote--background-in-chain
+                           (funcall get "agents") (plist-get chain :chain)))))
     (unless (and os (string-match-p "\\`[A-Za-z0-9._-]+\\'" os) home)
       (user-error "Respuesta no válida de %s" host))
     (when missing
@@ -374,9 +453,10 @@ conversation whose background session `:background' reports."
           :orphan (let ((pgid (funcall get "orphan")))
                     (and resume pgid (string-match-p "\\`[0-9]+\\'" pgid)
                          (string-to-number pgid)))
-          :background (and resume
-                           (claude-manager-remote--background-id
-                            (funcall get "agents") claude-id)))))
+          :chain (plist-get chain :chain)
+          :target (plist-get chain :target)
+          :background (car background)
+          :background-claude-id (cdr background))))
 
 ;;; Remote settings
 

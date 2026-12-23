@@ -245,6 +245,29 @@ enclosing `claude-manager-remote-test-with' ends."
       (push pgid claude-manager-remote-test--orphans)
       pgid)))
 
+(defun claude-manager-remote-test-spawn (&rest args)
+  "Start a detached fake process whose command line ends in ARGS.
+It is `setsid sh -c LOOP ARGS...', in its own session and group, with the
+remote HOME.  Return (PID . PGID).  Killed when the enclosing
+`claude-manager-remote-test-with' ends."
+  (let ((process-environment
+         (cons (concat "HOME=" claude-manager-remote-test-home)
+               process-environment)))
+    (apply #'call-process "sh" nil nil nil "-c"
+           "setsid \"$@\" </dev/null >/dev/null 2>&1 &"
+           "spawn" "sh" "-c" "while :; do sleep 0.2; done" args))
+  (let ((deadline (+ (float-time) 3)) found)
+    (while (and (not found) (< (float-time) deadline))
+      (dolist (pid (list-system-processes))
+        (let ((cl (claude-manager-remote-test--cmdline pid)))
+          (when (and cl (equal (car cl) "sh")
+                     (equal (last cl (length args)) args))
+            (setq found (cons pid (alist-get 'pgrp (process-attributes pid)))))))
+      (unless found (sleep-for 0.02)))
+    (unless found (error "Fake process %S did not start" args))
+    (push (cdr found) claude-manager-remote-test--orphans)
+    found))
+
 ;;; Stub log
 
 (defun claude-manager-remote-test--record-files (suffix)

@@ -19,6 +19,7 @@
 (require 'subr-x)
 (require 'claude-manager-test-helper)
 (require 'claude-manager-remote-test-helper)
+(require 'claude-manager-chain-test-helper)
 (require 'claude-manager-core nil t)
 
 (declare-function claude-manager-core--stop-background-script "claude-manager-core")
@@ -75,11 +76,14 @@ Return (CLAUDE JQ TIMEOUT), their absolute paths."
       (while (process-live-p proc) (accept-process-output proc 0.1)))
     (cons (process-exit-status proc) (- (float-time) start))))
 
-(defun claude-manager-stop-background-test--script (paths &optional short-id)
+(defun claude-manager-stop-background-test--script (paths &optional short-id root-id)
+  "The script for the background conversation, whose chain starts at ROOT-ID.
+ROOT-ID defaults to that same conversation: it was never continued."
   (claude-manager-core--stop-background-script
    (nth 0 paths) (nth 1 paths) (nth 2 paths)
    (or short-id claude-manager-test-bg-short-id)
-   claude-manager-test-bg-claude-id))
+   claude-manager-test-bg-claude-id
+   (or root-id claude-manager-test-bg-claude-id)))
 
 (defun claude-manager-stop-background-test--listing (&rest entries)
   (apply #'claude-manager-test-agents-list entries))
@@ -270,6 +274,97 @@ Expect a non-zero exit in under LIMIT seconds and no process of the stub left."
       (claude-manager-test-agents-install home "background-pretty")
       (claude-manager-test-agents-flag home "stop-hang")
       (claude-manager-stop-background-test--check-bounded shell home 15))))
+
+;;; The id to resume, printed once the session is gone (6.5)
+;;
+;; Root A, continued in B; B is the one in background.
+
+(defun claude-manager-stop-background-test--run-chain (shell)
+  "Stop B of the chain that starts at A, with SHELL.
+Return (EXIT . VALUES), VALUES being those of the `target=' lines of stdout."
+  (let ((script (claude-manager-stop-background-test--script
+                 (claude-manager-stop-background-test--link-dir "bin")
+                 nil (claude-manager-chain-test-id "A"))))
+    (with-temp-buffer
+      (let ((status (call-process "timeout" nil (list t nil) nil
+                                  (number-to-string
+                                   claude-manager-stop-background-test-cap)
+                                  shell "-c" script)))
+        (cons status
+              (cl-loop for line in (split-string (buffer-string) "\n" t)
+                       when (string-prefix-p "target=" line)
+                       collect (substring line (length "target="))))))))
+
+(defun claude-manager-stop-background-test--bg-listed (home)
+  "Have the stub of HOME list the background session of B."
+  (claude-manager-test-agents-write
+   home (claude-manager-stop-background-test--listing
+         (claude-manager-stop-background-test--bg-entry))))
+
+(ert-deftest claude-manager-stop-background-script-prints-the-continuation-that-has-turns ()
+  "T680: B has turns: exit 0, target=B."
+  :tags '(:integration)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-stop-background-test--bg-listed home)
+    (claude-manager-chain-test-walk (claude-manager-chain-test-base home) "AB")
+    (should (equal (list 0 (claude-manager-chain-test-id "B"))
+                   (claude-manager-stop-background-test--run-chain shell)))))
+
+(ert-deftest claude-manager-stop-background-script-prints-the-previous-conversation-when-the-copy-has-no-turns ()
+  "T681: B is bare: exit 0, target=A."
+  :tags '(:integration)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-stop-background-test--bg-listed home)
+    (let ((base (claude-manager-chain-test-base home)))
+      (claude-manager-chain-test-moved base "A" "B")
+      (claude-manager-chain-test-copy base "B"))
+    (should (equal (list 0 (claude-manager-chain-test-id "A"))
+                   (claude-manager-stop-background-test--run-chain shell)))))
+
+(ert-deftest claude-manager-stop-background-script-counts-a-first-turn-written-while-stopping ()
+  "T682: B is bare when the script starts and gets its first turn during `stop'."
+  :tags '(:integration)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-stop-background-test--bg-listed home)
+    (let ((base (claude-manager-chain-test-base home)))
+      (claude-manager-chain-test-moved base "A" "B")
+      (claude-manager-chain-test-copy base "B")
+      (claude-manager-test-agents-flag
+       home "stop-appends"
+       (concat (claude-manager-chain-test-file base "B") "\n"
+               (claude-manager-chain-test-turn "B"))))
+    (should (equal (list 0 (claude-manager-chain-test-id "B"))
+                   (claude-manager-stop-background-test--run-chain shell)))))
+
+(ert-deftest claude-manager-stop-background-script-waits-for-the-matched-conversation-not-the-root ()
+  "T683 (wait 1 s): stop ignored, B still listed and A not: exit 1."
+  :tags '(:integration)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-stop-background-test--bg-listed home)
+    (claude-manager-test-agents-flag home "stop-ignored")
+    (claude-manager-chain-test-walk (claude-manager-chain-test-base home) "AB")
+    (claude-manager-stop-background-test-with-timings 14 5 3 1
+      (should (eql 1 (car (claude-manager-stop-background-test--run-chain shell)))))))
+
+(ert-deftest claude-manager-stop-background-script-prints-the-root-without-transcripts ()
+  "T684: nothing to read: exit 0, target=A."
+  :tags '(:integration)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-stop-background-test--bg-listed home)
+    (should (equal (list 0 (claude-manager-chain-test-id "A"))
+                   (claude-manager-stop-background-test--run-chain shell)))))
+
+(ert-deftest claude-manager-stop-background-script-reads-a-claude-config-dir-with-spaces-and-a-quote ()
+  "T685: the transcripts are only under CLAUDE_CONFIG_DIR."
+  :tags '(:integration)
+  (claude-manager-stop-background-test-for-each-shell
+    (claude-manager-stop-background-test--bg-listed home)
+    (let* ((base (expand-file-name "conf 'quoted' dir" home))
+           (process-environment
+            (cons (concat "CLAUDE_CONFIG_DIR=" base) process-environment)))
+      (claude-manager-chain-test-walk base "AB")
+      (should (equal (list 0 (claude-manager-chain-test-id "B"))
+                     (claude-manager-stop-background-test--run-chain shell))))))
 
 (provide 'claude-manager-stop-background-script-test)
 ;;; claude-manager-stop-background-script-test.el ends here

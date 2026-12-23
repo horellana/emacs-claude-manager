@@ -80,6 +80,9 @@ Outside one, delete it when Emacs exits."
                          (concat "XDG_DATA_HOME=" home "/.local/share")
                          (concat "XDG_CACHE_HOME=" home "/.cache")
                          (concat "XDG_STATE_HOME=" home "/.local/state")
+                         ;; A bare name unsets it: transcripts are read from
+                         ;; the temporary HOME, never the developer's.
+                         "CLAUDE_CONFIG_DIR"
                          (concat "PATH=" bin ":" (getenv "PATH")))
                    process-environment))
           (exec-path (cons bin exec-path))

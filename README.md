@@ -398,11 +398,21 @@ nada y el mensaje indica cómo abrirla a mano: `La conversación sigue en segund
 plano[ en HOST]: ábrela con «claude attach ID»`. Si la sesión no se detiene en
 10 s, tampoco se lanza nada y se avisa con `No se pudo detener la sesión en
 segundo plano ID[ en HOST]`. Si tu `claude` no admite `claude agents`, se retoma
-como siempre.
+sin esa comprobación.
+
+`/background` pasa la conversación a una nueva, con otro id. Al retomar, el
+panel la sigue: si aún está en segundo plano, ofrece detenerla como arriba y la
+abre con lo que se hizo allí; si ya terminó, la abre sin preguntar. Una vez
+abierta, la sesión queda asociada a la nueva. Si en la copia todavía no hubo
+ningún turno, se retoma la anterior, porque Claude Code no puede retomar una
+conversación vacía. También se retoma la anterior si seguiste trabajando en
+ella después de pasarla a segundo plano. Para esto se lee una entrada interna
+del transcript de Claude Code, como mejor esfuerzo: si falta, se retoma la
+conversación guardada.
 
 La opción `claude-manager-resume-stop-running` (grupo `claude-manager`, con
-`M-x customize-option`) decide qué hacer en ese caso, y también con el proceso
-que sigue vivo en el host remoto:
+`M-x customize-option`) decide qué hacer con una conversación en segundo plano,
+y también con el proceso que sigue vivo en el host remoto:
 
 - `ask` (por defecto): la operación se pausa en `CONFIRMAR` y pregunta cuando
   pulsas `R` sobre la fila, como se describe arriba.

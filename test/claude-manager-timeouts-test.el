@@ -4,8 +4,9 @@
 ;; (`claude-manager-core--stop-background-script', the remote launch script and
 ;; `claude-manager-core--end-orphan-script') carry their timings as integers
 ;; taken from internal variables.  With the default values the text of each
-;; script must stay byte for byte what it was before the timings became
-;; variables (T10-T12, golden strings captured from that code); with other
+;; launch and end-orphan scripts must stay byte for byte what they were before
+;; the timings became variables (T11, T12, golden strings captured from that
+;; code) and the stop script must carry the default numbers (T10); with other
 ;; values every number lands in its own slot (T13, T14); and the defaults keep
 ;; the relations the specs and the ssh cap rely on (T15a-T15f).  No process is
 ;; started: every test here is instantaneous.
@@ -30,7 +31,8 @@
 
 (defun claude-manager-timeouts-test--stop-script ()
   (claude-manager-core--stop-background-script
-   "/p/claude" "/p/jq" "/p/timeout" "abcd1234" claude-manager-timeouts-test--uuid))
+   "/p/claude" "/p/jq" "/p/timeout" "abcd1234" claude-manager-timeouts-test--uuid
+   claude-manager-timeouts-test--uuid))
 
 (defun claude-manager-timeouts-test--remote-script (&optional secure)
   "The remote launch script with fixed arguments, SECURE for keychain + password."
@@ -46,13 +48,18 @@
        socket '(:claude "/p/cl aude") "/h/proj dir"
        '("--session-id" "x y") "deadbeef" nil))))
 
-;;; T10-T12 golden strings: the default timings render exactly as before
+;;; T10 rendered values; T11, T12 golden strings
 
-(ert-deftest claude-manager-timeouts-the-stop-script-with-default-timings-is-unchanged ()
-  "T10: byte for byte the text produced before the timings were variables."
+(ert-deftest claude-manager-timeouts-the-stop-script-renders-its-default-timings ()
+  "T10: cap 14, stop 5, agents 3 and 50 rounds, each in its place."
   :tags '(:unit)
-  (should (equal (claude-manager-timeouts-test--stop-script)
-                 "exec '/p/timeout' 14 sh -c ''\\''/p/timeout'\\'' --foreground 5 '\\''/p/claude'\\'' stop '\\''abcd1234'\\'' </dev/null >/dev/null 2>&1\ni=0\nwhile [ $i -lt 50 ]; do\n  l=$('\\''/p/timeout'\\'' --foreground 3 '\\''/p/claude'\\'' agents --json </dev/null 2>/dev/null) &&\n    printf '\\''%s'\\'' \"$l\" | '\\''/p/jq'\\'' -e --arg s '\\''abcd1234-0000-4000-8000-000000000000'\\'' '\\''type == \"array\" and (any(.[]; .kind == \"background\" and .sessionId == $s) | not)'\\'' >/dev/null 2>&1 && exit 0\n  sleep 0.2; i=$((i + 1))\ndone\nexit 1'")))
+  (let ((script (claude-manager-timeouts-test--stop-script)))
+    (should (string-prefix-p "exec '/p/timeout' 14 sh -c " script))
+    (should (string-match-p
+             "'/p/timeout'\\\\'' --foreground 5 '\\\\''/p/claude'\\\\'' stop " script))
+    (should (string-match-p
+             "'/p/timeout'\\\\'' --foreground 3 '\\\\''/p/claude'\\\\'' agents --json" script))
+    (should (string-match-p "while \\[ \\$i -lt 50 \\]; do" script))))
 
 (ert-deftest claude-manager-timeouts-the-remote-script-with-default-timings-is-unchanged-without-keychain ()
   "T11a: no security program: the watcher and the launch line are unchanged."

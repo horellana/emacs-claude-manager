@@ -19,6 +19,8 @@
 #   agents-stderr       `agents': also writes noise to stderr
 #   stop-ignored        `stop ID': exit 0 and changes nothing
 #   stop-hang           `stop ID': sleeps
+#   stop-appends        `stop ID': the first line of the switch names a file and
+#                       the rest is added at its end before the entry is removed
 # Otherwise `stop ID' removes from agents.json the entries whose .id is ID
 # and exits 0.  Any other command fails loudly like test/bin/claude.
 home=${HOME:-/nonexistent}
@@ -48,6 +50,10 @@ case $1 in
   stop)
     [ -e "$home/stop-hang" ] && exec sleep 60
     [ -e "$home/stop-ignored" ] && exit 0
+    if [ -e "$home/stop-appends" ]; then
+      target=$(head -n 1 "$home/stop-appends")
+      tail -n +2 "$home/stop-appends" >> "$target"
+    fi
     if [ -f "$home/agents.json" ]; then
       tmp="$home/agents.json.$$"
       if jq --arg id "$2" 'map(select((type != "object") or (.id != $id)))' \

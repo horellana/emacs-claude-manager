@@ -44,6 +44,51 @@ Si la conversación de una sesión local MUERTA está en una sesión en segundo 
 - **WHEN** el usuario la retoma
 - **THEN** no se pregunta nada y la sesión se retoma como siempre
 
+### Requirement: Retomar la continuación de una conversación local
+Si Claude Code continuó la conversación de una sesión local MUERTA en otra conversación, como hace `/background`, el sistema SHALL tratar esa continuación como la conversación de la sesión: comprueba si sigue en segundo plano y es la que se retoma. Si la continuación no tiene ningún turno, SHALL retomarse la conversación anterior.
+
+#### Scenario: La continuación sigue en segundo plano
+- **GIVEN** una sesión local que el usuario pasó a segundo plano con `/background`, cuya continuación sigue en marcha con id corto `e39f6161`
+- **WHEN** el usuario la retoma
+- **THEN** el sistema pregunta si detener la sesión en segundo plano `e39f6161` para retomarla aquí
+
+#### Scenario: Retomar con lo hecho en segundo plano
+- **GIVEN** una sesión local pasada a segundo plano con `/background`, en cuya continuación hubo al menos un turno
+- **WHEN** el usuario la retoma y acepta detener la sesión en segundo plano
+- **THEN** se abre una terminal con la conversación entera, incluido lo hecho en segundo plano
+- **AND** la fila conserva su nombre y sus tags, y las siguientes veces que se retome parte de esa conversación
+
+#### Scenario: La continuación ya terminó
+- **GIVEN** una sesión local MUERTA cuya continuación tiene turnos y ya no está en segundo plano
+- **WHEN** el usuario la retoma
+- **THEN** no se pregunta nada y se abre una terminal con la continuación
+
+#### Scenario: La continuación no tiene turnos
+- **GIVEN** una sesión local pasada a segundo plano con `/background`, sin ningún turno en la continuación
+- **WHEN** el usuario la retoma y acepta detener la sesión en segundo plano
+- **THEN** la sesión en segundo plano se detiene y se abre una terminal con la conversación anterior
+
+#### Scenario: Primer turno mientras la pregunta está abierta
+- **GIVEN** la pregunta para detener una continuación que no tenía turnos al empezar a retomar
+- **WHEN** la continuación completa su primer turno y después el usuario responde que sí
+- **THEN** se abre una terminal con la continuación, incluido ese turno
+
+#### Scenario: El usuario siguió en la conversación anterior
+- **GIVEN** una sesión local MUERTA cuya conversación tiene turnos posteriores a su paso a segundo plano
+- **WHEN** el usuario la retoma
+- **THEN** se retoma esa conversación y no la continuación
+
+#### Scenario: El usuario rechaza detener la continuación
+- **GIVEN** una sesión local MUERTA cuya continuación sigue en segundo plano
+- **WHEN** el usuario la retoma y responde que no
+- **THEN** no se lanza Claude Code, la continuación sigue en marcha y la sesión sigue MUERTA
+- **AND** si la vuelve a retomar, el sistema pregunta otra vez
+
+#### Scenario: Transcript ilegible
+- **GIVEN** una sesión local MUERTA cuyo transcript no existe o no se puede leer
+- **WHEN** el usuario la retoma
+- **THEN** se retoma la conversación guardada, sin error por esa causa
+
 ### Requirement: Opción para detener la conversación activa al retomar
 El usuario SHALL poder elegir con la opción personalizable `claude-manager-resume-stop-running` qué ocurre al retomar una sesión MUERTA cuya conversación sigue en marcha: `ask` pregunta antes de detenerla, `t` la detiene sin preguntar y `nil` no la detiene nunca. El valor por defecto MUST ser `ask`.
 

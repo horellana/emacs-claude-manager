@@ -180,7 +180,7 @@ a local path of the fake remote.  Return the list of session ids."
 (defun claude-manager-remote-core-test--tail-calls ()
   "Stub calls of the asynchronous title reader."
   (cl-remove-if-not
-   (lambda (c) (string-match-p "tail -c"
+   (lambda (c) (string-match-p "tail -c [0-9]+ .*grep -a"
                                (claude-manager-remote-core-test--command c)))
    (claude-manager-remote-test-calls)))
 
