@@ -3,7 +3,8 @@
 ;; The shared host contract (T1), the lifecycle of the buffer (T3, T4), the
 ;; buffer configuration (T5-T8), the keys (T9-T13), the buffer name (T14-T21),
 ;; the choice of backend (T30, T31) and the run without the old terminal
-;; package (T37).  The program is test/bin/term-stub (or key-recorder), never
+;; package (T37), and how output is grouped while the user does not interact
+;; (batch-idle T1-T26, at the end).  The program is test/bin/term-stub (or key-recorder), never
 ;; the real `claude'.  The backend is built with
 ;; (claude-manager-host-eat-create :program PATH [:label LABEL]).
 ;;
@@ -33,6 +34,7 @@
 (defvar eat-minimum-latency)
 (defvar eat-maximum-latency)
 (defvar eat-shell-prompt-annotation-correction-delay)
+(defvar claude-manager-idle-output-interval)
 
 (defconst claude-manager-host-eat-test-root
   (file-name-directory (directory-file-name claude-manager-test-dir)))
@@ -792,7 +794,8 @@ ENV is a list of VAR=VALUE entries added to the child's environment."
 
 (defun claude-manager-host-eat-test--feed (buf &rest chunks)
   "Hand CHUNKS, one call each, to the filter of the process of BUF."
-  (let ((eat-maximum-latency 0)         ; eat draws at once, no timer
+  (let ((claude-manager-idle-output-interval nil) ; no grouping
+        (eat-maximum-latency 0)         ; eat draws at once, no timer
         (p (get-buffer-process buf)))
     (dolist (c chunks)
       (funcall (process-filter p) p c))))
@@ -1081,6 +1084,10 @@ and ESC[nH."
   (cl-remove-if-not (lambda (secs) (< secs 60))
                     (claude-manager-host-eat-test--timers-since snapshot)))
 
+(defun claude-manager-host-eat-test--drawn-p (buf text)
+  "Non-nil when TEXT is in the buffer BUF."
+  (and (string-search text (claude-manager-host-eat-test--buffer-text buf)) t))
+
 (defun claude-manager-host-eat-test--read (buf string)
   "Hand STRING to the process filter of BUF, as if Emacs had just read it."
   (let ((proc (get-buffer-process buf)))
@@ -1096,8 +1103,9 @@ and ESC[nH."
 
 (claude-manager-host-eat-test--deftest
     claude-manager-host-eat-output-is-in-the-buffer-when-the-read-that-brought-it-ends
-    "redisplay T1: what Emacs reads from the pty is in the buffer as soon as the filter returns."
-  (let ((eat-minimum-latency 5)
+    "redisplay T1: with grouping off, what Emacs reads from the pty is in the buffer as soon as the filter returns."
+  (let ((claude-manager-idle-output-interval nil)
+        (eat-minimum-latency 5)
         (eat-maximum-latency 10)
         (process-environment (cons "CM_STUB_FLOOD=5" process-environment)))
     (let* ((h (claude-manager-host-eat-test--start
@@ -1133,8 +1141,9 @@ and ESC[nH."
 
 (claude-manager-host-eat-test--deftest
     claude-manager-host-eat-visible-session-draws-output-at-once-and-leaves-nothing-pending
-    "redisplay T2: with the buffer in a window, output is drawn when read and no timer follows."
-  (let ((buf (claude-manager-host-eat-test--start-silent)))
+    "redisplay T2: with grouping off and the buffer in a window, output is drawn when read and no timer follows."
+  (let ((claude-manager-idle-output-interval nil)
+        (buf (claude-manager-host-eat-test--start-silent)))
     (save-window-excursion
       (switch-to-buffer buf)
       (should (get-buffer-window buf t))
@@ -1142,8 +1151,9 @@ and ESC[nH."
 
 (claude-manager-host-eat-test--deftest
     claude-manager-host-eat-hidden-session-draws-output-at-once-and-leaves-nothing-pending
-    "redisplay T3: with the buffer in no window, output is drawn when read and no timer follows."
-  (let ((buf (claude-manager-host-eat-test--start-silent)))
+    "redisplay T3: with grouping off and the buffer in no window, output is drawn when read and no timer follows."
+  (let ((claude-manager-idle-output-interval nil)
+        (buf (claude-manager-host-eat-test--start-silent)))
     (should-not (get-buffer-window buf t))
     (claude-manager-host-eat-test--check-drawn-at-once buf)))
 
@@ -1158,8 +1168,12 @@ and ESC[nH."
                (claude-manager-host-eat-test--make) "id"
                (claude-manager-host-contract--workdir) nil))
            (buf (claude-manager-host-buffer h)))
-      (should (claude-manager-host-eat-test--wait-for-text buf "FLOOD-END"))
-      (should-not (claude-manager-host-eat-test--due-within-a-minute snapshot)))))
+      (should (claude-manager-test-wait-until
+               (lambda ()
+                 (and (claude-manager-host-eat-test--drawn-p buf "FLOOD-END")
+                      (not (claude-manager-host-eat-test--due-within-a-minute
+                            snapshot))))
+               15)))))
 
 (claude-manager-host-eat-test--deftest
     claude-manager-host-eat-output-split-into-reads-ends-up-the-same-as-whole
@@ -1245,6 +1259,765 @@ JOB-DIR is \"unset\" when CLAUDE_JOB_DIR is not in its environment."
                                      process-environment))))))
     (should (equal (concat "unset|kept|" (getenv "HOME"))
                    (claude-manager-host-eat-test--environment-seen)))))
+
+;;; Output grouped while idle (batch-idle-terminal-output)
+;;
+;; The idle rig: a fake clock, which dates the last input and holds the resync
+;; timers, and an interval of 30 s, so no timer of eat fires by itself.  Output
+;; is handed to the process filter; "drawn" means it is in the buffer.  A test
+;; that expects output at once first checks, in the same state, that plain
+;; output is not drawn: without that control it would pass with no grouping.
+;; A reply to a terminal query is input too, so the clock moves 2 s after any
+;; input or query before the session counts as idle again.
+
+(declare-function eat-term-parameter "eat")
+(declare-function eat-term-send-string "eat")
+(declare-function eat-term-display-cursor "eat")
+(declare-function eat--send-input "eat")
+
+(defun claude-manager-host-eat-test--flush ()
+  "Draw what the sessions still have pending, while their programs live.
+A query left pending would be answered from the sentinel of eat, to a dead
+process, and that error ends a batch Emacs instead of failing the test."
+  (let ((claude-manager-idle-output-interval nil))
+    (dolist (handle claude-manager-host-contract--started)
+      (when-let* ((buf (claude-manager-host-buffer handle)))
+        (claude-manager-host-eat-test--read buf "")))))
+
+(defmacro claude-manager-host-eat-test--idle-deftest (name doc &rest body)
+  "Define test NAME with DOC running BODY in the idle rig."
+  (declare (indent 2))
+  `(claude-manager-host-eat-test--deftest ,name ,doc
+     (claude-manager-test-with-clock 1000.0
+       (let ((claude-manager-idle-output-interval 30))
+         (unwind-protect (progn ,@body)
+           (claude-manager-host-eat-test--flush))))))
+
+(defun claude-manager-host-eat-test--later (secs)
+  "Move the fake clock SECS forward without firing any timer."
+  (claude-manager-test-set-clock (+ (claude-manager-now) secs)))
+
+(defun claude-manager-host-eat-test--new-timers (snapshot)
+  "Timers of `timer-list' not in SNAPSHOT, without the undo boundary of Emacs.
+Emacs adds that one when the sentinel of eat writes in the buffer; it is not a
+timer of the terminal."
+  (cl-remove 'undo-auto--boundary-timer
+             (cl-set-difference timer-list snapshot)
+             :key #'timer--function))
+
+(defun claude-manager-host-eat-test--soon (snapshot)
+  "Those of `--new-timers' since SNAPSHOT due within 60 seconds."
+  (cl-remove-if-not
+   (lambda (timer) (< (float-time (time-subtract (timer--time timer) nil)) 60))
+   (claude-manager-host-eat-test--new-timers snapshot)))
+
+(defun claude-manager-host-eat-test--fire-pending (snapshot)
+  "Run now the timers added since SNAPSHOT that are due within 60 seconds."
+  (mapc #'timer-event-handler (claude-manager-host-eat-test--soon snapshot)))
+
+(defun claude-manager-host-eat-test--idle-read (buf text &optional marker)
+  "Read TEXT in BUF and require that it is not drawn yet (the idle control).
+MARKER is the text to look for when TEXT holds escape sequences."
+  (claude-manager-host-eat-test--read buf text)
+  (let ((shown (or marker text)))
+    (ert-info ((format "idle control: %S must not be drawn yet" shown))
+      (should-not (claude-manager-host-eat-test--drawn-p buf shown)))))
+
+(defun claude-manager-host-eat-test--recorder-buffer ()
+  "Start a session on the key recorder and return its buffer."
+  (claude-manager-host-buffer
+   (cadr (claude-manager-host-eat-test--start-recorder))))
+
+(defun claude-manager-host-eat-test--record-inputs (buf)
+  "Record what the terminal of BUF sends to its program from now on.
+Return a function giving what was sent since its last call, oldest first."
+  (let ((sent nil))
+    (with-current-buffer buf
+      (let ((send (eat-term-parameter eat-terminal 'input-function)))
+        (setf (eat-term-parameter eat-terminal 'input-function)
+              (lambda (terminal input)
+                (push input sent)
+                (funcall send terminal input)))))
+    (lambda () (prog1 (nreverse sent) (setq sent nil)))))
+
+(defconst claude-manager-host-eat-test--padding
+  (apply #'concat (make-list 20 "\e[0m"))
+  "Output that draws nothing, longer than any terminal query.")
+
+(defun claude-manager-host-eat-test--clear (buf)
+  "Erase the terminal of BUF and its scrollback, and make the session idle."
+  (let ((claude-manager-idle-output-interval nil))
+    (claude-manager-host-eat-test--read
+     buf (concat claude-manager-host-eat-test--padding "\ec\e[3J")))
+  (claude-manager-host-eat-test--later 2))
+
+(defun claude-manager-host-eat-test--send-events (buf &rest events)
+  "Hand EVENTS to the key lookup with BUF shown and selected."
+  (save-window-excursion
+    (switch-to-buffer buf)
+    (dolist (event events)
+      (execute-kbd-macro
+       (vector (list event (list (selected-window) (point) '(0 . 0) 0)))))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-idle-output-waits-for-one-timer-whether-the-buffer-is-shown-or-not
+    "batch-idle T1: idle output is not drawn; one timer draws it and leaves nothing pending."
+  (dolist (shown '(nil t))
+    (let ((buf (claude-manager-host-eat-test--start-silent)))
+      (save-window-excursion
+        (when shown (switch-to-buffer buf))
+        (ert-info ((format "buffer shown: %S" shown))
+          (should (eq shown (and (get-buffer-window buf t) t)))
+          (let ((snapshot (copy-sequence timer-list)))
+            (claude-manager-host-eat-test--idle-read buf "HELLO")
+            (should (= 1 (length (claude-manager-host-eat-test--soon snapshot))))
+            (claude-manager-host-eat-test--fire-pending snapshot)
+            (should (claude-manager-host-eat-test--drawn-p buf "HELLO"))
+            (should-not (claude-manager-host-eat-test--soon snapshot))))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-idle-output-waits-two-tenths-of-a-second-by-default
+    "batch-idle T2: the option is a custom variable of default 0.2, and that is what idle output waits."
+  (should (boundp 'claude-manager-idle-output-interval))
+  (should (custom-variable-p 'claude-manager-idle-output-interval))
+  (should (equal 0.2 (default-value 'claude-manager-idle-output-interval)))
+  (claude-manager-test-with-clock 1000.0
+    (let ((buf (claude-manager-host-eat-test--start-silent))
+          (snapshot (copy-sequence timer-list))
+          (before (float-time)))
+      (claude-manager-host-eat-test--read buf "HELLO")
+      (let ((after (float-time))
+            (pending (claude-manager-host-eat-test--soon snapshot)))
+        (should-not (claude-manager-host-eat-test--drawn-p buf "HELLO"))
+        (should (= 1 (length pending)))
+        (let ((due (float-time (timer--time (car pending)))))
+          (should (<= (+ before 0.2 -0.001) due (+ after 0.2 0.001))))))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-idle-reads-within-one-interval-do-not-postpone-the-drawing
+    "batch-idle T3: later reads keep the timer of the first; it draws them all, in order, in one update."
+  (let ((buf (claude-manager-host-eat-test--start-silent))
+        (updates 0))
+    (with-current-buffer buf
+      (add-hook 'eat-update-hook (lambda () (setq updates (1+ updates))) nil t))
+    (let ((snapshot (copy-sequence timer-list)))
+      (claude-manager-host-eat-test--idle-read buf "F1")
+      (let ((first (float-time)))
+        (sleep-for 0.05)
+        (claude-manager-host-eat-test--read buf "F2")
+        (sleep-for 0.05)
+        (claude-manager-host-eat-test--read buf "F3")
+        (let ((pending (claude-manager-host-eat-test--soon snapshot)))
+          (should (= 1 (length pending)))
+          (should (<= (float-time (timer--time (car pending)))
+                      (+ first 30 0.001)))
+          (should (= 0 updates))
+          (claude-manager-host-eat-test--fire-pending snapshot)
+          (should (claude-manager-host-eat-test--drawn-p buf "F1F2F3"))
+          (should (= 1 updates)))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-an-animated-indicator-is-drawn-about-once-per-interval
+    "batch-idle T4: 20 frames 50 ms apart give at most one update per 0.2 s, and the last one shows."
+  (let* ((start (float-time))
+         (h (claude-manager-host-eat-test--start
+             (claude-manager-host-eat-create :program "sh") "id"
+             (claude-manager-host-contract--workdir)
+             (list "-c" (concat "i=1; while [ $i -le 20 ]; do"
+                                " printf '\\rframe-%02d' $i; sleep 0.05;"
+                                " i=$((i+1)); done; exec sleep 60"))))
+         (buf (claude-manager-host-buffer h))
+         (updates 0))
+    (with-current-buffer buf
+      (add-hook 'eat-update-hook (lambda () (setq updates (1+ updates))) nil t))
+    (should (claude-manager-test-wait-until
+             (lambda () (claude-manager-host-eat-test--drawn-p buf "frame-20"))
+             15))
+    (let ((bound (+ (/ (- (float-time) start) 0.2) 2)))
+      (should (<= updates bound)))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-a-key-makes-the-echo-and-the-pending-output-show-at-once
+    "batch-idle T5: after a, C-g or S-RET, the next read draws what was pending and then itself."
+  (let ((buf (claude-manager-host-eat-test--recorder-buffer)))
+    (dolist (key '("a" "C-g" "S-<return>"))
+      (ert-info ((format "key: %s" key))
+        (claude-manager-host-eat-test--clear buf)
+        (let ((snapshot (copy-sequence timer-list)))
+          (claude-manager-host-eat-test--idle-read buf "PEND")
+          (claude-manager-host-eat-test--send-keys buf key)
+          (claude-manager-host-eat-test--read buf "ECHO")
+          (should (claude-manager-host-eat-test--drawn-p buf "PENDECHO"))
+          (should-not (claude-manager-host-eat-test--soon snapshot)))))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-a-paste-or-a-click-makes-the-answer-show-at-once
+    "batch-idle T6: after C-y, a mouse button or the wheel, the next read is drawn with what was pending."
+  (let* ((buf (claude-manager-host-eat-test--recorder-buffer))
+         (sent (claude-manager-host-eat-test--record-inputs buf))
+         (kill-ring nil)
+         (kill-ring-yank-pointer nil)
+         (interprogram-cut-function nil)
+         (interprogram-paste-function nil))
+    (kill-new "PASTED")
+    (dolist (input '(paste down-mouse-1 mouse-1 wheel-up))
+      (ert-info ((format "input: %s" input))
+        (claude-manager-host-eat-test--clear buf)
+        ;; The program asks for mouse reports, in SGR encoding.
+        (let ((claude-manager-idle-output-interval nil))
+          (claude-manager-host-eat-test--read buf "\e[?1000h\e[?1006h"))
+        (let ((snapshot (copy-sequence timer-list)))
+          (claude-manager-host-eat-test--idle-read buf "PEND")
+          (funcall sent)
+          (if (eq input 'paste)
+              (claude-manager-host-eat-test--send-keys buf "C-y")
+            (claude-manager-host-eat-test--send-events buf input))
+          ;; Premise: the event did reach the program.
+          (should (funcall sent))
+          (claude-manager-host-eat-test--read buf "ECHO")
+          (should (claude-manager-host-eat-test--drawn-p buf "PENDECHO"))
+          (should-not (claude-manager-host-eat-test--soon snapshot)))))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-an-echo-read-while-the-key-is-still-being-sent-shows-at-once
+    "batch-idle T7: eat reads output inside the send; an echo read there is drawn."
+  (let ((buf (claude-manager-host-eat-test--recorder-buffer))
+        (echoed nil))
+    (claude-manager-host-eat-test--idle-read buf "PEND")
+    (cl-letf (((symbol-function 'eat--send-string)
+               (lambda (_process _string)
+                 (setq echoed t)
+                 (claude-manager-host-eat-test--read buf "ECHO"))))
+      (claude-manager-host-eat-test--send-keys buf "a"))
+    (should echoed)
+    (should (claude-manager-host-eat-test--drawn-p buf "PENDECHO"))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-output-is-grouped-again-a-second-after-the-last-input
+    "batch-idle T8: output is drawn at once up to a second after the last input, and grouped later."
+  (let ((buf (claude-manager-host-eat-test--recorder-buffer)))
+    (claude-manager-host-eat-test--idle-read buf "IDLE")
+    (claude-manager-host-eat-test--send-keys buf "a")
+    (claude-manager-test-set-clock 1000.99)
+    (claude-manager-host-eat-test--read buf "SOON")
+    (should (claude-manager-host-eat-test--drawn-p buf "SOON"))
+    (claude-manager-test-set-clock 1001.01)
+    (claude-manager-host-eat-test--idle-read buf "LATE")
+    (claude-manager-host-eat-test--send-keys buf "a")
+    (claude-manager-test-set-clock 1001.9)
+    (claude-manager-host-eat-test--read buf "AGAIN")
+    (should (claude-manager-host-eat-test--drawn-p buf "LATEAGAIN"))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-typing-in-one-session-leaves-another-one-grouped
+    "batch-idle T9: a key in one session draws its output at once, not that of another."
+  (let ((a (claude-manager-host-eat-test--recorder-buffer))
+        (b (claude-manager-host-eat-test--recorder-buffer)))
+    (claude-manager-host-eat-test--idle-read a "IDLE-A")
+    (claude-manager-host-eat-test--send-keys a "a")
+    (claude-manager-host-eat-test--read a "ECHO-A")
+    (should (claude-manager-host-eat-test--drawn-p a "ECHO-A"))
+    (claude-manager-host-eat-test--idle-read b "OUT-B")))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-changing-the-option-applies-to-a-session-already-open
+    "batch-idle T10: nil or 0 draw the next read at once, pending output first; a number groups again."
+  (let ((buf (claude-manager-host-eat-test--start-silent)))
+    (claude-manager-host-eat-test--idle-read buf "P1")
+    (setq claude-manager-idle-output-interval nil)
+    (claude-manager-host-eat-test--read buf "P2")
+    (should (claude-manager-host-eat-test--drawn-p buf "P1P2"))
+    (setq claude-manager-idle-output-interval 30)
+    (claude-manager-host-eat-test--idle-read buf "P3")
+    (setq claude-manager-idle-output-interval 0)
+    (claude-manager-host-eat-test--read buf "P4")
+    (should (claude-manager-host-eat-test--drawn-p buf "P1P2P3P4"))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-grouping-leaves-other-terminals-and-the-global-latencies-alone
+    "batch-idle T11: idle, input and query reads change no global latency, nor a plain eat buffer."
+  (let* ((options '(eat-minimum-latency eat-maximum-latency))
+         (toplevel (mapcar #'default-toplevel-value options)))
+    (let ((eat-minimum-latency 5)
+          (eat-maximum-latency 10)
+          (session (claude-manager-host-eat-test--recorder-buffer))
+          (plain (generate-new-buffer "*cm-test-plain-eat-idle*")))
+      (let ((sent (claude-manager-host-eat-test--record-inputs session)))
+        (claude-manager-host-eat-test--idle-read session "IDLE")
+        (claude-manager-host-eat-test--send-keys session "a")
+        (claude-manager-host-eat-test--read session "ECHO")
+        (should (claude-manager-host-eat-test--drawn-p session "ECHO"))
+        (claude-manager-host-eat-test--later 2)
+        (funcall sent)
+        (claude-manager-host-eat-test--read session "\e[5n")
+        (should (equal '("\e[0n") (funcall sent))))
+      (should (equal '(5 10) (mapcar #'default-value options)))
+      (should (equal toplevel (mapcar #'default-toplevel-value options)))
+      (with-current-buffer plain
+        (eat-mode)
+        (eat-exec plain "plain" "sleep" nil '("30")))
+      (let ((snapshot (copy-sequence timer-list)))
+        (claude-manager-host-eat-test--read plain "HELLO")
+        (should-not (claude-manager-host-eat-test--drawn-p plain "HELLO"))
+        (let ((new (claude-manager-host-eat-test--timers-since snapshot)))
+          (should (= 1 (length new)))
+          (should (< 4 (car new) 5.1))))
+      (with-current-buffer plain
+        (should (eq #'eat--send-input
+                    (eat-term-parameter eat-terminal 'input-function)))))))
+
+;;; Terminal queries of an idle session
+
+(defconst claude-manager-host-eat-test--queries
+  (append
+   '(("\e[5n" . "\\`\e\\[0n\\'")
+     ("\e[6n" . "\\`\e\\[[0-9]+;[0-9]+R\\'")
+     ("\e[c" . "\\`\e\\[\\?12;4c\\'")
+     ("\e[0c" . "\\`\e\\[\\?12;4c\\'")
+     ("\e[>c" . "\\`\e\\[>0;0;0c\\'")
+     ("\e[>0c" . "\\`\e\\[>0;0;0c\\'")
+     ("\e[?1;1;0S" . "\\`\e\\[\\?1;")
+     ("\e[?2;1;0S" . "\\`\e\\[\\?2;"))
+   (cl-loop for (body . prefix) in '(("10;?" . "\\`\e\\]10;")
+                                     ("11;?" . "\\`\e\\]11;")
+                                     ("52;c;?" . "\\`\e\\]52;")
+                                     ("52;;?" . "\\`\e\\]52;"))
+            append (list (cons (concat "\e]" body "\a") prefix)
+                         (cons (concat "\e]" body "\e\\") prefix))))
+  "Every kind of query eat 0.9.4 answers, with a regexp its reply matches.")
+
+(defun claude-manager-host-eat-test--reference-reply (buf sent before query)
+  "Return what BUF sends for QUERY, read after BEFORE with grouping off.
+SENT is the function of `--record-inputs'."
+  (claude-manager-host-eat-test--clear buf)
+  (funcall sent)
+  (let ((claude-manager-idle-output-interval nil))
+    (claude-manager-host-eat-test--read buf (concat before query)))
+  (prog1 (funcall sent)
+    (claude-manager-host-eat-test--later 2)))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-a-terminal-query-is-answered-when-read-even-when-idle
+    "batch-idle T12: each query is answered once during its read, and the pending output is drawn."
+  (let* ((buf (claude-manager-host-eat-test--recorder-buffer))
+         (sent (claude-manager-host-eat-test--record-inputs buf)))
+    (pcase-dolist (`(,query . ,reply) claude-manager-host-eat-test--queries)
+      (ert-info ((format "query: %S" query))
+        (let ((expected (claude-manager-host-eat-test--reference-reply
+                         buf sent "abc" query)))
+          (should (= 1 (length expected)))
+          (should (string-match-p reply (car expected)))
+          (claude-manager-host-eat-test--clear buf)
+          (claude-manager-host-eat-test--idle-read buf "abc")
+          (funcall sent)
+          (claude-manager-host-eat-test--read buf (concat query "xyz"))
+          (should (equal expected (funcall sent)))
+          (should (claude-manager-host-eat-test--drawn-p buf "abc")))))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-a-query-split-in-two-reads-is-answered-with-the-second
+    "batch-idle T13: split at any point, each query is answered once, no later than its last read."
+  (let* ((buf (claude-manager-host-eat-test--recorder-buffer))
+         (sent (claude-manager-host-eat-test--record-inputs buf))
+         ;; Longer than any query: a tail must come from the end of the read.
+         (before (concat claude-manager-host-eat-test--padding "abc")))
+    (pcase-dolist (`(,query . ,reply) claude-manager-host-eat-test--queries)
+      (let ((expected (claude-manager-host-eat-test--reference-reply
+                       buf sent (concat "k" before) query)))
+        (ert-info ((format "query: %S" query))
+          (should (= 1 (length expected)))
+          (should (string-match-p reply (car expected))))
+        (cl-loop
+         for i from 1 below (length query) do
+         (ert-info ((format "query %S split at %d" query i))
+           (claude-manager-host-eat-test--clear buf)
+           (claude-manager-host-eat-test--idle-read buf "k")
+           (funcall sent)
+           (claude-manager-host-eat-test--read
+            buf (concat before (substring query 0 i)))
+           (claude-manager-host-eat-test--read buf (substring query i))
+           (should (equal expected (funcall sent)))))))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-a-query-next-to-a-held-escape-is-answered-and-no-text-is-lost
+    "batch-idle T14: a query after an escape sequence held from the previous read is answered once."
+  (let* ((buf (claude-manager-host-eat-test--recorder-buffer))
+         (sent (claude-manager-host-eat-test--record-inputs buf)))
+    (pcase-dolist (`(,reads ,reply ,text)
+                   '((("abc\e" "7\e[6n") "\e[1;5R" "kabc")
+                     (("x\e[3" "1m\e[6n") "\e[1;3R" "kx")
+                     (("\e[6n\e" "[31mZ") "\e[1;2R" "kZ")))
+      (ert-info ((format "reads: %S" reads))
+        (claude-manager-host-eat-test--clear buf)
+        (let ((snapshot (copy-sequence timer-list)))
+          (claude-manager-host-eat-test--idle-read buf "k")
+          (funcall sent)
+          (dolist (chunk reads)
+            (claude-manager-host-eat-test--read buf chunk))
+          (should (equal (list reply) (funcall sent)))
+          (claude-manager-host-eat-test--fire-pending snapshot)
+          (should (equal text (string-trim-right
+                               (claude-manager-host-eat-test--buffer-text
+                                buf)))))))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-a-query-read-a-character-at-a-time-is-answered-with-the-last
+    "batch-idle T15: a query read one character at a time is answered once, at the last one."
+  (let* ((buf (claude-manager-host-eat-test--recorder-buffer))
+         (sent (claude-manager-host-eat-test--record-inputs buf)))
+    (dolist (query '("\e[6n" "\e]11;?\e\\" "\e]52;c;?\a"))
+      (ert-info ((format "query: %S" query))
+        (claude-manager-host-eat-test--clear buf)
+        (claude-manager-host-eat-test--idle-read buf "k")
+        (funcall sent)
+        (mapc (lambda (char)
+                (claude-manager-host-eat-test--read buf (string char)))
+              (substring query 0 -1))
+        (should-not (funcall sent))
+        (claude-manager-host-eat-test--read buf (substring query -1))
+        (should (= 1 (length (funcall sent))))))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-the-position-reported-counts-the-pending-output
+    "batch-idle T16: the cursor position answered is the one after the output not yet drawn."
+  (let* ((buf (claude-manager-host-eat-test--recorder-buffer))
+         (sent (claude-manager-host-eat-test--record-inputs buf)))
+    (claude-manager-host-eat-test--clear buf)
+    (claude-manager-host-eat-test--read buf "\e[3;5Hhey")
+    (ert-info ("idle control: \"hey\" must not be drawn yet")
+      (should-not (claude-manager-host-eat-test--drawn-p buf "hey")))
+    (should-not (funcall sent))
+    (claude-manager-host-eat-test--read buf "\e[6n")
+    (should (equal '("\e[3;8R") (funcall sent)))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-ordinary-output-is-not-taken-for-a-query
+    "batch-idle T17: colours, moves, modes, scrolls and titles stay pending like any output."
+  (let ((buf (claude-manager-host-eat-test--start-silent)))
+    (pcase-dolist (`(,marker ,output)
+                   '(("mark-a" "\e[31m\e[2;3Hcan Scan\e[0m\e[5Cnone S c n")
+                     ("mark-b" "\e[?2026h")
+                     ("mark-c" "\e[2S")
+                     ("mark-d" "\e[?25l")
+                     ("mark-e" "\e]0;Scan in Sync\a")))
+      (ert-info ((format "output: %S" output))
+        (let ((snapshot (copy-sequence timer-list)))
+          (claude-manager-host-eat-test--idle-read buf (concat output marker)
+                                               marker)
+          (claude-manager-host-eat-test--fire-pending snapshot)
+          (should (claude-manager-host-eat-test--drawn-p buf marker)))))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-an-answered-query-counts-as-input-for-a-second-only
+    "batch-idle T18: 2 s after a reply output is grouped again; 0.5 s after one it is not."
+  (let* ((buf (claude-manager-host-eat-test--recorder-buffer))
+         (sent (claude-manager-host-eat-test--record-inputs buf)))
+    (claude-manager-host-eat-test--idle-read buf "IDLE")
+    (claude-manager-host-eat-test--read buf "\e[5n")
+    (should (equal '("\e[0n") (funcall sent)))
+    (claude-manager-host-eat-test--later 2)
+    ;; The read right after the query: nothing of the query may match again.
+    (claude-manager-host-eat-test--idle-read buf "LATER")
+    (claude-manager-host-eat-test--read buf "\e[5n")
+    (should (equal '("\e[0n") (funcall sent)))
+    (claude-manager-host-eat-test--later 0.5)
+    (claude-manager-host-eat-test--read buf "SOON")
+    (should (claude-manager-host-eat-test--drawn-p buf "SOON"))))
+
+;;; The same result with and without grouping
+
+(defun claude-manager-host-eat-test--pick (list)
+  "Return a random element of LIST."
+  (nth (random (length list)) list))
+
+(defun claude-manager-host-eat-test--random-output (round)
+  "Return about 60 lines of terminal output for ROUND, with no terminal query."
+  (mapconcat
+   (lambda (line)
+     (concat
+      (mapconcat
+       (lambda (_)
+         (claude-manager-host-eat-test--pick
+          (list "word " "can Scan " "ñandú " "日本語 " "✳ " "x" "\t"
+                (format "\e[3%dm" (random 8))
+                (format "\e[1;4%dm" (random 8))
+                "\e[0m" "\e[K" "\e[2C" "\e[3D" "\e[A"
+                (format "\e[%dG" (1+ (random 40)))
+                (format "\e[%dH" (1+ (random 24)))
+                (format "\e[%df" (1+ (random 24)))
+                (format "\e[%d;%dH" (1+ (random 24)) (1+ (random 60)))
+                (format "\e]0;title %d.%d ✳\a" round line))))
+       (number-sequence 1 (1+ (random 6))) "")
+      "\r\n"))
+   (number-sequence 1 60) ""))
+
+(defun claude-manager-host-eat-test--cut (text)
+  "Cut TEXT at random points; return the list of chunks."
+  (let ((start 0)
+        (chunks nil))
+    (while (< start (length text))
+      (let ((end (min (length text) (+ start 1 (random 60)))))
+        (push (substring text start end) chunks)
+        (setq start end)))
+    (nreverse chunks)))
+
+(defun claude-manager-host-eat-test--cells (buf)
+  "Return the text of BUF as a list of (CHAR . FACE)."
+  (with-current-buffer buf
+    (cl-loop for pos from (point-min) below (point-max)
+             collect (cons (char-after pos) (get-text-property pos 'face)))))
+
+(defun claude-manager-host-eat-test--cursor-offset (buf)
+  "Return where the cursor of the terminal of BUF is, from the start of BUF."
+  (with-current-buffer buf
+    (- (eat-term-display-cursor eat-terminal) (point-min))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-grouped-output-ends-up-the-same-as-ungrouped
+    "batch-idle T19: random chunks leave the same text, faces, titles and cursor in a grouped session."
+  (let* ((seed "batch-idle-T19")
+         (ha (claude-manager-host-eat-test--start
+              (claude-manager-host-eat-test--make) "a"
+              (claude-manager-host-contract--workdir) nil))
+         (a (claude-manager-host-buffer ha))
+         (titles-a (claude-manager-host-eat-test--titles-of ha))
+         (hb (cadr (claude-manager-host-eat-test--start-recorder)))
+         (b (claude-manager-host-buffer hb))
+         (titles-b (claude-manager-host-eat-test--titles-of hb))
+         (seen-a 0)
+         (seen-b 0)
+         (updates 0))
+    (should (claude-manager-host-eat-test--rec-file ha "args"))
+    (with-current-buffer b
+      (add-hook 'eat-update-hook (lambda () (setq updates (1+ updates))) nil t))
+    (random seed)
+    (unwind-protect
+        (dotimes (round 15)
+          (ert-info ((format "seed: %S, round: %d" seed round))
+            (claude-manager-host-eat-test--clear a)
+            (claude-manager-host-eat-test--clear b)
+            (let ((snapshot (copy-sequence timer-list))
+                  (waited 0))
+              (dolist (chunk (claude-manager-host-eat-test--cut
+                              (claude-manager-host-eat-test--random-output
+                               round)))
+                (pcase (random 4)
+                  (1 (claude-manager-host-eat-test--fire-pending snapshot))
+                  (2 (with-current-buffer b
+                       (eat-term-send-string eat-terminal "a")))
+                  (3 (claude-manager-host-eat-test--later 2)))
+                (let ((claude-manager-idle-output-interval nil))
+                  (claude-manager-host-eat-test--read a chunk))
+                (let ((before updates))
+                  (claude-manager-host-eat-test--read b chunk)
+                  (when (= before updates)
+                    (setq waited (1+ waited)))))
+              (claude-manager-host-eat-test--fire-pending snapshot)
+              (should (> waited 0)))
+            (should (equal (claude-manager-host-eat-test--cells a)
+                           (claude-manager-host-eat-test--cells b)))
+            (should (= (claude-manager-host-eat-test--cursor-offset a)
+                       (claude-manager-host-eat-test--cursor-offset b)))
+            (let ((new-a (nthcdr seen-a (funcall titles-a)))
+                  (new-b (nthcdr seen-b (funcall titles-b))))
+              (should new-a)
+              (should (equal new-a new-b))
+              (setq seen-a (+ seen-a (length new-a))
+                    seen-b (+ seen-b (length new-b))))))
+      (random t))))
+
+;;; Ending with grouping on
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-output-pending-when-the-process-ends-is-in-the-buffer
+    "batch-idle T20: what the program writes just before exiting is drawn before the exit line."
+  (let* ((h (claude-manager-host-eat-test--start
+             (claude-manager-host-eat-create :program "sh") "id"
+             (claude-manager-host-contract--workdir)
+             ;; The two bytes of "ñ" arrive in separate reads.
+             (list "-c" (concat "sleep 0.1; printf '\\033]0;bye\\007';"
+                                " printf 'n\\303'; sleep 0.1; printf '\\261';"
+                                " sleep 0.1; printf 'LAST'"))))
+         (buf (claude-manager-host-buffer h))
+         (titles (claude-manager-host-eat-test--titles-of h))
+         (seen nil))
+    (claude-manager-host-on-exit
+     h (lambda (_)
+         (setq seen (list (claude-manager-host-eat-test--buffer-text buf)
+                          (funcall titles)))))
+    (should (claude-manager-test-wait-until (lambda () seen) 15))
+    (pcase-let ((`(,text ,got) seen))
+      (should (string-match-p "nñLAST[ \n]*\nProcess " text))
+      (should (equal '("bye") got)))))
+
+(defun claude-manager-host-eat-test--exit-flag (handle)
+  "Return a function telling whether the on-exit functions of HANDLE ran."
+  (let ((exited nil))
+    (claude-manager-host-on-exit handle (lambda (_) (setq exited t)))
+    (lambda () exited)))
+
+(defun claude-manager-host-eat-test--leftovers (output end)
+  "Start a session, give it OUTPUT, end it with END; describe what is left.
+OUTPUT is `pending' or `drawn'.  END is a function of the handle and the
+buffer.  Return (WAS-PENDING TIMERS), TIMERS counting every timer left."
+  (let* ((snapshot (copy-sequence timer-list))
+         (h (claude-manager-host-eat-test--start
+             (claude-manager-host-eat-test--make) "id"
+             (claude-manager-host-contract--workdir) nil))
+         (buf (claude-manager-host-buffer h))
+         (exited (claude-manager-host-eat-test--exit-flag h)))
+    (should (claude-manager-host-eat-test--rec-file h "args"))
+    (claude-manager-host-eat-test--read buf "HELLO")
+    (when (eq output 'drawn)
+      (claude-manager-host-eat-test--fire-pending snapshot))
+    (let ((was-pending (not (claude-manager-host-eat-test--drawn-p buf "HELLO"))))
+      (funcall end h buf)
+      (should (claude-manager-test-wait-until exited))
+      (list was-pending
+            (length (claude-manager-host-eat-test--new-timers snapshot))))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-an-ended-session-leaves-no-terminal-timer
+    "batch-idle T21: after the program exits or host-kill, pending or drawn, no timer is left."
+  (let* ((exit (lambda (h _buf)
+                 (claude-manager-host-contract-finish
+                  (claude-manager-host-eat-test--make) h 0)))
+         (kill (lambda (h _buf) (claude-manager-host-kill h)))
+         (got (cl-loop
+               for (name end) in (list (list 'exit exit) (list 'host-kill kill))
+               append (cl-loop
+                       for output in '(pending drawn)
+                       collect (cons (list name output)
+                                     (claude-manager-host-eat-test--leftovers
+                                      output end))))))
+    (should (equal '(((exit pending) t 0)
+                     ((exit drawn) nil 0)
+                     ((host-kill pending) t 0)
+                     ((host-kill drawn) nil 0))
+                   got))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-killing-the-buffer-leaves-no-terminal-timer
+    "batch-idle T22: after kill-buffer, with output pending or drawn, no timer is left."
+  (let ((got (cl-loop for output in '(pending drawn)
+                      collect (cons output
+                                    (claude-manager-host-eat-test--leftovers
+                                     output
+                                     (lambda (_h buf) (kill-buffer buf)))))))
+    (should (equal '((pending t 0) (drawn nil 0)) got))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-a-stopped-process-keeps-its-pending-output
+    "batch-idle T23: a stop signal does not cancel the drawing of the pending output."
+  (let* ((buf (claude-manager-host-eat-test--start-silent))
+         (proc (get-buffer-process buf))
+         (events nil)
+         (snapshot (copy-sequence timer-list)))
+    (add-function :after (process-sentinel proc)
+                  (lambda (_process event) (push event events)))
+    (claude-manager-host-eat-test--idle-read buf "HELLO")
+    (unwind-protect
+        (progn
+          (signal-process proc 'SIGSTOP)
+          ;; The sentinel has run for the stop, not only the status changed.
+          (should (claude-manager-test-wait-until
+                   (lambda () (and events (eq 'stop (process-status proc))))))
+          (should (= 1 (length (claude-manager-host-eat-test--soon snapshot))))
+          (claude-manager-host-eat-test--fire-pending snapshot)
+          (should (claude-manager-host-eat-test--drawn-p buf "HELLO")))
+      (signal-process proc 'SIGCONT))))
+
+(defun claude-manager-host-eat-test--sentinel-errors (buf)
+  "Catch the errors of the process sentinel of BUF from now on.
+Return a function giving those caught.  Uncaught, one would end a batch Emacs."
+  (let ((errors nil))
+    (add-function :around (process-sentinel (get-buffer-process buf))
+                  (lambda (sentinel &rest args)
+                    (condition-case err
+                        (apply sentinel args)
+                      (error (push err errors)))))
+    (lambda () errors)))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-ending-a-session-with-odd-eat-internals-signals-nothing
+    "batch-idle T24: no error ending a session that never printed, or without eat's timer variables."
+  ;; Exits by itself, having printed nothing.
+  (let* ((h (claude-manager-host-eat-test--start
+             (claude-manager-host-eat-test--make) "id"
+             (claude-manager-host-contract--workdir) nil))
+         (buf (claude-manager-host-buffer h))
+         (errors (claude-manager-host-eat-test--sentinel-errors buf))
+         (exited (claude-manager-host-eat-test--exit-flag h)))
+    (should (claude-manager-host-eat-test--rec-file h "args"))
+    (claude-manager-host-contract-finish
+     (claude-manager-host-eat-test--make) h 0)
+    (claude-manager-test-wait-until
+     (lambda () (or (funcall exited) (funcall errors))))
+    (should-not (funcall errors))
+    (should (funcall exited))
+    (should (claude-manager-host-eat-test--drawn-p buf "\nProcess "))
+    (kill-buffer buf))
+  ;; Killed with the variables as they are, unbound, or holding no timer.
+  ;; `kill-buffer' is called directly: `host-kill' would hide an error.
+  (dolist (odd '(nil unbound symbol))
+    (ert-info ((format "timer variables: %s" (or odd "untouched")))
+      (let* ((h (claude-manager-host-eat-test--start
+                 (claude-manager-host-eat-test--make) "id"
+                 (claude-manager-host-contract--workdir) nil))
+             (buf (claude-manager-host-buffer h))
+             (errors (claude-manager-host-eat-test--sentinel-errors buf))
+             (exited (claude-manager-host-eat-test--exit-flag h)))
+        (should (claude-manager-host-eat-test--rec-file h "args"))
+        (with-current-buffer buf
+          (dolist (variable '(eat--process-output-queue-timer
+                              eat--shell-prompt-annotation-correction-timer))
+            (pcase odd
+              ('unbound (makunbound variable))
+              ('symbol (set variable 'not-a-timer)))))
+        (kill-buffer buf)
+        (should-not (buffer-live-p buf))
+        (claude-manager-test-wait-until
+         (lambda () (or (funcall exited) (funcall errors))))
+        (should-not (funcall errors))
+        (should (funcall exited))))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-a-late-read-for-a-killed-buffer-signals-nothing
+    "batch-idle T25: the process filter, called after the buffer is gone, does nothing wrong."
+  (let* ((buf (claude-manager-host-eat-test--start-silent))
+         (proc (get-buffer-process buf))
+         (filter (process-filter proc)))
+    (kill-buffer buf)
+    (funcall filter proc "late")
+    (should-not (buffer-live-p buf))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-session-ended-at-once-leaves-no-resize-timer
+    "batch-idle T26: ended or killed right after the start, a session leaves no resync scheduled."
+  (let ((got
+         (cl-loop
+          for end in '(exit host-kill kill-buffer)
+          collect
+          (claude-manager-test-with-clock 1000.0
+            (let* ((process-environment
+                    (if (eq end 'exit)
+                        (cons "CM_STUB_IMMEDIATE=0" process-environment)
+                      process-environment))
+                   (h (claude-manager-host-eat-test--start
+                       (claude-manager-host-eat-test--make) "id"
+                       (claude-manager-host-contract--workdir) nil))
+                   (buf (claude-manager-host-buffer h))
+                   (exited (claude-manager-host-eat-test--exit-flag h)))
+              (pcase end
+                ('host-kill
+                 (should (claude-manager-test-fake-timers))
+                 (claude-manager-host-kill h))
+                ('kill-buffer
+                 (should (claude-manager-test-fake-timers))
+                 (kill-buffer buf)))
+              (should (claude-manager-test-wait-until exited))
+              (list end (length (claude-manager-test-fake-timers))))))))
+    (should (equal '((exit 0) (host-kill 0) (kill-buffer 0)) got))))
 
 (provide 'claude-manager-host-eat-test)
 ;;; claude-manager-host-eat-test.el ends here

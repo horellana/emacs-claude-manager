@@ -59,6 +59,7 @@ Las variables internas se leen solo si existen y contienen un temporizador, para
 
 - [El texto de Claude avanza a saltos de 0,2 s mientras el usuario solo mira] → La opción permite acortar el intervalo o quitarlo. Se juzga en la prueba manual.
 - [Si cambia el tamaño de la ventana con salida pendiente, eat redimensiona antes de procesarla] → Ya pasa con las latencias normales de eat, con menos margen. Claude Code redibuja al cambiar el tamaño. Se comprueba en la prueba manual.
+- [Si un eat futuro contesta una consulta que no reconocemos, y el proceso termina con ella pendiente, eat intenta contestar a un proceso muerto y su sentinel falla, así que la sesión no se marcaría como terminada] → Con eat 0.9.4 no ocurre, porque se reconocen todas las que contesta. Al actualizar eat hay que revisar la lista.
 - [Las mediciones usan un programa falso, no Claude Code] → La prueba manual incluye una sesión real. El ahorro medido no se extrapola.
 - [El ruido entre rondas llega a 9 puntos] → Se compara alternando y con mínimo y máximo.
 
