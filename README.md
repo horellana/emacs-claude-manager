@@ -405,8 +405,10 @@ La bifurcación que `/fork` deja corriendo en segundo plano no cambia la fila: n
 su estado, ni su título, ni la conversación que retoma `R`, que sigue siendo la
 original. Tampoco si la abres dentro de esa terminal desde la vista de agentes.
 Lo mismo vale para un agente lanzado desde la vista de agentes (`←`): no cambia
-la fila, tampoco si lo abres dentro de su terminal, porque la fila representa la
-sesión con la que se creó.
+el estado ni la conversación, tampoco si lo abres dentro de su terminal, porque
+la fila representa la sesión con la que se creó. El nombre automático sí sigue a
+la terminal: mientras tengas abierta la vista de agentes, o un agente en ella, la
+fila puede mostrar su título. Al volver a la sesión se recupera.
 Un `/clear` o volver de la vista de agentes (`←`) a la misma sesión sí
 actualizan la conversación guardada.
 
