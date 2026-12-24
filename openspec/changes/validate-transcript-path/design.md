@@ -19,6 +19,7 @@
    - Rejected: requiring the file name to be the `session_id`. It is an internal detail of Claude Code, and if it changed titles would silently stop updating.
 2. **An unusable path is dropped, not the event.** The state is the important part; the title is best effort. Discarding the event would freeze the row if Claude Code changed the file name.
 3. **Read with `file-name-handler-alist` bound to nil, and only if `file-regular-p`.** Without handlers a `/ssh:` name is just a local file that does not exist, and the same goes for any other special name (archives, compression). It goes in the reader, not in the decoder, because the file system must be checked just before opening, and so that every caller is covered.
+   - The size is taken from the target of a symbolic link. Today it is that of the link itself, so only its first few bytes are read and the title is lost.
    - Rejected: discarding names with `file-remote-p`, which does not cover the other handlers.
 
 ## Risks / Trade-offs
