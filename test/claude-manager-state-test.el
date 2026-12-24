@@ -188,6 +188,22 @@
             ("SubagentStop" ,(funcall h "SubagentStop")
              needs-permission done working idle dead)
             ("invented" ,(funcall h "Invented")
+             needs-permission done working idle dead)
+            ("Elicitation" ,(funcall h "Elicitation")
+             needs-permission needs-permission needs-permission needs-permission dead)
+            ("Notification elicitation_dialog"
+             ,(funcall h "Notification" :notification-type "elicitation_dialog")
+             needs-permission needs-permission needs-permission needs-permission dead)
+            ("Notification elicitation_url_dialog"
+             ,(funcall h "Notification" :notification-type "elicitation_url_dialog")
+             needs-permission needs-permission needs-permission needs-permission dead)
+            ("ElicitationResult" ,(funcall h "ElicitationResult")
+             working working working working dead)
+            ("Notification elicitation_response"
+             ,(funcall h "Notification" :notification-type "elicitation_response")
+             needs-permission done working idle dead)
+            ("Notification elicitation_complete"
+             ,(funcall h "Notification" :notification-type "elicitation_complete")
              needs-permission done working idle dead))))
     (dolist (row table)
       (cl-loop for state in claude-manager-state-test--all
