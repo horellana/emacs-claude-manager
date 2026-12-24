@@ -5,6 +5,7 @@
 
 ;; Package-Requires: ((emacs "30.1") (transient "0.7") (eat "0.9"))
 ;; Version: 0.1.0
+;; URL: https://github.com/horellana/emacs-claude-manager
 ;; Keywords: tools, processes
 
 ;; This program is free software; you can redistribute it and/or modify

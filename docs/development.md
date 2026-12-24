@@ -173,8 +173,9 @@ Each job checks that it is not running as root and runs `make compile` and
 `make -j4 test`; `make lint` runs only on 31.1, because the `checkdoc` of Emacs 30 also
 complains about the verb of some docstrings. Then `.github/scripts/check-skips` reads `test/.logs/all.log` and fails
 if any skipped test is not listed in `.github/ci-allowed-skips`, or if the same test name
-appears twice. Today that file allows only the test against a real SSH host and T28
-(coexistence with `claude-code.el`), which cannot run in CI.
+appears twice. Today that file allows only the test against a real SSH host, T28
+(coexistence with `claude-code.el`) and the sweep of sockets with the Spanish locale,
+which the runner may not have.
 
 A prior job, `changes`, looks at which files the PR changes with
 `.github/scripts/ci-changes`. If the PR only touches `openspec/`, the `test` jobs skip all
