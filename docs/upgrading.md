@@ -48,6 +48,16 @@ package is not enough: sessions already running, and new remote ones, may keep t
 old hook script, which does not send the window, and their `Ctx` uses the options
 above.
 
+## Version 0.1.2
+
+Restart Emacs after upgrading and resume your sessions with `R`: the hooks are set
+when a session is launched, so sessions already running do not report the forms
+and address requests of MCP servers.
+
+The state cell can now read `DONE +1` or `IDLE +1` (see
+[Work in the background](usage.md#work-in-the-background)). If some of your
+configuration matches the whole text `DONE` or `IDLE`, it must accept the mark.
+
 ## Breaking change: own backend instead of `claude-code.el`
 
 Sessions used to run through `claude-code.el`; now the package has its own

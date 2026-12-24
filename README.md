@@ -121,7 +121,9 @@ Then:
 3. `RET` opens the session buffer, where you talk to Claude Code as in a
    terminal.
 4. Back in the panel, the rows that need you are at the top: first `PERMISSION`,
-   then `DONE`.
+   then `DONE`. `a` in the panel, or `M-x claude-manager-next-waiting` from any
+   buffer, goes to the next one (see
+   [Next session that needs you](docs/usage.md#next-session-that-needs-you)).
 
 To see in the mode line how many sessions need you, even with the panel closed,
 add `(claude-manager-mode-line-mode 1)` to your configuration (see
@@ -146,7 +148,8 @@ The screenshots use sample sessions; regenerate them with
   channel.
 - [Upgrading](docs/upgrading.md): what to do with sessions and configuration from
   an earlier version.
-- [Development](docs/development.md): tests, benchmarks, CI and the manual test.
+- [Development](docs/development.md): tests, hook fields, benchmarks, CI and the
+  manual test.
 
 ## Limitations
 
