@@ -260,6 +260,43 @@ Used as the control that a silent no-delivery case could deliver."
           (should decoded)
           (should (equal claude-manager-hook-test-id (plist-get decoded :emacs-id))))))))
 
+;;; The terminal closes as the script exits (hangup)
+
+(ert-deftest claude-manager-hook-script-delivers-the-event-when-the-terminal-closes-as-it-exits ()
+  "hangup T1: the hangup of the terminal as the script exits does not lose the event."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      ;; What makes the race certain, all of it needed:
+      ;; - the exported function makes every `trap' slow; `bash', because dash
+      ;;   drops the BASH_FUNC_trap%% variable;
+      ;; - a pty, with the script exec'ed so that it leads the session: its
+      ;;   exit hangs up the terminal (a pipe has no hangup);
+      ;; - the payload comes from a file, not through the pty.
+      (let* ((process-environment
+              (cons "BASH_FUNC_trap%%=() { sleep 0.3; builtin trap \"$@\"; }"
+                    process-environment))
+             (hook (make-process
+                    :name "hook" :connection-type 'pty :noquery t :buffer nil
+                    :sentinel #'ignore
+                    :command (append
+                              (list "bash" "-c"
+                                    "in=$1; shift; exec \"$@\" <\"$in\"" "bash"
+                                    (expand-file-name
+                                     "stop.json" claude-manager-test-fixtures-dir)
+                                    "bash" claude-manager-hook-test-script
+                                    claude-manager-hook-test-id socket)
+                              (claude-manager-hook-test-programs)))))
+        (should (claude-manager-test-wait-for-process hook 10))
+        (should (eql 0 (process-exit-status hook)))
+        (claude-manager-hook-test-wait-lines)
+        (claude-manager-test-settle 0.2)
+        (should (= 1 (length claude-manager-hook-test-lines)))
+        (should (equal claude-manager-hook-test-id
+                       (alist-get 'emacs_id
+                                  (claude-manager-hook-test-line-json
+                                   (car claude-manager-hook-test-lines)))))))))
+
 ;;; T70
 
 (ert-deftest claude-manager-hook-script-empty-or-non-json-stdin-sends-nothing ()
