@@ -126,6 +126,8 @@ jobs:
             case $code in
               0) echo "## Sin regresiones" ;;
               3) echo "## Hay una regresión" ;;
+              4) echo "## Posible regresión: la versión nueva no se puede medir"
+                 echo; echo "La base sí se puede medir. El motivo está en el registro del job." ;;
               *) echo "## Banco roto: no se ha podido medir"
                  echo; echo "El motivo está en el registro del job." ;;
             esac
@@ -152,9 +154,14 @@ jobs:
           "$EMACS" -Q --batch -L . -L test -l ert -l test/claude-manager-events-test.el \
             --eval '(ert-run-tests-batch-and-exit (quote (tag :bench)))' 2>&1 |
             tee "$RUNNER_TEMP/events.log" || code=$?
+          # Sin las dos mediciones, ERT terminaría bien sin haber probado nada.
+          found=$(grep -c '^event delivery latency' "$RUNNER_TEMP/events.log" || true)
+          [ "$found" -eq 2 ] || code=1
           {
             echo "## Entrega de eventos"; echo
             grep '^event delivery latency' "$RUNNER_TEMP/events.log" | sed 's/^/- /' || true
-            [ "$code" -eq 0 ] || { echo; echo "Falla: el p99 debe quedar por debajo de 50 ms."; }
+            if [ "$code" -ne 0 ]; then
+              echo; echo "Falla: hacen falta las dos mediciones, con el p99 por debajo de 50 ms."
+            fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$code"
