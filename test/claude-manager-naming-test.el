@@ -542,7 +542,10 @@ The handler records the operation and signals.  Return (RESULT . OPERATIONS)."
   (dolist (model (append
                   '("claude-3-opus-20240229" "claude-3-5-sonnet-20241022"
                     "claude-3-7-sonnet-latest" "claude-3-haiku-20240307"
-                    "claude-haiku-4-5" "claude-haiku-4-5-20251001")
+                    "claude-haiku-4-5" "claude-haiku-4-5-20251001"
+                    ;; Bedrock and Vertex names.
+                    "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+                    "claude-opus-4-1@20250805")
                   (cl-loop for family in '("opus" "sonnet")
                            nconc (mapcar (lambda (version)
                                            (format "claude-%s-%s" family version))
