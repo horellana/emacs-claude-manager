@@ -29,9 +29,9 @@ The system SHALL offer an indicator in the mode line, disabled by default, with 
 - **WHEN** the user visits that session
 - **THEN** the indicator disappears
 
-#### Scenario: Session removed
+#### Scenario: Session that ends or is removed
 - **GIVEN** the indicator showing one waiting session
-- **WHEN** the user removes that session from the panel
+- **WHEN** that session ends, or its row disappears from the panel
 - **THEN** the indicator disappears
 
 ### Requirement: Access to the panel from the indicator
