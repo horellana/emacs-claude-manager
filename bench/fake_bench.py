@@ -17,8 +17,11 @@ Variables de entorno:
     "die": {"from": N, "code": C, "json": TEXTO o null}
                                desde la llamada N sale con C sin medir, con ese
                                TEXTO en el archivo de --json, o sin archivo
-    "delay_from": N            desde la llamada N espera (hasta 30 s), tras
-                               escribir su PID en FAKE_BENCH_LOG.esperando
+    "exit_new": {huella: C}    sale con C, sin medir ni dejar --json, si ese
+                               árbol es el NUEVO
+    "delay_from": N            desde la llamada N espera, tras escribir su PID
+                               en FAKE_BENCH_LOG.esperando
+    "delay_seconds": S         cuánto espera (por defecto, 30)
 """
 import importlib.util
 import json
@@ -105,6 +108,10 @@ def main(argv=None):
             if die["json"] is not None:
                 pathlib.Path(path).write_text(die["json"])
         return die["code"]
+    if new in spec.get("exit_new", {}):
+        if path := option(argv, "--json"):
+            pathlib.Path(path).unlink(missing_ok=True)
+        return spec["exit_new"][new]
 
     noise = 0.0
     if all(call["new"] != new for call in previous):
@@ -113,7 +120,7 @@ def main(argv=None):
     def measure(tree):
         if number >= spec.get("delay_from", number + 1):
             pathlib.Path(f"{log}.esperando").write_text(str(os.getpid()))
-            time.sleep(30)
+            time.sleep(spec.get("delay_seconds", 30))
         if number >= spec.get("broken_from", number + 1):
             raise real.BenchBroken("el compositor no arranca")
         if [base, new] in spec.get("broken_pairs", []):

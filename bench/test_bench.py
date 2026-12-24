@@ -9,10 +9,14 @@ import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
+import time
 import unittest
+import uuid
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -137,6 +141,30 @@ class ScenariosTest(BenchCase):
                 self.assertGreater(scenario.margin, 0)
                 self.assertIn(scenario.unit, ("%", "ms"))
 
+    def test_cpu_scenarios_open_the_terminals_of_the_design(self):
+        # nombre: (terminales, visible, líneas de historial, fotogramas/s)
+        expected = {"visible": (1, True, 0, 20),
+                    "4, 1 visible": (4, True, 0, 20),
+                    "oculta 5000": (1, False, 5000, 20)}
+        for name, shape in expected.items():
+            with self.subTest(name):
+                s = self.bench.SCENARIOS[name]
+                self.assertEqual(shape, (s.terminals, s.visible, s.history,
+                                         s.hz))
+                self.assertEqual(0, s.keys)
+        quiet = self.bench.SCENARIOS["quieto"]
+        self.assertEqual((0, 0), (quiet.hz, quiet.keys))
+
+    def test_echo_scenarios_type_in_a_visible_terminal_resting_or_not(self):
+        for name in ECHO_SCENARIOS:
+            with self.subTest(name):
+                s = self.bench.SCENARIOS[name]
+                self.assertEqual((1, True), (s.terminals, s.visible))
+                self.assertGreater(s.keys, 0)
+        # Una sesión vuelve al reposo 1 s después de una tecla.
+        self.assertGreater(self.bench.SCENARIOS["eco reposo"].gap, 1.0)
+        self.assertLess(self.bench.SCENARIOS["eco seguido"].gap, 1.0)
+
 
 class Measure:
     """Medición simulada.
@@ -217,9 +245,10 @@ class RoundsTest(BenchCase):
         self.assertEqual(8, len(measure.calls))
 
     def test_limit_message_says_how_many_where_and_why(self):
-        # Base mide bien y new nunca: un árbol demasiado lento.
-        script = []
-        for _ in range(7):
+        # Base falla una vez y después new siempre: con un fallo en la base,
+        # el tope agotado sigue siendo un banco roto.
+        script = [self.invalid()]
+        for _ in range(6):
             failure = self.invalid("quieto: el programa fue demasiado lento")
             # La ronda 0 va base, new en todos los intentos.
             script += [None, failure]
@@ -485,6 +514,248 @@ class JsonResultTest(MainCase):
                                            str(path), measure=measure)
                 self.assertEqual(1, code, err)
                 self.assertFalse(path.exists())
+
+
+class UnmeasurableTreeTest(MainCase):
+    def failing(self, trees):
+        """Mide bien salvo que sus primeras llamadas sigan TREES.
+
+        TREES dice, por orden, qué árbol falla en cada intento; el último se
+        repite siempre.
+        """
+        pending = list(trees)
+
+        def measure(tree):
+            if tree == pending[0]:
+                if len(pending) > 1:
+                    pending.pop(0)
+                raise self.bench.InvalidRound("visible: ritmo lento")
+            return {"visible": self.sample(10)}
+
+        return measure
+
+    def run_to_the_limit(self, trees, *options):
+        path = self.tmp / "resultado.json"
+        path.write_text('{"rows": []}', encoding="utf-8")
+        code, out, err = self.main(
+            "--rounds", "3", "--max-invalid", "2", "--json", str(path),
+            *options, measure=self.failing(trees))
+        self.assertEqual(([], []), table(out))
+        self.assertFalse(path.exists(), "quedó un resultado")
+        return code, (out + err).lower(), err.lower()
+
+    def test_only_the_new_tree_failing_is_a_possible_regression(self):
+        for options in ((), ("--fail-on-regression",)):
+            with self.subTest(options=options):
+                code, output, err = self.run_to_the_limit(["new"], *options)
+                self.assertEqual(4, code, err)
+                self.assertIn("posible regresión", err)
+                self.assertNotIn("banco roto", output)
+
+    def test_any_invalid_round_in_the_base_is_still_a_broken_bench(self):
+        for name, trees in (
+                ("todas en la base", ["base"]),
+                ("la primera en la base", ["base", "new"]),
+                ("la última en la base", ["new", "new", "base"])):
+            for options in ((), ("--fail-on-regression",)):
+                with self.subTest(name, options=options):
+                    code, output, err = self.run_to_the_limit(trees, *options)
+                    self.assertEqual(1, code, err)
+                    self.assertIn("banco roto", err)
+                    self.assertNotIn("posible regresión", output)
+
+
+# Sustitutos de weston, Emacs y emacsclient para ejecutar bench.py entero.
+
+MARK = "CMB_TEST_MARK"
+
+STUB_WESTON = """
+import os, pathlib, time
+pathlib.Path(os.environ["XDG_RUNTIME_DIR"], "wayland-1").touch()
+while True:
+    time.sleep(1)
+"""
+
+# Lo común de emacs y emacsclient: el estado vive junto al socket del servidor.
+STUB_COMMON = """
+import json, os, pathlib, re, sys, time
+
+def frame(run):
+    return int((time.time() - run["start"]) * run["hz"]) + bool(run["hz"])
+
+def write_counters(run):
+    for name in run["counters"]:
+        temporary = pathlib.Path(f"{name}.{os.getpid()}")
+        temporary.write_text("%012d" % frame(run))
+        temporary.replace(name)
+
+def load(path):
+    return json.loads(path.read_text()) if path.exists() else None
+
+def save(path, value):
+    temporary = path.with_suffix(".nuevo")
+    temporary.write_text(json.dumps(value))
+    temporary.replace(path)
+"""
+
+STUB_EMACS = """
+if "--batch" in sys.argv:
+    sys.exit(0)
+socket = pathlib.Path(os.environ["BENCH_SOCKET"])
+socket.touch()
+while True:
+    if run := load(socket.parent / "terminales.json"):
+        write_counters(run)
+    time.sleep(0.02)
+"""
+
+# Cada eco llega ECHO_DELAY segundos después de su tecla.
+STUB_CLIENT = r"""
+directory = pathlib.Path(sys.argv[sys.argv.index("-s") + 1]).parent
+terminals, echo = directory / "terminales.json", directory / "eco.json"
+form = sys.argv[-1]
+function = form[1:-1].split()[0]
+result = True
+if function == "bench-reset":
+    terminals.unlink(missing_ok=True)
+elif function == "bench-start":
+    string = r'"(?:[^"\\]|\\.)*"'
+    head = re.match(rf"\(bench-start {string} {string} (\d+) ", form)
+    listed = re.search(r"'\((.*)\) (?:t|nil)\)$", form)[1]
+    run = {"hz": int(head[1]), "start": time.time(),
+           "counters": [json.loads(n) for n in re.findall(string, listed)]}
+    write_counters(run)
+    save(terminals, run)
+    pathlib.Path(STARTED).touch()
+elif function == "bench-status":
+    run = load(terminals)
+    shown = [frame(run)] * len(run["counters"]) if run else []
+    ticks = int(time.time() * 20)
+    result = {"time": time.time(), "reads": ticks, "draws": ticks,
+              "graphic": True, "width": 3840, "height": 2128, "shown": shown}
+elif function == "bench-echo-start":
+    keys, gap = form[1:-1].split()[1:]
+    save(echo, {"start": time.time(), "keys": int(keys), "gap": float(gap)})
+elif function == "bench-echo-results":
+    typed = load(echo)
+    result = [ECHO_DELAY * 1000 for i in range(typed["keys"])
+              if time.time() >= typed["start"] + typed["gap"] * (i + 1)
+              + ECHO_DELAY]
+else:
+    sys.exit(f"el sustituto no conoce {function}")
+print(json.dumps(json.dumps(result)))
+"""
+
+
+def marked_processes(mark):
+    """Los PID vivos que heredaron la marca MARK; nunca los de otros."""
+    needle = f"{MARK}={mark}".encode()
+    found = []
+    for entry in os.listdir("/proc"):
+        if entry.isdigit():
+            with contextlib.suppress(OSError):
+                environ = pathlib.Path(f"/proc/{entry}/environ").read_bytes()
+                if needle in environ.split(b"\0"):
+                    found.append(int(entry))
+    return found
+
+
+class StubbedRunTest(unittest.TestCase):
+    """bench.py como proceso, sin Emacs ni pantalla reales."""
+
+    def start(self, *args, echo_delay=0.0, hangup=signal.SIG_DFL):
+        directory = tempfile.TemporaryDirectory(prefix="cmbu-")
+        self.addCleanup(directory.cleanup)
+        scratch = pathlib.Path(directory.name)
+        self.started = scratch / "midiendo"
+        self.tmpdir = scratch / "t"
+        self.tmpdir.mkdir()
+        (scratch / "bin").mkdir()
+
+        def script(name, body):
+            path = scratch / "bin" / name
+            path.write_text(f"#!{sys.executable}\n{textwrap.dedent(body)}",
+                            encoding="utf-8")
+            path.chmod(0o755)
+            return path
+
+        constants = (f"STARTED = {str(self.started)!r}\n"
+                     f"ECHO_DELAY = {echo_delay!r}\n")
+        script("weston", STUB_WESTON)
+        script("emacsclient", STUB_COMMON + constants + STUB_CLIENT)
+        emacs = script("emacs", STUB_COMMON + STUB_EMACS)
+        tree = make_repo(scratch / "arbol", {"paquete.el": "(provide 'p)\n"})
+        self.mark = uuid.uuid4().hex
+        env = {**os.environ, **GIT_ENV, MARK: self.mark, "EMACS": str(emacs),
+               "PATH": f"{scratch / 'bin'}:{os.environ['PATH']}",
+               "TMPDIR": str(self.tmpdir), "PYTHONDONTWRITEBYTECODE": "1"}
+        process = subprocess.Popen(
+            [sys.executable, str(BENCH_DIR / "bench.py"), str(tree),
+             str(tree), "--rounds", "1", "--max-invalid", "0", *args],
+            cwd=tree, env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            start_new_session=True,
+            preexec_fn=lambda: signal.signal(signal.SIGHUP, hangup))
+        self.addCleanup(self.close, process, self.mark)
+        return process
+
+    def close(self, process, mark):
+        for pid in marked_processes(mark):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        process.communicate(timeout=10)
+
+    def finish(self, process):
+        try:
+            out, err = process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail("bench.py no termina")
+        return process.returncode, out, err
+
+    def wait_until_measuring(self, process):
+        end = time.monotonic() + 20
+        while not self.started.exists():
+            if process.poll() is not None:
+                self.fail("terminó antes de medir:\n"
+                          + process.communicate()[1][-3000:])
+            self.assertLess(time.monotonic(), end, "no llegó a medir")
+            time.sleep(0.02)
+
+    def test_echo_arriving_after_several_seconds_is_measured_as_slow(self):
+        process = self.start("--scenario", "eco seguido", echo_delay=4.0)
+
+        code, out, err = self.finish(process)
+
+        self.assertEqual(0, code, err[-3000:])
+        header = table(out)[0]
+        row = rows_by_scenario(out)["eco seguido"]
+        for tree in ("base", "nuevo"):
+            self.assertEqual([4000], numbers(row[column(header, tree)]))
+
+    def test_hangup_stops_the_measurement_and_cleans_up(self):
+        process = self.start("--scenario", "quieto", "--seconds", "20")
+        self.wait_until_measuring(process)
+
+        process.send_signal(signal.SIGHUP)
+        code, out, err = self.finish(process)
+
+        self.assertEqual(129, code, err[-3000:])
+        end = time.monotonic() + 5
+        while marked_processes(self.mark) and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual([], marked_processes(self.mark), "quedan procesos")
+        self.assertEqual([], sorted(p.name for p in self.tmpdir.iterdir()))
+
+    def test_hangup_already_ignored_does_not_stop_the_run(self):
+        process = self.start("--scenario", "quieto", "--seconds", "1",
+                             hangup=signal.SIG_IGN)
+        self.wait_until_measuring(process)
+
+        process.send_signal(signal.SIGHUP)
+        code, out, err = self.finish(process)
+
+        self.assertEqual(0, code, err[-3000:])
+        self.assertEqual(["quieto"], list(rows_by_scenario(out)))
 
 
 class TableTest(MainCase):

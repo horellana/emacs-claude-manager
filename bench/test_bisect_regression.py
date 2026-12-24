@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from bench_testlib import BENCH_DIR, GIT_ENV, commit_fingerprint, git
@@ -116,6 +117,9 @@ class SearchCase(unittest.TestCase):
         self.tmpdir = self.tmp / "tmpdir"
         self.tmpdir.mkdir()
         self.log = self.tmp / "llamadas"
+        self.out_file, self.err_file = self.tmp / "salida", self.tmp / "errores"
+        # La heredan todos los procesos de la búsqueda, también los huérfanos.
+        self.mark = uuid.uuid4().hex
 
     def history(self, *names, costs=None, scenario="visible"):
         """Historia lineal: un commit por nombre, con su coste en COSTS."""
@@ -133,11 +137,12 @@ class SearchCase(unittest.TestCase):
                    PYTHONDONTWRITEBYTECODE="1",
                    BANCO_REAL=str(BENCH_DIR / "bench.py"),
                    FAKE_BENCH_LOG=str(self.log),
-                   FAKE_BENCH_SPEC=json.dumps(spec or {}))
+                   FAKE_BENCH_SPEC=json.dumps(spec or {}),
+                   CMB_TEST_MARK=self.mark)
         return env
 
     def start(self, repo, good, bad, *options, spec=None, script=SCRIPT,
-              bench=FAKE):
+              bench=FAKE, hangup=signal.SIG_DFL):
         if not script.exists():
             self.fail("no existe bench/bisect_regression.py")
         for path in (self.log, pathlib.Path(f"{self.log}.esperando")):
@@ -146,26 +151,37 @@ class SearchCase(unittest.TestCase):
                    *options]
         if bench:
             command += ["--bench", str(bench)]
-        process = subprocess.Popen(
-            command, cwd=repo, env=self.environment(spec),
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, start_new_session=True)
+        with open(self.out_file, "w") as out, open(self.err_file, "w") as err:
+            process = subprocess.Popen(
+                command, cwd=repo, env=self.environment(spec),
+                stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                start_new_session=True,
+                preexec_fn=lambda: signal.signal(signal.SIGHUP, hangup))
         self.addCleanup(self.kill, process)
         return process
 
     def kill(self, process):
-        if process.poll() is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-        process.communicate(timeout=10)
+        """Mata PROCESS y todo lo que haya lanzado, solo lo de este test."""
+        needle = f"CMB_TEST_MARK={self.mark}".encode()
+        for entry in os.listdir("/proc"):
+            if entry.isdigit():
+                with contextlib.suppress(OSError):
+                    environ = pathlib.Path(f"/proc/{entry}/environ")
+                    if needle in environ.read_bytes().split(b"\0"):
+                        os.kill(int(entry), signal.SIGKILL)
+        process.wait(timeout=10)
+
+    def errors(self):
+        return self.err_file.read_text(errors="replace")
 
     def finish(self, process):
         try:
-            out, err = process.communicate(timeout=40)
+            process.wait(timeout=40)
         except subprocess.TimeoutExpired:
             self.kill(process)
             self.fail("la búsqueda no termina")
-        return Result(process.returncode, out, err)
+        return Result(process.returncode,
+                      self.out_file.read_text(errors="replace"), self.errors())
 
     def search(self, history, good="inicio", bad=None, *options, **kwargs):
         """Busca entre los commits (o referencias) GOOD y BAD de HISTORY."""
@@ -319,9 +335,10 @@ class CulpritTest(SearchCase):
 
         self.assertCulprit(result, h, "union-y",
                            good="version-1", bad="version-2")
-        self.assertIn((h.fp("union-x"), h.fp("union-y")),
-                      [(c["base"], c["new"]) for c in self.calls()],
-                      "no se comprobó la unión contra su primer padre")
+        pairs = [(c["base"], c["new"]) for c in self.calls()]
+        for parent in ("union-x", "y2"):
+            self.assertIn((h.fp(parent), h.fp("union-y")), pairs,
+                          f"no se comprobó la unión contra {parent}")
 
     def test_branch_older_than_an_improvement_is_not_blamed_for_lacking_it(
             self):
@@ -419,6 +436,25 @@ class NoiseTest(SearchCase):
         self.assertNobodyBlamed(result, h)
 
 
+    def test_innocent_merge_reached_through_noise_is_only_a_suspect(self):
+        h = History(self.tmp / "repo")
+        h.branch("dev")
+        h.switch("main")
+        h.commit("hotfix")
+        h.switch("dev")
+        h.commit("a")
+        h.commit("caro", 10)
+        h.switch("main")
+        h.merge("dev", "union")
+
+        # La unión añade 10 frente al hotfix, pero nada frente a `caro'.
+        result = self.search(h, spec={"noise": {h.fp("caro"): -10}})
+
+        self.assertTrue(self.measured(h, "caro"))
+        self.assertSuspect(result)
+        self.assertNames(result, h, "union")
+
+
 class SkipTest(SearchCase):
     def history_with_broken(self, broken, fixed, culprit):
         """Nueve commits: no compilan desde BROKEN hasta antes de FIXED."""
@@ -513,6 +549,39 @@ class BrokenBenchTest(SearchCase):
         self.assertSuspect(result)
         self.assertNames(result, h, "caro")
         self.assertIn("comprobar", result.out.lower())
+
+
+class UnmeasurableVersionTest(SearchCase):
+    """El banco sale con 4: la versión nueva no se puede medir."""
+
+    def test_step_that_cannot_be_measured_is_skipped_after_a_control(self):
+        names = [f"c{i}" for i in range(1, 10)]
+        h = self.history(*names, costs={"c8": 10})
+        slow = {h.fp(name): name for name in ("c3", "c4", "c5")}
+
+        result = self.search(h, spec={"exit_new": dict.fromkeys(slow, 4)})
+
+        self.assertCulprit(result, h, "c8")
+        calls = self.calls()
+        failed = [i for i, c in enumerate(calls) if c["new"] in slow]
+        self.assertTrue(failed, "no se probó ningún commit sin medida")
+        # Tras cada uno se repite la medición que ya había salido bien.
+        for i in failed:
+            self.assertEqual((calls[0]["base"], calls[0]["new"]),
+                             (calls[i + 1]["base"], calls[i + 1]["new"]))
+
+    def test_first_comparison_that_cannot_be_measured_reports_a_possible_regression(
+            self):
+        h = self.history("a", "b", "caro", "c", costs={"caro": 10})
+
+        result = self.search(
+            h, spec={"die": {"from": 1, "code": 4, "json": None}})
+
+        self.assertEqual(1, result.code, result.err)
+        self.assertIn("posible regresión", result.out.lower(), result.err)
+        self.assertNotIn("banco roto", result.out.lower())
+        self.assertNobodyBlamed(result, h)
+        self.assertEqual(1, len(self.calls()))
 
 
 class NothingToSearchTest(SearchCase):
@@ -734,7 +803,8 @@ class CleanupTest(SearchCase):
     def test_signal_during_a_step_stops_the_bench_and_cleans_up(self):
         h = self.long_history()
         waiting = pathlib.Path(f"{self.log}.esperando")
-        for signum, expected in ((signal.SIGINT, 130), (signal.SIGTERM, 143)):
+        for signum, expected in ((signal.SIGINT, 130), (signal.SIGTERM, 143),
+                                 (signal.SIGHUP, 129)):
             with self.subTest(signal=signum.name):
                 process = self.start(
                     h.repo, h.commits["inicio"], h.commits["d"],
@@ -743,7 +813,7 @@ class CleanupTest(SearchCase):
                 while not (waiting.exists() and waiting.read_text()):
                     if process.poll() is not None:
                         self.fail("terminó antes de medir un paso:\n"
-                                  + process.communicate()[1])
+                                  + self.errors())
                     self.assertLess(time.monotonic(), end,
                                     "no llegó a medir un paso")
                     time.sleep(0.02)
@@ -761,6 +831,27 @@ class CleanupTest(SearchCase):
                 self.assertFalse(self.alive(bench), "el banco sigue en marcha")
                 self.assertNothingLeft()
                 self.assertNobodyBlamed(result, h)
+
+    def test_hangup_already_ignored_does_not_stop_the_search(self):
+        h = self.long_history()
+        waiting = pathlib.Path(f"{self.log}.esperando")
+        process = self.start(
+            h.repo, h.commits["inicio"], h.commits["d"],
+            spec={"delay_from": 2, "delay_seconds": 1},
+            hangup=signal.SIG_IGN)
+        end = time.monotonic() + 20
+        while not (waiting.exists() and waiting.read_text()):
+            self.assertIsNone(process.poll(), "terminó antes de medir un paso")
+            self.assertLess(time.monotonic(), end, "no llegó a medir un paso")
+            time.sleep(0.02)
+
+        # Como al cerrar la terminal: llega a la búsqueda y a su banco.
+        process.send_signal(signal.SIGHUP)
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int(waiting.read_text()), signal.SIGHUP)
+        result = self.finish(process)
+
+        self.assertCulprit(result, h, "caro")
 
     def stop_bench(self, pid):
         """Mata el banco falso PID si la búsqueda lo dejó en marcha."""
