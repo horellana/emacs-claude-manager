@@ -24,13 +24,13 @@ The panel sorts rows from most to least urgent:
 
 | State        | Meaning                                                                  |
 |--------------|--------------------------------------------------------------------------|
-| `PERMISO`    | Claude is blocked waiting for you to approve or reject a permission.     |
-| `TERMINÓ`    | Claude finished its turn and you have not looked at the session yet.     |
-| `TRABAJANDO` | Claude is processing a prompt or running tools.                          |
-| `ESPERA`     | Live session with nothing pending (for example, you already saw that it finished). |
-| `MUERTA`     | The `claude` process no longer exists. It can be resumed.                |
+| `PERMISSION` | Claude is blocked waiting for you to approve or reject a permission.     |
+| `DONE`       | Claude finished its turn and you have not looked at the session yet.     |
+| `WORKING`    | Claude is processing a prompt or running tools.                          |
+| `IDLE`       | Live session with nothing pending (for example, you already saw that it finished). |
+| `DEAD`       | The `claude` process no longer exists. It can be resumed.                |
 
-In a remote session, `MUERTA (conexión)` means that it died because the SSH
+In a remote session, `DEAD (connection)` means that it died because the SSH
 connection was lost and not because Claude exited (see
 [Remote sessions](#remote-sessions)).
 
@@ -42,38 +42,39 @@ the operation instead of the state.
 
 | Step         | Meaning                                                                  |
 |--------------|--------------------------------------------------------------------------|
-| `INICIANDO`  | The session is being created.                                            |
-| `RETOMANDO`  | The conversation is being resumed (in a local session, this includes querying `claude agents`). |
-| `DETENIENDO` | While resuming, the background session is being stopped (and its disappearance awaited), or the orphan process, once confirmed. |
-| `CONFIRMAR`  | The operation is paused waiting for your answer (see below).             |
+| `STARTING`   | The session is being created.                                            |
+| `RESUMING`   | The conversation is being resumed (in a local session, this includes querying `claude agents`). |
+| `STOPPING`   | While resuming, the background session is being stopped (and its disappearance awaited), or the orphan process, once confirmed. |
+| `CONFIRM`    | The operation is paused waiting for your answer (see below).             |
 
 The step is not a state and is not saved in the registry: if Emacs is closed in
-the middle of an operation, the session is still `MUERTA` and can be resumed.
+the middle of an operation, the session is still `DEAD` and can be resumed.
 When creating, the row appears instantly and disappears if the creation fails.
 
-A paused operation is shown as `CONFIRMAR` and its row moves up next to
-`PERMISO`. It pauses when your decision is needed: a conversation alive in a
+A paused operation is shown as `CONFIRM` and its row moves up next to
+`PERMISSION`. It pauses when your decision is needed: a conversation alive in a
 background session, an orphan process on the remote host, or the macOS keychain
-locked with no remembered password. The minibuffer never opens on its own, so
-that it does not steal your focus while you type in another buffer: a message in
-the echo area says what is being asked (`«NOMBRE»: PREGUNTA Pulsa R en el panel
-para responder o k para cancelar.`).
+locked with no remembered password. The minibuffer never opens on its own, so that
+it does not steal your focus while you type in another buffer: a message in the
+echo area says what is being asked (`"NAME": QUESTION Press R in the panel to
+answer or k to cancel.`).
 
 - `R` on the row asks the question and the operation continues with your answer.
-- `k` cancels it with the same rejection message as if you had answered no. In
-  the macOS keychain pause, which does not ask a yes or no question, it ends with
-  `No se desbloqueó el llavero de HOST`.
+- `k` cancels it with the same rejection message as if you had answered no. In the
+  macOS keychain pause, which does not ask a yes or no question, it ends with `The
+  keychain of HOST was not unlocked`.
 - If you do not answer, the pause expires after 300 s and the operation is
-  cancelled with `La confirmación caducó; no se retomó la sesión`. The time limit
-  is internal (`claude-manager-core--confirm-timeout`), not a user option.
+  cancelled with `The confirmation expired; the session was not resumed`. The
+  time limit is internal (`claude-manager-core--confirm-timeout`), not a user
+  option.
 - With `claude-manager-resume-stop-running` set to `t` or `nil` there is no
   pause: the decision is made without asking (see
   [Persistence and resuming](#persistence-and-resuming)).
 
 There is only one operation per session. While one is in progress, `R`, `x`, `r`
-and `t` on the row are rejected with `Ya hay una operación en curso en esta
-sesión` (`R` on a row in `CONFIRMAR` is the exception: it answers the pause). `k`
-cancels the operation without asking for confirmation (`Operación cancelada`); on
+and `t` on the row are rejected with `This session already has an operation in
+progress` (`R` on a row in `CONFIRM` is the exception: it answers the pause). `k`
+cancels the operation without asking for confirmation (`Operation cancelled`); on
 a live session without an operation it still asks. `RET` opens the buffer as
 always.
 
@@ -82,9 +83,9 @@ stays in the tooltip of the row's state until the next operation on it.
 
 Each row shows state, name, tags, the time since the last state change (`10s`,
 `5m`, `2h`, `3d`) and the columns described in [Columns](#columns). Switching to
-the buffer of a session in `TERMINÓ` moves it to `ESPERA`.
+the buffer of a session in `DONE` moves it to `IDLE`.
 
-A session moves to `MUERTA` only when the process ends. Claude's `SessionEnd`
+A session moves to `DEAD` only when the process ends. Claude's `SessionEnd`
 event does not count: `/clear` (and possibly `/resume`) inside a session keep the
 row alive.
 
@@ -94,14 +95,14 @@ Besides state, name, tags and time, the panel shows:
 
 | Column  | What it shows                                                               |
 |---------|-----------------------------------------------------------------------------|
-| `Herr.` | The last tool Claude started using in the turn (or the one it is asking permission for). Only in `TRABAJANDO` and `PERMISO`; empty in the other states and between turns. |
+| `Tool`  | The last tool Claude started using in the turn (or the one it is asking permission for). Only in `WORKING` and `PERMISSION`; empty in the other states and between turns. |
 | `Sub`   | Number of active subagents. Empty when it is zero.                          |
 | `Ctx`   | Percentage of the context window in use (`NN%`), or `—` if unknown.         |
 | `WT`    | Git worktrees of the repo under `<repo>/.claude/worktrees/`: `<n> <size>`. Empty if there are none. See below. |
 | `Host`  | The host of a remote session; `local` for local ones; `?` if the saved path cannot be understood. |
 
-The tools of the subagents also appear in `Herr.`, because that is what the
-session is doing at that moment.
+The tools of the subagents also appear in `Tool`, because that is what the session
+is doing at that moment.
 
 The colors of the columns are explained in [Colors](#colors).
 
@@ -110,7 +111,7 @@ turn (`Stop`), from the last token usage of the main thread (input, cache create
 and cache read; the synthetic entries Claude writes after an API error are
 skipped). If it cannot be read, it keeps the last known value. It is not saved in
 the registry, so after restarting Emacs it shows `—` until the next end of turn.
-`Herr.` and `Sub` are not saved either.
+`Tool` and `Sub` are not saved either.
 
 `WT` counts the git worktrees registered under `<repo>/.claude/worktrees/` (where
 Claude Code creates its own) that are not marked as `prunable`, and shows
@@ -128,7 +129,7 @@ from 10 up (`340M`). The main worktree and those in other paths do not count.
   `?`.
 - `…` appears while it is being computed for the first time.
 - It is empty if there are no worktrees, if the directory is not a git repo, if
-  the session is `MUERTA` or if it has not been computed yet.
+  the session is `DEAD` or if it has not been computed yet.
 
 It is recomputed when a turn ends (`Stop`), when a subagent ends and when the
 session ends, at most once every 60 s per repo; `g` forces the computation. It is
@@ -161,13 +162,13 @@ If the configured window is not the real one, the percentage is misleading.
 The colors of the panel encode **how much attention each session needs**, not the
 type of data:
 
-- `PERMISO` is shown as an error and in bold; `TERMINÓ`, as a success and in bold.
+- `PERMISSION` is shown as an error and in bold; `DONE`, as a success and in bold.
   In those two rows the name is also in bold.
-- `TRABAJANDO` has no color, `ESPERA` is dimmed, and `MUERTA` rows are dimmed
-  entirely. `MUERTA (conexión)` is shown as a warning, because you have to act.
+- `WORKING` has no color, `IDLE` is dimmed, and `DEAD` rows are dimmed
+  entirely. `DEAD (connection)` is shown as a warning, because you have to act.
 - Secondary data is dimmed and only stands out when it crosses a threshold:
   - `Ctx` as a warning from 70% and as an error from 90%.
-  - `Tiempo` as a warning when a session in `PERMISO` or `TERMINÓ` has gone 5
+  - `Time` as a warning when a session in `PERMISSION` or `DONE` has gone 5
     minutes or more without attention.
   - `?` (in `WT` and `Host`) as a warning; `—`, `…` and `local` dimmed; the `*`
     mark of `WT` in bold.
@@ -178,8 +179,8 @@ active theme. The text of the cells does not change: the state, the values and t
 marks read the same without color, for example in `emacs -nw` without colors.
 
 To customize them: `M-x customize-group RET claude-manager-faces`,
-`M-x customize-face` or `set-face-attribute`. For example, to show `PERMISO` as a
-warning instead of an error, without setting a specific color:
+`M-x customize-face` or `set-face-attribute`. For example, to show `PERMISSION` as
+a warning instead of an error, without setting a specific color:
 
 ```elisp
 (set-face-attribute 'claude-manager-state-needs-permission nil
@@ -188,28 +189,28 @@ warning instead of an error, without setting a specific color:
 
 The faces, all in the `claude-manager-faces` group:
 
-| Face                                    | Inherits from              | Colors                           |
-|-----------------------------------------|----------------------------|----------------------------------|
-| `claude-manager-state-needs-permission` | `error`, `bold`            | `PERMISO` state                  |
-| `claude-manager-state-done`             | `success`, `bold`          | `TERMINÓ` state                  |
-| `claude-manager-state-working`          | `default`                  | `TRABAJANDO` state               |
-| `claude-manager-state-idle`             | `shadow`                   | `ESPERA` state                   |
-| `claude-manager-state-dead`             | `shadow`                   | `MUERTA` state                   |
-| `claude-manager-state-lost-connection`  | `warning`                  | `MUERTA (conexión)` state        |
-| `claude-manager-name-attention`         | `bold`                     | name in `PERMISO` and `TERMINÓ`  |
-| `claude-manager-dead-row`               | `shadow`                   | all the cells of a `MUERTA` row  |
-| `claude-manager-tags`                   | `font-lock-doc-face`       | `Tags`                           |
-| `claude-manager-elapsed`                | `shadow`                   | `Tiempo`                         |
-| `claude-manager-elapsed-overdue`        | `warning`                  | `Tiempo` after a long wait       |
-| `claude-manager-tool`                   | `font-lock-function-name-face` | `Herr.`                      |
-| `claude-manager-tool-permission`        | `error`                    | `Herr.` in `PERMISO`             |
-| `claude-manager-context-high`           | `warning`                  | `Ctx` from the low threshold     |
-| `claude-manager-context-critical`       | `error`                    | `Ctx` from the high threshold    |
-| `claude-manager-host-local`             | `shadow`                   | `local`                          |
-| `claude-manager-host-remote`            | `font-lock-constant-face`  | remote host                      |
-| `claude-manager-worktree-inside`        | `bold`                     | the `*` mark of `WT`             |
-| `claude-manager-unknown`                | `warning`                  | `?` in `WT` and `Host`           |
-| `claude-manager-empty`                  | `shadow`                   | `—`, `…` and empty cells         |
+| Face                                    | Inherits from              | Colors                             |
+|-----------------------------------------|----------------------------|------------------------------------|
+| `claude-manager-state-needs-permission` | `error`, `bold`            | `PERMISSION` state                 |
+| `claude-manager-state-done`             | `success`, `bold`          | `DONE` state                       |
+| `claude-manager-state-working`          | `default`                  | `WORKING` state                    |
+| `claude-manager-state-idle`             | `shadow`                   | `IDLE` state                       |
+| `claude-manager-state-dead`             | `shadow`                   | `DEAD` state                       |
+| `claude-manager-state-lost-connection`  | `warning`                  | `DEAD (connection)` state          |
+| `claude-manager-name-attention`         | `bold`                     | name in `PERMISSION` and `DONE`    |
+| `claude-manager-dead-row`               | `shadow`                   | all the cells of a `DEAD` row      |
+| `claude-manager-tags`                   | `font-lock-doc-face`       | `Tags`                             |
+| `claude-manager-elapsed`                | `shadow`                   | `Time`                             |
+| `claude-manager-elapsed-overdue`        | `warning`                  | `Time` after a long wait           |
+| `claude-manager-tool`                   | `font-lock-function-name-face` | `Tool`                         |
+| `claude-manager-tool-permission`        | `error`                    | `Tool` in `PERMISSION`             |
+| `claude-manager-context-high`           | `warning`                  | `Ctx` from the low threshold       |
+| `claude-manager-context-critical`       | `error`                    | `Ctx` from the high threshold      |
+| `claude-manager-host-local`             | `shadow`                   | `local`                            |
+| `claude-manager-host-remote`            | `font-lock-constant-face`  | remote host                        |
+| `claude-manager-worktree-inside`        | `bold`                     | the `*` mark of `WT`               |
+| `claude-manager-unknown`                | `warning`                  | `?` in `WT` and `Host`             |
+| `claude-manager-empty`                  | `shadow`                   | `—`, `…` and empty cells           |
 
 `Sub` and the value of `WT` have no face.
 
@@ -219,15 +220,15 @@ change made with `setopt` shows on the next tick:
 - `claude-manager-panel-context-thresholds`: a `(LOW . HIGH)` pair of integers,
   the `Ctx` percentage from which it becomes a warning and an error. Defaults to
   `(70 . 90)`.
-- `claude-manager-panel-attention-delay`: seconds that a session in `PERMISO` or
-  `TERMINÓ` waits before `Tiempo` becomes a warning. Defaults to `300`.
+- `claude-manager-panel-attention-delay`: seconds that a session in `PERMISSION` or
+  `DONE` waits before `Time` becomes a warning. Defaults to `300`.
 
 ```elisp
 (setopt claude-manager-panel-context-thresholds '(50 . 80))
 (setopt claude-manager-panel-attention-delay 600)
 ```
 
-Hovering over the `Estado`, `Ctx` and `WT` cells shows a tooltip that explains
+Hovering over the `State`, `Ctx` and `WT` cells shows a tooltip that explains
 their value (for example, the percentage of context used, or that the last
 computation of `WT` failed).
 
@@ -330,7 +331,7 @@ receives `:label` (the `<host>:<directory>` of remote sessions) in addition to
 | `t`   | Edit the tags                                                           |
 | `k`   | Kill the process (asks for confirmation) or cancel the operation in progress |
 | `x`   | Forget a dead session (asks for confirmation)                           |
-| `R`   | Resume a dead session, or answer a row in `CONFIRMAR`                   |
+| `R`   | Resume a dead session, or answer a row in `CONFIRM`                     |
 | `g`   | Refresh                                                                 |
 | `n` / `p` | Next / previous row                                                 |
 | `?`   | Menu with all the commands                                              |
@@ -390,19 +391,19 @@ that subfolder. Without a project, only the name of the folder. You edit them wi
 The name, tags and data of each session are saved in
 `claude-manager/sessions.eld` inside your Emacs user directory (variable
 `claude-manager-registry-file`). The state is not saved: when Emacs restarts, all
-sessions appear as `MUERTA`. `R` relaunches the conversation (`claude --resume`)
+sessions appear as `DEAD`. `R` relaunches the conversation (`claude --resume`)
 keeping name and tags. `x` removes a dead session from the panel and the file.
 
 If the conversation is still alive in a Claude Code background session (local or
-on the remote host), pressing `R` moves the row to `CONFIRMAR` and pressing `R`
-on it again asks `La conversación sigue en segundo plano (ID)[ en HOST].
-¿Detenerla y retomarla aquí? `. If you accept, it is stopped with `claude stop`
-and resumed in Emacs. If you decline, nothing is launched and the message says how
-to open it by hand: `La conversación sigue en segundo plano[ en HOST]: ábrela con
-«claude attach ID»`. If the session does not stop within 10 s, nothing is launched
-either and you are told with `No se pudo detener la sesión en segundo plano ID[ en
-HOST]`. If your `claude` does not support `claude agents`, the session is resumed
-without that check.
+on the remote host), pressing `R` moves the row to `CONFIRM` and pressing `R` on
+it again asks `The conversation is still in the background (ID)[ on HOST]. Stop it
+and resume it here? `. If you accept, it is stopped with `claude stop` and resumed
+in Emacs. If you decline, nothing is launched and the message says how to open it
+by hand: `The conversation is still in the background[ on HOST]: open it with
+"claude attach ID"`. If the session does not stop within 10 s, nothing is launched
+either and you are told with `Could not stop the background session ID[ on HOST]`.
+If your `claude` does not support `claude agents`, the session is resumed without
+that check.
 
 The fork that `/fork` leaves running in the background does not change the row:
 neither its state, nor its title, nor the conversation that `R` resumes, which is
@@ -429,12 +430,12 @@ The option `claude-manager-resume-stop-running` (group `claude-manager`, with
 `M-x customize-option`) decides what to do with a conversation in the background,
 and also with a process that is still alive on the remote host:
 
-- `ask` (default): the operation pauses in `CONFIRMAR` and asks when you press
+- `ask` (default): the operation pauses in `CONFIRM` and asks when you press
   `R` on the row, as described above.
 - `t`: stops it without asking. If it does not stop, nothing is launched and you
-  get the same error as when accepting the question: `No se pudo detener la sesión
-  en segundo plano ID[ en HOST]` for the background session, or `No se pudo
-  terminar la conversación activa en HOST` for the remote host process.
+  get the same error as when accepting the question: `Could not stop the
+  background session ID[ on HOST]` for the background session, or `Could not end
+  the active conversation on HOST` for the remote host process.
 - `nil`: never stops it and shows the rejection message, without pausing.
 
 ```elisp
@@ -560,7 +561,7 @@ registry and receiving events never touch the network.
 On macOS, `claude` stores its credentials in the keychain, which may be locked
 over SSH. If the Mac has a graphical session open, the keychain is already unlocked
 and nothing is asked. If not (for example, after a reboot without logging in to the
-desktop), the operation pauses in `CONFIRMAR`; with `R` on the row, Emacs asks in
+desktop), the operation pauses in `CONFIRM`; with `R` on the row, Emacs asks in
 the minibuffer for the Mac's login password, without showing it, and checks it
 before launching anything: if it is wrong, there is an error that names the host
 and the session is not created. It is only kept in memory if `password-cache` is
@@ -571,22 +572,22 @@ arguments of any process or in the terminal.
 ### Connection loss and resuming
 
 SSH reports a dropped connection in about 45 s (`ServerAliveInterval`); the
-session then moves to `MUERTA (conexión)`, which is distinct from a normal exit of
-Claude (`MUERTA`). `R` resumes the conversation on the same host and directory,
+session then moves to `DEAD (connection)`, which is distinct from a normal exit of
+Claude (`DEAD`). `R` resumes the conversation on the same host and directory,
 keeping name and tags.
 
 If after the drop the remote `claude` is still alive (`sshd` may take a while to
-notice), `R` leaves the row in `CONFIRMAR` and, with another `R`, asks whether to
+notice), `R` leaves the row in `CONFIRM` and, with another `R`, asks whether to
 kill that process. If you answer no, no second process is launched and the session
-is still `MUERTA`; if you answer yes, it is sent TERM, up to 10 s are waited, and
+is still `DEAD`; if you answer yes, it is sent TERM, up to 10 s are waited, and
 only then is it relaunched. If it does not end, there is an error and the session
-is still `MUERTA`.
+is still `DEAD`.
 
 `k` kills the session; the remote process and its socket disappear within a few
 seconds. If you resume with `R` right after `k`, the remote process may take a
 while to end: for about 12 s after the `k`, `R` rechecks the host once per second
 before asking whether to kill the conversation that is still active; meanwhile the
-row shows `RETOMANDO` and Emacs stays free.
+row shows `RESUMING` and Emacs stays free.
 
 ### Security
 
@@ -680,6 +681,19 @@ Sessions opened before `claude-manager-idle-output-interval` existed keep showin
 every output immediately until you resume them: kill them with `k` and resume them
 with `R` (see [Idle output](#idle-output)).
 
+The interface is now entirely in English, and there is no language option. If some
+of your configuration matches the visible text (for example, a hook that searches
+the panel for `PERMISO`, or code that sorts by the column named `Estado`), it must
+use the new text. Saved sessions are not affected, because the registry does not
+store labels.
+
+| Before                                                 | Now                                             |
+|--------------------------------------------------------|-------------------------------------------------|
+| `PERMISO`, `TERMINÓ`, `TRABAJANDO`, `ESPERA`, `MUERTA` | `PERMISSION`, `DONE`, `WORKING`, `IDLE`, `DEAD` |
+| `MUERTA (conexión)`                                    | `DEAD (connection)`                             |
+| `INICIANDO`, `RETOMANDO`, `DETENIENDO`, `CONFIRMAR`    | `STARTING`, `RESUMING`, `STOPPING`, `CONFIRM`   |
+| `Estado`, `Nombre`, `Tiempo`, `Herr.`                  | `State`, `Name`, `Time`, `Tool`                 |
+
 ## Limitations
 
 - Only sessions launched from Emacs with this package are shown (not tmux or other
@@ -701,7 +715,7 @@ with `R` (see [Idle output](#idle-output)).
   event corrects the state.
 - Two events very close together can arrive out of order, because each one travels in
   its own detached `nc`. For example, a late `PostToolUse` after `Stop` would leave
-  the row in `TRABAJANDO` until the next event.
+  the row in `WORKING` until the next event.
 - After `/clear`, if Emacs dies before the next prompt, `R` resumes the previous
   conversation.
 - There are no notifications (sound, desktop) when a session changes state.
@@ -963,8 +977,8 @@ stays intact:
    ```
 
 2. In Emacs: `M-x claude-manager`, `c`, choose a directory. The session opens.
-3. Type `hola` and send it. In the panel, the row moves to `TRABAJANDO` and, when the turn
-   ends, to `TERMINÓ` (or to `ESPERA` if you are viewing its buffer). Claude must not
-   notice any wait because of Emacs.
+3. Type `hola` and send it. In the panel, the row moves to `WORKING` and, when the
+   turn ends, to `DONE` (or to `IDLE` if you are viewing its buffer). Claude must
+   not notice any wait because of Emacs.
 4. Repeat `sha256sum ~/.claude/settings.json`: the hash must be identical to the one in
    step 1.

@@ -47,9 +47,9 @@ Each request SHALL be a single line with a JSON object terminated by a newline, 
 An `event` message SHALL carry `emacs_id`, the UUID that identifies the session in Emacs, and `event`, an object with at least `hook_event_name` (one of the events the system registers) and `session_id` (a UUID). The optional event fields SHALL be texts of bounded length; fields inside `event` that the system does not know MUST be ignored. A valid event SHALL produce the same effect on the session as today and has no response.
 
 #### Scenario: Valid event
-- **GIVEN** a live session in TRABAJANDO
+- **GIVEN** a live session in WORKING
 - **WHEN** a `Stop` event arrives through the channel with its `emacs_id` and a UUID `session_id`
-- **THEN** within at most 1 second the session moves to TERMINÓ
+- **THEN** within at most 1 second the session moves to DONE
 
 #### Scenario: Extra field inside the event
 - **WHEN** a valid event arrives whose `event` object carries a field the system does not know
@@ -95,7 +95,7 @@ The channel SHALL close a connection that does not complete its line within 5 se
 - **AND** Emacs keeps responding to the user without perceptible pauses
 
 #### Scenario: Burst of valid events
-- **GIVEN** four sessions in TRABAJANDO that send events continuously
+- **GIVEN** four sessions in WORKING that send events continuously
 - **WHEN** the user edits a file in another buffer
 - **THEN** editing responds without perceptible pauses and each session reflects its latest state
 

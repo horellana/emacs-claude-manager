@@ -31,13 +31,13 @@
   "Session states from most to least needing attention.")
 
 (defun claude-manager-panel-state-label (state)
-  "Return the Spanish label shown for STATE."
+  "Return the label shown for STATE."
   (pcase state
-    ('needs-permission "PERMISO")
-    ('done "TERMINÓ")
-    ('working "TRABAJANDO")
-    ('idle "ESPERA")
-    ('dead "MUERTA")
+    ('needs-permission "PERMISSION")
+    ('done "DONE")
+    ('working "WORKING")
+    ('idle "IDLE")
+    ('dead "DEAD")
     (_ (format "%s" state))))
 
 (defun claude-manager-panel-format-elapsed (seconds)
@@ -57,13 +57,13 @@
          (directory-file-name (or (claude-manager-session-dir session) ""))))))
 
 (defconst claude-manager-panel--step-labels
-  '((starting . "INICIANDO") (resuming . "RETOMANDO")
-    (stopping . "DETENIENDO") (confirm . "CONFIRMAR"))
+  '((starting . "STARTING") (resuming . "RESUMING")
+    (stopping . "STOPPING") (confirm . "CONFIRM"))
   "Label shown in place of the state while an operation is in this step.")
 
 (defun claude-manager-panel--rank (session)
   "Return the position of SESSION in the order of attention.
-A session waiting for the answer to a question ranks with NECESITA-PERMISO."
+A session waiting for the answer to a question ranks with PERMISSION."
   (let ((state (if (eq 'confirm (claude-manager-operation-step
                                  (claude-manager-session-id session)))
                    'needs-permission
@@ -101,8 +101,8 @@ From LOW it uses `claude-manager-context-high', from HIGH
   :group 'claude-manager)
 
 (defcustom claude-manager-panel-attention-delay 300
-  "Seconds after which the Tiempo column of a waiting session is highlighted.
-It applies to the PERMISO and TERMINÓ states."
+  "Seconds after which the Time column of a waiting session is highlighted.
+It applies to the PERMISSION and DONE states."
   :type 'natnum
   :group 'claude-manager)
 
@@ -157,22 +157,22 @@ A dead row is dimmed everywhere; then the special values `—', `…', blank and
                    'claude-manager-host-remote))))))))
 
 (defconst claude-manager-panel--state-help
-  '((needs-permission . "Espera tu permiso para usar una herramienta")
-    (done . "Terminó su turno y espera tu siguiente instrucción")
-    (working . "Está trabajando")
-    (idle . "En espera, sin turno en curso")
-    (dead . "La sesión terminó"))
-  "Tooltip of the Estado column for each state.")
+  '((needs-permission . "Waiting for your permission to use a tool")
+    (done . "Finished its turn and waits for your next instruction")
+    (working . "Working")
+    (idle . "Idle, with no turn in progress")
+    (dead . "The session ended"))
+  "Tooltip of the State column for each state.")
 
 (defconst claude-manager-panel--step-help
-  '((starting . "Iniciando la sesión")
-    (resuming . "Retomando la sesión")
-    (stopping . "Deteniendo lo que sigue activo de la conversación")
-    (confirm . "Espera tu respuesta: pulsa R para responder o k para cancelar"))
-  "Tooltip of the Estado column for each step of an operation.")
+  '((starting . "Starting the session")
+    (resuming . "Resuming the session")
+    (stopping . "Stopping what is still active of the conversation")
+    (confirm . "Waiting for your answer: press R to answer or k to cancel"))
+  "Tooltip of the State column for each step of an operation.")
 
 (defun claude-manager-panel--state-help (session)
-  "Return the tooltip of the Estado cell of SESSION.
+  "Return the tooltip of the State cell of SESSION.
 The error of its last failed operation, if any, follows the description."
   (let* ((id (claude-manager-session-id session))
          (step (claude-manager-operation-step id))
@@ -181,7 +181,7 @@ The error of its last failed operation, if any, follows the description."
                 (step (cdr (assq step claude-manager-panel--step-help)))
                 ((and (eq (claude-manager-session-state session) 'dead)
                       (claude-manager-session-lost-connection session))
-                 "La sesión terminó porque se perdió la conexión con el host")
+                 "The session ended because the connection to the host was lost")
                 (t (cdr (assq (claude-manager-session-state session)
                               claude-manager-panel--state-help))))))
     (if error-text (concat base "\n" error-text) base)))
@@ -197,8 +197,8 @@ and the tooltip of its parts, so it is returned as is."
             (help (pcase column
                     ('state (claude-manager-panel--state-help session))
                     ('context (if (string-suffix-p "%" text)
-                                  (format "Contexto usado: %s" text)
-                                "Contexto usado: sin dato todavía")))))
+                                  (format "Context used: %s" text)
+                                "Context used: no data yet")))))
         (propertize (if (eq column 'wt) (substring-no-properties text) text)
                     'face face 'help-echo help)))))
 
@@ -220,7 +220,7 @@ and the tooltip of its parts, so it is returned as is."
                                  claude-manager-panel--step-labels)))
                      ((and (eq (claude-manager-session-state s) 'dead)
                            (claude-manager-session-lost-connection s))
-                      "MUERTA (conexión)")
+                      "DEAD (connection)")
                      (t (claude-manager-panel-state-label
                          (claude-manager-session-state s))))
                     (or (funcall claude-manager-panel-name-function s) "")
@@ -275,9 +275,9 @@ and the tooltip of its parts, so it is returned as is."
 
 (define-derived-mode claude-manager-panel-mode tabulated-list-mode "Claude"
   "Major mode listing the Claude Code sessions managed from Emacs."
-  (setq tabulated-list-format [("Estado" 12 nil) ("Nombre" 30 nil)
-                               ("Tags" 20 nil) ("Tiempo" 6 nil)
-                               ("Herr." 10 nil) ("Sub" 3 nil) ("Ctx" 4 nil)
+  (setq tabulated-list-format [("State" 12 nil) ("Name" 30 nil)
+                               ("Tags" 20 nil) ("Time" 6 nil)
+                               ("Tool" 10 nil) ("Sub" 3 nil) ("Ctx" 4 nil)
                                ("WT" 8 nil) ("Host" 10 nil)]
         tabulated-list-padding 1
         tabulated-list-sort-key nil

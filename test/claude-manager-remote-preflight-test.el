@@ -345,7 +345,7 @@ Return the plist it gives; signal a `user-error' with its text if it fails."
   (claude-manager-remote-test-with
     :env (list claude-manager-remote-preflight-test--no-auth)
     (should (equal (claude-manager-remote-preflight-test--error)
-                   "Claude Code no tiene la sesión iniciada en testhost"))))
+                   "Claude Code is not logged in on testhost"))))
 
 (ert-deftest claude-manager-remote-preflight-decides-auth-by-logged-in-not-by-exit-code ()
   :tags '(:integration)
@@ -357,7 +357,7 @@ Return the plist it gives; signal a `user-error' with its text if it fails."
     :env (list claude-manager-remote-preflight-test--no-auth
                "SSH_STUB_AUTH_EXIT=0")
     (should (equal (claude-manager-remote-preflight-test--error)
-                   "Claude Code no tiene la sesión iniciada en testhost"))))
+                   "Claude Code is not logged in on testhost"))))
 
 (ert-deftest claude-manager-remote-preflight-unlocks-the-open-keychain-on-darwin-before-checking-auth ()
   :tags '(:integration)
@@ -1055,7 +1055,7 @@ Either may be nil.  The body is attachment lines, generated here."
         (should (null calls))
         (should (process-live-p proc))
         (claude-manager-test-advance-clock 0.2)
-        (should (equal '((nil "testhost no respondió en 3 s")) calls))
+        (should (equal '((nil "testhost did not respond within 3 s")) calls))
         (should (claude-manager-test-wait-until
                  (lambda () (not (claude-manager-remote-test-process-alive-p pid)))
                  2))

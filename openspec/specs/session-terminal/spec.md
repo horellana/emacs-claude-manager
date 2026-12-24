@@ -37,15 +37,15 @@ In a session buffer, `S-RET` SHALL insert a newline in Claude Code's input witho
 - **GIVEN** the buffer of a live session with text typed in Claude Code's input
 - **WHEN** the user presses `S-RET` and then types more text
 - **THEN** the input contains both lines and has not been sent
-- **AND** the session does not move to TRABAJANDO
+- **AND** the session does not move to WORKING
 
 #### Scenario: RET sends the input
 - **GIVEN** the buffer of a live session with text typed in the input
 - **WHEN** the user presses `RET`
-- **THEN** Claude Code receives the prompt and the session moves to TRABAJANDO
+- **THEN** Claude Code receives the prompt and the session moves to WORKING
 
 #### Scenario: C-g sends Esc
-- **GIVEN** a live session in TRABAJANDO whose buffer is selected
+- **GIVEN** a live session in WORKING whose buffer is selected
 - **WHEN** the user presses `C-g`
 - **THEN** Claude Code receives Esc and interrupts the turn
 
@@ -187,7 +187,7 @@ The user SHALL be able to choose how many lines Claude Code scrolls per notch of
 - **AND** the global Claude Code configuration on `mac` does not change
 
 #### Scenario: Resume a session
-- **GIVEN** a MUERTA session created with speed 3
+- **GIVEN** a DEAD session created with speed 3
 - **WHEN** the user changes the speed to 5 and resumes the session
 - **THEN** Claude Code receives speed 5
 

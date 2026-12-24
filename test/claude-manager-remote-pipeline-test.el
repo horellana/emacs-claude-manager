@@ -237,7 +237,7 @@ The remote script is generated at create time, so BODY must contain the creates.
                  15))
         (should (eql 3 (claude-manager-host-exit-status
                         (claude-manager-session-handle s))))
-        (should (equal "MUERTA" (claude-manager-remote-core-test-label id)))
+        (should (equal "DEAD" (claude-manager-remote-core-test-label id)))
         (should-not (claude-manager-session-lost-connection s))
         (should-not (password-in-cache-p
                      claude-manager-remote-core-test--password-key))
@@ -260,10 +260,10 @@ The remote script is generated at create time, so BODY must contain the creates.
       (claude-manager-remote-core-test-seed (list :id id :dir dir))
       (claude-manager-test-launched (claude-manager-resume id))
       (should (claude-manager-remote-core-test-wait-ready))
-      (should (claude-manager-remote-core-test-wait-label id "ESPERA"))
+      (should (claude-manager-remote-core-test-wait-label id "IDLE"))
       (should-not (file-symlink-p stale))
       (claude-manager-remote-pipeline-test--step 1)
-      (should (claude-manager-remote-core-test-wait-label id "TRABAJANDO" 2.0)))))
+      (should (claude-manager-remote-core-test-wait-label id "WORKING" 2.0)))))
 
 ;;; T112 the whole pipeline
 
@@ -288,15 +288,15 @@ The remote script is generated at create time, so BODY must contain the creates.
       (should (equal (file-truename dir)
                      (claude-manager-remote-core-test-ctl-read "cwd")))
       (claude-manager-core-test-flush)
-      (should (equal "ESPERA" (nth 0 (claude-manager-core-test-row id))))
-      (should (equal "ESPERA"
+      (should (equal "IDLE" (nth 0 (claude-manager-core-test-row id))))
+      (should (equal "IDLE"
                      (nth 0 (claude-manager-core-test-row
                              (claude-manager-session-id local)))))
       (cl-loop
-       for (step state label) in '((1 working "TRABAJANDO")
-                                   (2 needs-permission "PERMISO")
-                                   (3 working "TRABAJANDO")
-                                   (4 done "TERMINÓ"))
+       for (step state label) in '((1 working "WORKING")
+                                   (2 needs-permission "PERMISSION")
+                                   (3 working "WORKING")
+                                   (4 done "DONE"))
        do
        (when (= step 4)
          ;; The Stop must not find the terminal in the selected window.
@@ -418,20 +418,20 @@ The remote script is generated at create time, so BODY must contain the creates.
                   (claude-manager-core-test-flush)
                   (and (equal la (nth 0 (claude-manager-core-test-row ia)))
                        (equal lb (nth 0 (claude-manager-core-test-row ib))))))
-        (should (labels-are "ESPERA" "ESPERA"))
+        (should (labels-are "IDLE" "IDLE"))
         (claude-manager-remote-pipeline-test--step 1 ia)
-        (should (claude-manager-remote-core-test-wait-label ia "TRABAJANDO" 2))
-        (should (labels-are "TRABAJANDO" "ESPERA"))
+        (should (claude-manager-remote-core-test-wait-label ia "WORKING" 2))
+        (should (labels-are "WORKING" "IDLE"))
         (claude-manager-remote-pipeline-test--step 1 ib)
         (claude-manager-remote-pipeline-test--step 2 ib)
-        (should (claude-manager-remote-core-test-wait-label ib "PERMISO" 2))
-        (should (labels-are "TRABAJANDO" "PERMISO"))
+        (should (claude-manager-remote-core-test-wait-label ib "PERMISSION" 2))
+        (should (labels-are "WORKING" "PERMISSION"))
         (claude-manager-remote-pipeline-test--step 2 ia)
-        (should (claude-manager-remote-core-test-wait-label ia "PERMISO" 2))
-        (should (labels-are "PERMISO" "PERMISO"))
+        (should (claude-manager-remote-core-test-wait-label ia "PERMISSION" 2))
+        (should (labels-are "PERMISSION" "PERMISSION"))
         (claude-manager-remote-pipeline-test--step 3 ib)
-        (should (claude-manager-remote-core-test-wait-label ib "TRABAJANDO" 2))
-        (should (labels-are "PERMISO" "TRABAJANDO"))))))
+        (should (claude-manager-remote-core-test-wait-label ib "WORKING" 2))
+        (should (labels-are "PERMISSION" "WORKING"))))))
 
 ;;; T115 nothing installed or changed on the remote
 
@@ -635,7 +635,7 @@ The remote script is generated at create time, so BODY must contain the creates.
                                    (claude-manager-remote-core-test-stub-args)))))
       (should-not (file-symlink-p stale))
       (claude-manager-remote-pipeline-test--step 1)
-      (should (claude-manager-remote-core-test-wait-label id "TRABAJANDO" 2.0)))))
+      (should (claude-manager-remote-core-test-wait-label id "WORKING" 2.0)))))
 
 (ert-deftest claude-manager-resume-still-detects-a-live-orphan-of-the-conversation-id-when-it-differs-from-the-emacs-id ()
   "A live remote claude with --resume CLAUDE-ID makes the resume ask, whatever the Emacs id."
@@ -649,7 +649,7 @@ The remote script is generated at create time, so BODY must contain the creates.
       (let ((pgid (claude-manager-remote-test-spawn-orphan claude-id)))
         (claude-manager-remote-core-test-ui nil nil
           (should (string-match-p
-                   "activa"
+                   "still active"
                    (claude-manager-core-test-late-error
                      (claude-manager-resume id) 'declined)))
           (should (= 1 (length claude-manager-remote-core-test--confirm-prompts))))

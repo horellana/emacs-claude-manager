@@ -31,9 +31,9 @@
 It applies to a background session (local or remote) and to a live process of
 the conversation on a remote host.  `ask' asks first; t stops it without
 asking; nil never stops it and refuses the resume.  Any other value asks."
-  :type '(choice (const :tag "Preguntar" ask)
-                 (const :tag "Detener sin preguntar" t)
-                 (const :tag "No detener nunca" nil))
+  :type '(choice (const :tag "Ask" ask)
+                 (const :tag "Stop without asking" t)
+                 (const :tag "Never stop" nil))
   :group 'claude-manager)
 
 (defvar claude-manager-backend nil
@@ -282,12 +282,12 @@ Wire its exit; signal `user-error' if it cannot start."
 ;; user pauses the operation (`--op-ask'); R on its row answers it.
 
 (defconst claude-manager-core--busy-text
-  "Ya hay una operación en curso en esta sesión")
+  "This session already has an operation in progress")
 
-(defconst claude-manager-core--cancelled-text "Operación cancelada")
+(defconst claude-manager-core--cancelled-text "Operation cancelled")
 
 (defconst claude-manager-core--expired-text
-  "La confirmación caducó; no se retomó la sesión")
+  "The confirmation expired; the session was not resumed")
 
 (defun claude-manager-core-check-idle (id)
   "Signal a `user-error' if session ID has an operation in progress."
@@ -409,11 +409,11 @@ An error of the preflight ends OP.  CLAUDE-ID, RESUME and SOCK-ID are as in
             op 'cancelled claude-manager-core--expired-text)))))
 
 (defun claude-manager-core--op-working-step (op)
-  "Return the step OP shows while it works: INICIANDO or RETOMANDO."
+  "Return the step OP shows while it works: STARTING or RESUMING."
   (if (eq (claude-manager-op-type op) 'create) 'starting 'resuming))
 
 (defun claude-manager-core--op-pause (op question decline continue &optional ask)
-  "Pause OP in CONFIRMAR until the user answers QUESTION with R on its row.
+  "Pause OP in CONFIRM until the user answers QUESTION with R on its row.
 Without ASK, the question is asked with `y-or-n-p': yes calls CONTINUE, no ends
 OP `declined' with the text DECLINE.  With ASK, a function that reads the
 answer (a hidden password), CONTINUE is called with what it returns."
@@ -421,7 +421,7 @@ answer (a hidden password), CONTINUE is called with what it returns."
         (list :question question :decline decline :continue continue :ask ask))
   (claude-manager-core--op-set-step op 'confirm)
   (claude-manager-core--op-arm-expiry op)
-  (message "%s" (format "«%s»: %s Pulsa R en el panel para responder o k para cancelar."
+  (message "%s" (format "\"%s\": %s Press R in the panel to answer or k to cancel."
                         (claude-manager-naming-effective-name
                          (claude-manager-op-session op))
                         (string-trim question))))
@@ -429,7 +429,7 @@ answer (a hidden password), CONTINUE is called with what it returns."
 (defun claude-manager-core--op-ask (op question decline continue)
   "Decide whether OP may go on, following `claude-manager-resume-stop-running'.
 t calls CONTINUE; nil ends OP `declined' with the text DECLINE; any other value
-pauses OP in CONFIRMAR until the user answers QUESTION with R on its row, which
+pauses OP in CONFIRM until the user answers QUESTION with R on its row, which
 then calls CONTINUE, or ends OP `declined' with DECLINE."
   (cond
    ((eq claude-manager-resume-stop-running t) (funcall continue))
@@ -440,7 +440,7 @@ then calls CONTINUE, or ends OP `declined' with DECLINE."
 (defun claude-manager-core-answer (id)
   "Ask the question the paused operation of session ID waits for; go on.
 The expiry is cancelled while the question is open and armed again if the user
-quits it, so the pause stays.  The operation leaves CONFIRMAR as soon as the
+quits it, so the pause stays.  The operation leaves CONFIRM as soon as the
 answer is accepted.  Signal a `user-error' if ID is not paused."
   (let* ((op (claude-manager-operation-get id))
          (pause (and op (claude-manager-op-pause op))))
@@ -503,20 +503,20 @@ Each is released before its process is aborted, so no callback acts."
   "Call THEN with the verified keychain password of REMOTE for OP, or nil.
 PRE is the preflight plist: THEN gets nil at once when the keychain is not
 locked.  A remembered password is verified in the background; otherwise OP
-pauses in CONFIRMAR and R asks it, hidden.  The password is cached only once it
+pauses in CONFIRM and R asks it, hidden.  The password is cached only once it
 works; a wrong one is forgotten and ends OP with an error naming the host."
   (if (not (eq (plist-get pre :auth) 'locked))
       (funcall then nil)
     (let* ((host (plist-get remote :host))
            (key (claude-manager-core--password-key host))
-           (prompt (format "Contraseña del llavero de %s: " host))
+           (prompt (format "Keychain password for %s: " host))
            (cached (password-read-from-cache key)))
       (cl-labels
           ((fail ()
              (password-cache-remove key)
              (claude-manager-core--op-finish
               op 'error
-              (format "No se pudo desbloquear el llavero de %s con esa contraseña"
+              (format "Could not unlock the keychain of %s with that password"
                       host)))
            (verify (password)
              (if (or (not (stringp password)) (string-empty-p password))
@@ -536,7 +536,7 @@ works; a wrong one is forgotten and ends OP with an error naming the host."
         (if cached
             (verify (copy-sequence cached))
           (claude-manager-core--op-pause
-           op prompt (format "No se desbloqueó el llavero de %s" host) #'verify
+           op prompt (format "The keychain of %s was not unlocked" host) #'verify
            (lambda ()
              (let ((password (password-read prompt key)))
                (and (stringp password) (copy-sequence password))))))))))
@@ -716,7 +716,7 @@ dash rejects that form."
           pgid pgid (* claude-manager-core--end-orphan-wait 5) pgid))
 
 (defun claude-manager-core--op-remote-call (op remote script failure then)
-  "Run SCRIPT on REMOTE in the background as a step of OP, showing DETENIENDO.
+  "Run SCRIPT on REMOTE in the background as a step of OP, showing STOPPING.
 The ssh call is capped at `claude-manager-core--remote-call-cap' seconds.  When
 it ends with 0, call THEN with its stdout; otherwise OP ends with an error, the
 text FAILURE."
@@ -740,7 +740,7 @@ with an error if the group is still there or the call is not done in
 `claude-manager-core--remote-call-cap' seconds."
   (claude-manager-core--op-remote-call
    op remote (claude-manager-core--end-orphan-script pgid)
-   (format "No se pudo terminar la conversación activa en %s"
+   (format "Could not end the active conversation on %s"
            (plist-get remote :host))
    (lambda (_stdout) (funcall then))))
 
@@ -796,7 +796,7 @@ error if the session is still there."
      (claude-manager-core--stop-background-script
       (plist-get pre :claude) (plist-get pre :jq) (plist-get pre :timeout)
       short-id (plist-get pre :background-claude-id) root-id)
-     (format "No se pudo detener la sesión en segundo plano %s en %s"
+     (format "Could not stop the background session %s on %s"
              short-id (plist-get remote :host))
      (lambda (stdout)
        (let ((target (alist-get "target"
@@ -810,17 +810,17 @@ error if the session is still there."
 
 (defun claude-manager-core--background-texts (short-id host)
   "Return (QUESTION . REFUSAL) for background session SHORT-ID, on HOST or nil."
-  (let ((where (if host (format " en %s" host) "")))
-    (cons (format "La conversación sigue en segundo plano (%s)%s. ¿Detenerla y retomarla aquí? "
+  (let ((where (if host (format " on %s" host) "")))
+    (cons (format "The conversation is still in the background (%s)%s. Stop it and resume it here? "
                   short-id where)
-          (format "La conversación sigue en segundo plano%s: ábrela con «claude attach %s»"
+          (format "The conversation is still in the background%s: open it with \"claude attach %s\""
                   where short-id))))
 
 (defun claude-manager-core--orphan-texts (host)
   "Return (QUESTION . REFUSAL) for the live process of the conversation on HOST."
-  (cons (format "La conversación sigue activa en %s. ¿Terminarla y retomarla aquí? "
+  (cons (format "The conversation is still active on %s. End it and resume it here? "
                 host)
-        (format "La conversación sigue activa en %s" host)))
+        (format "The conversation is still active on %s" host)))
 
 (defun claude-manager-core--await-remote-end (op remote claude-id pre then)
   "Call THEN with PRE, asked again until the killed session of OP has ended.
@@ -1015,7 +1015,7 @@ with an error when DEADLINE passes, the short id being in the text."
       ((>= (claude-manager-now) deadline)
        (claude-manager-core--op-finish
         op 'error
-        (format "No se pudo detener la sesión en segundo plano %s"
+        (format "Could not stop the background session %s"
                 short-id)))
       (t (setf (claude-manager-op-timer op)
                (claude-manager-run-at

@@ -455,7 +455,7 @@ Inside BODY, `shell' is the absolute path of the shell and the test runs in
       (claude-manager-panel-refresh)
       (let ((cells (cdr (assoc (claude-manager-session-id session)
                                (claude-manager-worktrees-test-rows)))))
-        (should (equal "ESPERA" (nth 0 cells)))
+        (should (equal "IDLE" (nth 0 cells)))
         (should (equal "?" (nth 7 cells)))
         (should (equal "local" (nth 8 cells)))))))
 

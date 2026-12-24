@@ -184,7 +184,7 @@
       (should (claude-manager-core-test-wait-state s 'dead))
       (should-not (claude-manager-host-live-p h))
       (claude-manager-core-test-flush)
-      (should (equal "MUERTA" (nth 0 (claude-manager-core-test-row id)))))))
+      (should (equal "DEAD" (nth 0 (claude-manager-core-test-row id)))))))
 
 (ert-deftest claude-manager-kill-command-cancelled-changes-nothing ()
   "T95: when the user does not confirm, the session carries on."
@@ -298,14 +298,14 @@
       (should (claude-manager-test-wait-until
                (lambda ()
                  (claude-manager-core-test-flush 1)
-                 (equal "ESPERA" (nth 0 (claude-manager-core-test-row id))))
+                 (equal "IDLE" (nth 0 (claude-manager-core-test-row id))))
                5))
       (claude-manager-core-test-flush)
       (let ((args (plist-get (cadr (claude-manager-core-test--starts)) :args)))
         (should (equal "--resume" (nth 0 args)))
         (should (equal (claude-manager-session-claude-session-id s) (nth 1 args)))
         (should (equal '("--name" "mio") (last args 2))))
-      (should (equal "ESPERA" (nth 0 (claude-manager-core-test-row id))))
+      (should (equal "IDLE" (nth 0 (claude-manager-core-test-row id))))
       (should (equal "mio" (nth 1 (claude-manager-core-test-row id)))))))
 
 (ert-deftest claude-manager-resume-command-refuses-a-live-row ()
@@ -337,7 +337,7 @@
     (call-interactively #'claude-manager)
     (let ((rows (claude-manager-core-test-rows)))
       (should (= 2 (length rows)))
-      (should (cl-every (lambda (r) (equal "MUERTA" (nth 1 r))) rows))
+      (should (cl-every (lambda (r) (equal "DEAD" (nth 1 r))) rows))
       (let ((a (cdr (assoc "0a1b2c3d-4e5f-4a6b-8c7d-0123456789ab" rows)))
             (b (cdr (assoc "1a1b2c3d-4e5f-4a6b-8c7d-0123456789ab" rows))))
         (should (equal "diseño-estados" (nth 1 a)))
@@ -507,12 +507,12 @@
     (let* ((s (claude-manager-core-test-create "proj"))
            (id (claude-manager-session-id s)))
       (call-interactively #'claude-manager)
-      (should (equal "ESPERA" (nth 0 (claude-manager-core-test-row id))))
+      (should (equal "IDLE" (nth 0 (claude-manager-core-test-row id))))
       (setf (claude-manager-session-state s) 'working)
-      (should (equal "ESPERA" (nth 0 (claude-manager-core-test-row id))))
+      (should (equal "IDLE" (nth 0 (claude-manager-core-test-row id))))
       (with-current-buffer (claude-manager-panel-buffer)
         (call-interactively (key-binding (kbd "g"))))
-      (should (equal "TRABAJANDO" (nth 0 (claude-manager-core-test-row id)))))))
+      (should (equal "WORKING" (nth 0 (claude-manager-core-test-row id)))))))
 
 ;;; The directory prompt never connects to a remote host
 

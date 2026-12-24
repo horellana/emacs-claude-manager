@@ -155,7 +155,7 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
     (claude-manager-panel-test--mk "s1" 'working 10
                                    :name "Fix parser" :tags '("aoc-2026"))
     (claude-manager-panel-open)
-    (should (equal '("s1" "TRABAJANDO" "Fix parser" "aoc-2026" "10s" "" "" "—" "" "local")
+    (should (equal '("s1" "WORKING" "Fix parser" "aoc-2026" "10s" "" "" "—" "" "local")
                    (car (claude-manager-panel-test--rows))))))
 
 (defun claude-manager-panel-test--cells (&rest args)
@@ -219,8 +219,8 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
   (claude-manager-panel-test--with
     (claude-manager-panel-open)
     (with-current-buffer (claude-manager-panel-buffer)
-      (should (equal [("Estado" 12 nil) ("Nombre" 30 nil) ("Tags" 20 nil)
-                      ("Tiempo" 6 nil) ("Herr." 10 nil) ("Sub" 3 nil)
+      (should (equal [("State" 12 nil) ("Name" 30 nil) ("Tags" 20 nil)
+                      ("Time" 6 nil) ("Tool" 10 nil) ("Sub" 3 nil)
                       ("Ctx" 4 nil) ("WT" 8 nil) ("Host" 10 nil)]
                      tabulated-list-format)))))
 
@@ -286,12 +286,12 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
     (should (equal "guix urgente"
                    (nth 3 (car (claude-manager-panel-test--rows)))))))
 
-(ert-deftest claude-manager-panel-state-labels-are-in-spanish ()
-  (should (equal "PERMISO" (claude-manager-panel-state-label 'needs-permission)))
-  (should (equal "TERMINÓ" (claude-manager-panel-state-label 'done)))
-  (should (equal "TRABAJANDO" (claude-manager-panel-state-label 'working)))
-  (should (equal "ESPERA" (claude-manager-panel-state-label 'idle)))
-  (should (equal "MUERTA" (claude-manager-panel-state-label 'dead))))
+(ert-deftest claude-manager-panel-state-labels-are-in-english ()
+  (should (equal "PERMISSION" (claude-manager-panel-state-label 'needs-permission)))
+  (should (equal "DONE" (claude-manager-panel-state-label 'done)))
+  (should (equal "WORKING" (claude-manager-panel-state-label 'working)))
+  (should (equal "IDLE" (claude-manager-panel-state-label 'idle)))
+  (should (equal "DEAD" (claude-manager-panel-state-label 'dead))))
 
 (ert-deftest claude-manager-panel-elapsed-time-uses-the-largest-whole-unit ()
   (should (equal "0s" (claude-manager-panel-format-elapsed 0)))
@@ -579,9 +579,9 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
     (let ((s (claude-manager-panel-test--mk "op-row" 'dead 5)))
       (claude-manager-panel-open)
       (claude-manager-panel-test--with-steps '("op-row")
-        (should (equal "MUERTA" (claude-manager-panel-test--state-cell "op-row")))
-        (dolist (case '((starting . "INICIANDO") (resuming . "RETOMANDO")
-                        (stopping . "DETENIENDO") (confirm . "CONFIRMAR")))
+        (should (equal "DEAD" (claude-manager-panel-test--state-cell "op-row")))
+        (dolist (case '((starting . "STARTING") (resuming . "RESUMING")
+                        (stopping . "STOPPING") (confirm . "CONFIRM")))
           (claude-manager-operation-set-step "op-row" (car case))
           (should (eq (car case) (claude-manager-operation-step "op-row")))
           (should (equal (cdr case)
@@ -589,7 +589,7 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
           (should (eq 'dead (claude-manager-session-state s))))
         (claude-manager-operation-set-step "op-row" nil)
         (should (null (claude-manager-operation-step "op-row")))
-        (should (equal "MUERTA" (claude-manager-panel-test--state-cell "op-row")))))))
+        (should (equal "DEAD" (claude-manager-panel-test--state-cell "op-row")))))))
 
 (ert-deftest claude-manager-panel-operation-step-of-a-live-state-is-shown-instead-of-it ()
   "T32: the step replaces the label whatever the state; the other rows are untouched."
@@ -599,8 +599,8 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
       (claude-manager-panel-open)
       (claude-manager-panel-test--with-steps '("op-idle")
         (claude-manager-operation-set-step "op-idle" 'stopping)
-        (should (equal "DETENIENDO" (claude-manager-panel-test--state-cell "op-idle")))
-        (should (equal "TRABAJANDO" (claude-manager-panel-test--state-cell "op-other")))
+        (should (equal "STOPPING" (claude-manager-panel-test--state-cell "op-idle")))
+        (should (equal "WORKING" (claude-manager-panel-test--state-cell "op-other")))
         (should (eq 'idle (claude-manager-session-state s)))))))
 
 (ert-deftest claude-manager-panel-a-row-waiting-for-confirmation-sorts-before-every-done-working-idle-and-dead-row ()
@@ -639,7 +639,7 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
   "T35: a resume that fails after the command returned leaves its text in the tooltip."
   (claude-manager-core-test-with
     (let* ((id (claude-manager-uuid))
-           (text "testhost no respondió en 10 s"))
+           (text "testhost did not respond within 10 s"))
       (claude-manager-session-register
        (make-claude-manager-session
         :id id :claude-session-id id :dir "/ssh:testhost:/tmp/proj"
@@ -654,7 +654,7 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
           (should (equal text (nth 2 result)))))
       (claude-manager-core-test-flush 2)
       (let ((cell (nth 0 (claude-manager-core-test-row id))))
-        (should (equal "MUERTA" cell))
+        (should (equal "DEAD" cell))
         (should (string-match-p (regexp-quote text)
                                 (or (get-text-property 0 'help-echo cell) "")))))))
 
@@ -676,8 +676,8 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
     (claude-manager-panel-test--mk "plain" 'dead 20)
     (claude-manager-panel-open)
     (let ((rows (claude-manager-panel-test--rows)))
-      (should (equal "MUERTA (conexión)" (nth 0 (cdr (assoc "cut" rows)))))
-      (should (equal "MUERTA" (nth 0 (cdr (assoc "plain" rows))))))))
+      (should (equal "DEAD (connection)" (nth 0 (cdr (assoc "cut" rows)))))
+      (should (equal "DEAD" (nth 0 (cdr (assoc "plain" rows))))))))
 
 (ert-deftest claude-manager-panel-lost-connection-does-not-change-the-row-order ()
   "T72: a lost-connection session sorts among the dead by changed-at, as before."
