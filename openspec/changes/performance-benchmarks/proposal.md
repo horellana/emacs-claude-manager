@@ -8,9 +8,9 @@
 
 - El banco de medición pasa al repo: un Emacs gráfico en un compositor sin pantalla, a 3840x2128, con un programa falso que anima la terminal.
 - Un comando compara dos versiones del código en la misma máquina, alternando rondas, y da la diferencia con su dispersión.
-- Un workflow nuevo lo corre en cada pull request a `main` y compara el PR con `main`. No corre en los PR a `dev`.
+- Un workflow nuevo lo corre una vez por semana sobre `main`, y a mano, y compara con el último commit que salió bien. No corre en los pull requests, para no hacer más lento el paso a producción.
+- Si hay una regresión, el workflow busca con `git bisect` el commit que la introdujo y falla para avisar. La misma búsqueda se puede lanzar en local.
 - El CI usa un Emacs PGTK compilado con el parche de daños de pantalla, que se guarda en el repo. El binario no: se compila y queda en la caché de GitHub.
-- Al principio el resultado es solo informativo. Bloquear un merge queda para cuando haya datos del ruido real.
 - La suite normal sigue con el Emacs sin parche, que es el que tiene cualquier usuario.
 
 ## Capabilities
@@ -25,8 +25,8 @@ Ninguna.
 
 ## Impact
 
-- Nuevos: carpeta `bench/`, `.github/workflows/bench.yml` y objetivos en el `Makefile`.
+- Nuevos: carpeta `bench/`, `.github/workflows/bench.yml` y objetivos en el `Makefile` para medir y para buscar una regresión.
 - `README.md`: cómo medir y cómo leer el resultado.
 - El check obligatorio `test (31.1)` no cambia.
-- Consumo de CI: un job por PR a `main`, y una compilación de Emacs cuando falte en la caché.
+- Consumo de CI: un job por semana, más la búsqueda si hay regresión y una compilación de Emacs cuando falte en la caché.
 - Depende de `batch-idle-terminal-output`.

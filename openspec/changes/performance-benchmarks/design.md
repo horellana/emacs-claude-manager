@@ -15,18 +15,18 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
 ## Goals / Non-Goals
 
 **Goals:**
-- Detectar que un cambio encarece dibujar, procesar salida o escribir.
+- Detectar que un cambio encarece dibujar, procesar salida o escribir, y encontrar qué commit fue.
 - La misma medición en CI y en la máquina de un desarrollador.
 
 **Non-Goals:**
 - Un número de CPU absoluto que valga entre máquinas.
 - Medir Claude Code de verdad, ni sesiones remotas.
-- Bloquear merges desde el primer día.
+- Bloquear o retrasar merges.
 - Correr la suite de tests con el Emacs parcheado.
 
 ## Decisions
 
-1. **Comparar dos árboles, no contra un umbral fijo.** Las máquinas de CI varían entre ejecuciones. El mismo job mide la base y el PR alternando rondas (A B, B A, …), cada una en su propio Emacs. Se publica la mediana de la diferencia por ronda, con mínimo y máximo. El banco es siempre el del PR y solo cambian las fuentes del paquete, así que sirve aunque la base no tenga el banco o una opción nueva.
+1. **Comparar dos árboles, no contra un umbral fijo.** Las máquinas de CI varían entre ejecuciones. El mismo job mide la base y la versión nueva alternando rondas (A B, B A, …), cada una en su propio Emacs. Se publica la mediana de la diferencia por ronda, con mínimo y máximo. El banco es siempre el del commit que se ejecuta y solo cambian las fuentes del paquete, así que sirve aunque la base no tenga el banco o una opción nueva.
 
 2. **Escenarios.**
 
@@ -42,7 +42,7 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
 
 3. **Descartar rondas inválidas.** Cada ronda comprueba que el proceso falso escribió a su ritmo, que la terminal muestra el fotograma y que la ventana mide lo pedido. Si no, la ronda se repite, y si se repite demasiadas veces, el job falla por banco roto. Un banco roto y una regresión se informan de forma distinta.
 
-4. **Emacs PGTK con el parche, compilado en CI y guardado en caché.** El repo guarda el parche (4,7 KB), y el workflow, la versión y el sha256 del código fuente de Emacs. Se compila sin compilación nativa (en `ubuntu-26.04`, el 2026-12-23: 1 min 50 s compilar y 1 s restaurar la caché, que ocupa 64 MB), con las dependencias de `apt`, como el resto del CI, que no usa Guix. La clave de la caché sale del parche, la versión, las opciones y la imagen del runner. El workflow corre también al hacer push a `main`, solo para crear o renovar la caché, porque las de un pull request no se comparten. Si falta, el PR compila la suya. Alternativas descartadas:
+4. **Emacs PGTK con el parche, compilado en CI y guardado en caché.** El repo guarda el parche (4,7 KB), y el workflow, la versión y el sha256 del código fuente de Emacs. Se compila sin compilación nativa (en `ubuntu-26.04`, el 2026-12-23: 1 min 50 s compilar y 1 s restaurar la caché, que ocupa 64 MB), con las dependencias de `apt`, como el resto del CI, que no usa Guix. La clave de la caché sale del parche, la versión, las opciones y la imagen del runner. Con una ejecución por semana, la caché puede haberse borrado; entonces se compila otra vez, unos 2 minutos. Alternativas descartadas:
    - El binario en git: 338 MB, más que el límite de 100 MB por archivo, y enlazado a `/gnu/store`, 2,2 GB con sus dependencias.
    - Un binario en una *release*: queda como plan B si compilar tarda demasiado. Obliga a publicar también sus fuentes (GPL).
    - Guix en CI: descargaría o compilaría más de 2 GB.
@@ -55,17 +55,35 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
 
 6. **En local, con Guix.** `bench/manifest.scm` aporta `weston`, Python, la fuente y el Emacs parcheado, definido junto al parche. No se añade nada a `manifest.scm`, para no cargar el entorno de los tests. También se puede pasar otro Emacs con `EMACS=`.
 
-7. **Workflow aparte e informativo.** `bench.yml` corre en los pull requests a `main` y a mano. Publica una tabla en el resumen del job, con permiso solo de lectura y sin comentar en el PR. Un empeoramiento se marca en la tabla, pero no falla el job. No es un check obligatorio.
+7. **Una vez por semana, no en cada pull request** (decisión del autor, 2026-12-23). `bench.yml` corre los lunes sobre `main` y a mano, así que no añade espera al paso a producción. Tiene permiso solo de lectura y publica la tabla en el resumen.
+   - **Base:** el commit de la última ejecución en `main` que terminó bien, leído del historial de GitHub Actions (permiso `actions: read`). No hay estado propio que guardar. Compararse con "hace 7 días" daría por buena una regresión sin arreglar a la semana siguiente.
+   - **Sin cambios** en las fuentes del paquete desde la base, termina bien sin medir.
+   - **Con una regresión, el job falla.** No bloquea nada y es lo que avisa. Como la base no avanza, seguirá fallando hasta que se arregle.
+   - **Aceptar un empeoramiento, o fijar la primera base:** una ejecución manual en `main` que use como base ese mismo commit. Al terminar bien pasa a ser la base.
+   - `bench.py` sigue saliendo con 0 aunque haya empeoramientos, para uso local. Una opción lo hace fallar, con un código distinto del de banco roto.
 
-8. **El margen se decide con datos.** La tarea 1.3 compara `main` consigo mismo varias veces para conocer el ruido. Con eso se fija el margen a partir del cual la tabla marca un empeoramiento. Hacerlo obligatorio será otro cambio.
+8. **El margen se decide con datos.** La tarea 1.3 compara `main` consigo mismo varias veces para conocer el ruido. Con eso se fija el margen a partir del cual se marca un empeoramiento. Como el job falla al marcarlo, el margen debe quedar por encima de la dispersión vista entre versiones iguales.
+
+9. **Buscar el commit con `git bisect run`.** Arranca sola si hay regresión, y en local con un objetivo del `Makefile` que recibe el commit bueno y el malo.
+   - Solo prueba commits que tocan las fuentes del paquete (los `.el` de la raíz).
+   - Cada paso compara el commit con la base buena, midiendo solo el escenario que más empeoró en relación con su margen. Es malo si pierde al menos la mitad de lo que perdió la versión nueva. Ese corte queda lejos de los dos extremos y resiste mejor el ruido que el margen.
+   - Un commit que no compila o que no se puede medir se salta (código 125).
+   - Al terminar, compara el commit encontrado con su padre. Si la diferencia se confirma, lo da como culpable; si no, como sospechoso.
+   - Trabaja en un clon temporal, para no mover el `HEAD` ni los cambios sin commit de quien lo lanza.
+   - Si la búsqueda falla, el job informa igual de la regresión.
+
+   Con 20 commits, que es lo que entró en `main` en la semana anterior al 2026-12-23, son unos 5 pasos. Alternativa descartada: medir todos los commits de la semana, que cuesta más y no da un resultado más claro.
 
 ## Risks / Trade-offs
 
 - [El ruido de CI tapa regresiones pequeñas] → Se acepta. El objetivo son las grandes, como perder la agrupación (de 13 % a 42 %). El resto se mide en local.
 - [El parche se escribió con un LLM y su autor lo marcó "solo para uso local"; este repo es público] → El autor autorizó publicarlo aquí el 2026-12-23 (tarea 1.1). Está en `bench/pgtk-damage.patch`, con su origen, la licencia de GNU Emacs (GPL 3 o posterior) y una nota: no enviar a GNU Emacs, que no acepta código generado por LLM.
 - [El parche deja de aplicar en una versión nueva de Emacs] → La compilación falla a la vista. No hay vuelta silenciosa a un Emacs sin parche.
-- [Un PR trae código que se ejecuta en CI] → El workflow usa `pull_request`, sin secretos y con permiso de lectura.
-- [Nadie mira un resultado informativo] → El README pide revisarlo antes de aprobar un PR a `main`, y el cambio siguiente decide si se vuelve obligatorio.
+- [Una regresión llega a producción y se ve hasta una semana después] → Se acepta para no retrasar los merges. Antes de un paso delicado se puede lanzar a mano.
+- [Varias regresiones a la vez] → La búsqueda encuentra una por ejecución. Al arreglarla, la siguiente ejecución señala la otra.
+- [Muchas regresiones pequeñas quedan bajo el margen y pasan a la base] → Se acepta. Comparar a mano con una base antigua las muestra juntas.
+- [El ruido engaña a un paso de la búsqueda] → El corte a la mitad y la comprobación final con el padre. Un sospechoso no se presenta como culpable.
+- [GitHub desactiva los cron de un repo público tras 60 días sin actividad] → Se reactiva a mano. Sin commits tampoco hay regresiones que buscar.
 
 ## Migration Plan
 
