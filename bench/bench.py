@@ -2,14 +2,15 @@
 """Compara el coste de dos árboles del paquete.
 
 Uso: bench.py BASE NUEVO [--rounds N] [--max-invalid N] [--scenario NOMBRE]...
-                         [--seconds S]
+                         [--seconds S] [--fail-on-regression] [--json ARCHIVO]
 
 BASE y NUEVO son una carpeta de un repo git (su estado actual, con lo que no
 está en un commit) o una referencia del repo de la carpeta actual.  Cada ronda
 mide los dos, alternando cuál va primero, cada uno en su propio Emacs (variable
 EMACS) y su propio compositor `weston' sin pantalla.  La tabla va a la salida
-estándar y el resto a la de error.  Un empeoramiento se marca en la tabla y no
-cambia el código de salida; un banco roto, sí.
+estándar y el resto a la de error.  Un empeoramiento se marca en la tabla y solo
+cambia el código de salida con --fail-on-regression; un banco roto lo cambia
+siempre.
 """
 import argparse
 import contextlib
@@ -31,6 +32,8 @@ import traceback
 HERE = pathlib.Path(__file__).resolve().parent
 FAKE_PROGRAM = HERE / "fake-program"
 WIDTH, HEIGHT = 3840, 2128
+# El código de salida de --fail-on-regression; un banco roto es 1.
+REGRESSION = 3
 # El nombre de cada árbol en la tabla y en los mensajes.
 TREES = {"base": "base", "new": "nuevo"}
 
@@ -180,6 +183,15 @@ def render(rows):
          "empeora" if row.worse else ""]
         for row in rows]
     return "\n".join(f"| {' | '.join(cells)} |" for cells in table)
+
+
+def write_result(path, rows):
+    """Escribe ROWS en PATH como JSON, con la unidad y el margen de cada una."""
+    result = [{**dataclasses.asdict(row),
+               "unit": SCENARIOS[row.scenario].unit,
+               "margin": SCENARIOS[row.scenario].margin} for row in rows]
+    pathlib.Path(path).write_text(json.dumps({"rows": result}) + "\n",
+                                  encoding="utf-8")
 
 
 def log(message):
@@ -500,11 +512,16 @@ def parse_arguments(argv):
                              "(por defecto %(default)s)")
     parser.add_argument("--scenario", action="append", choices=SCENARIOS,
                         help="solo este escenario; se puede repetir")
+    parser.add_argument("--fail-on-regression", action="store_true",
+                        help=f"sale con {REGRESSION} si algún escenario "
+                             "empeora")
+    parser.add_argument("--json", metavar="ARCHIVO",
+                        help="escribe también el resultado como JSON")
     return parser.parse_args(argv)
 
 
 def compare(args, measure, directory):
-    """La tabla de la comparación que piden ARGS, trabajando en DIRECTORY."""
+    """Las filas de la comparación que piden ARGS, trabajando en DIRECTORY."""
     names = [n for n in SCENARIOS if n in (args.scenario or SCENARIOS)]
     trees = {tree: directory / tree for tree in TREES}
     for tree, dest in trees.items():
@@ -535,7 +552,7 @@ def compare(args, measure, directory):
 
     rounds = run_rounds(measure, args.rounds, args.max_invalid)
     margins = {name: SCENARIOS[name].margin for name in names}
-    return render(summarize(rounds, margins))
+    return summarize(rounds, margins)
 
 
 def main(argv=None, measure=None):
@@ -548,7 +565,13 @@ def main(argv=None, measure=None):
     try:
         with interruptible(), \
              tempfile.TemporaryDirectory(prefix="cmb-") as directory:
-            print(compare(args, measure, pathlib.Path(directory)), flush=True)
+            # Un resultado anterior no debe pasar por el de esta ejecución.
+            if args.json:
+                pathlib.Path(args.json).unlink(missing_ok=True)
+            rows = compare(args, measure, pathlib.Path(directory))
+            print(render(rows), flush=True)
+            if args.json:
+                write_result(args.json, rows)
     except Interrupted as interruption:
         log("interrumpido")
         return 128 + interruption.args[0]
@@ -558,6 +581,8 @@ def main(argv=None, measure=None):
     except Exception as error:
         log(f"{traceback.format_exc()}banco roto: {error}")
         return 1
+    if args.fail_on_regression and any(row.worse for row in rows):
+        return REGRESSION
     return 0
 
 

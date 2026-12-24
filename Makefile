@@ -5,6 +5,9 @@
 # Banco de rendimiento, dentro de guix shell -m bench/manifest.scm:
 #   make bench        compara el árbol actual con REF (por defecto origin/main);
 #                     acepta EMACS= y, en BENCH_ARGS, opciones de bench/bench.py
+#   make bench-bisect GOOD=commit [BAD=HEAD]  busca el commit que introdujo una
+#                     regresión; acepta EMACS= y, en BENCH_ARGS, opciones de
+#                     bench/bisect_regression.py
 #   make bench-test   tests del banco que no miden: sin pantalla ni Emacs
 #   make bench-test-integration  tests del banco con weston y un Emacs PGTK
 EMACS ?= emacs
@@ -23,17 +26,23 @@ ALL_SELECTOR  = '(not (tag :bench))
 
 # Banco de rendimiento (bench/).
 REF ?= origin/main
+BAD ?= HEAD
 BENCH_ARGS ?=
 BENCH_TESTS = python3 -B -m unittest discover -s bench -p
 
 .PHONY: test test-serial test-unit test-bench test-ssh compile lint clean
-.PHONY: bench bench-test bench-test-integration
+.PHONY: bench bench-bisect bench-test bench-test-integration
 
 bench:
 	EMACS='$(EMACS)' python3 -B bench/bench.py '$(REF)' . $(BENCH_ARGS)
 
+bench-bisect:
+	@test -n '$(GOOD)' || { echo 'uso: make bench-bisect GOOD=commit [BAD=HEAD]' >&2; exit 1; }
+	EMACS='$(EMACS)' python3 -B bench/bisect_regression.py '$(GOOD)' '$(BAD)' $(BENCH_ARGS)
+
 bench-test:
 	$(BENCH_TESTS) test_bench.py
+	$(BENCH_TESTS) test_bisect_regression.py
 
 bench-test-integration:
 	EMACS='$(EMACS)' $(BENCH_TESTS) test_bench_integration.py
