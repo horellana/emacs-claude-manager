@@ -3,7 +3,7 @@
 ## 1. Comprobar que es viable en GitHub
 
 - [x] 1.1 Confirmar con el autor si el parche puede publicarse en este repo, y anotar la respuesta en `design.md`. Si puede, añadirlo a `bench/` con su nota de origen; si no, ajustar la decisión 4 para usar Emacs PGTK sin parche.
-- [ ] 1.2 En una rama de prueba, compilar ese Emacs en GitHub Actions, guardarlo en caché, restaurarlo y abrir con él una ventana de 3840x2128 en `sway` sin pantalla. Verificar con una captura, y anotar en `design.md` el tiempo de compilación, el de restauración y el tamaño de la caché. Si compilar pasa de 30 minutos, parar y proponer el plan B.
+- [x] 1.2 En una rama de prueba, compilar ese Emacs en GitHub Actions, guardarlo en caché, restaurarlo y abrir con él una ventana de 3840x2128 en `sway` sin pantalla. Verificar con una captura, y anotar en `design.md` el tiempo de compilación, el de restauración y el tamaño de la caché. Si compilar pasa de 30 minutos, parar y proponer el plan B.
 - [ ] 1.3 Con el banco mínimo, comparar `main` consigo mismo al menos 5 veces en CI. Anotar la dispersión de cada escenario y el margen elegido en `design.md`. Si el ruido no deja ver la pérdida de la agrupación, parar y revisar el diseño.
 
 ## 2. El banco en el repo

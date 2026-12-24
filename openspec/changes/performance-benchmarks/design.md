@@ -42,14 +42,18 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
 
 3. **Descartar rondas inválidas.** Cada ronda comprueba que el proceso falso escribió a su ritmo, que la terminal muestra el fotograma y que la ventana mide lo pedido. Si no, la ronda se repite, y si se repite demasiadas veces, el job falla por banco roto. Un banco roto y una regresión se informan de forma distinta.
 
-4. **Emacs PGTK con el parche, compilado en CI y guardado en caché.** El repo guarda el parche (4,7 KB), y el workflow, la versión y el sha256 del código fuente de Emacs. Se compila sin compilación nativa, con las dependencias de `apt`, como el resto del CI, que no usa Guix. La clave de la caché sale del parche, la versión, las opciones y la imagen del runner. El workflow corre también al hacer push a `main`, solo para crear o renovar la caché, porque las de un pull request no se comparten. Si falta, el PR compila la suya. Alternativas descartadas:
+4. **Emacs PGTK con el parche, compilado en CI y guardado en caché.** El repo guarda el parche (4,7 KB), y el workflow, la versión y el sha256 del código fuente de Emacs. Se compila sin compilación nativa (en `ubuntu-26.04`, el 2026-12-23: 1 min 50 s compilar y 1 s restaurar la caché, que ocupa 64 MB), con las dependencias de `apt`, como el resto del CI, que no usa Guix. La clave de la caché sale del parche, la versión, las opciones y la imagen del runner. El workflow corre también al hacer push a `main`, solo para crear o renovar la caché, porque las de un pull request no se comparten. Si falta, el PR compila la suya. Alternativas descartadas:
    - El binario en git: 338 MB, más que el límite de 100 MB por archivo, y enlazado a `/gnu/store`, 2,2 GB con sus dependencias.
    - Un binario en una *release*: queda como plan B si compilar tarda demasiado. Obliga a publicar también sus fuentes (GPL).
    - Guix en CI: descargaría o compilaría más de 2 GB.
 
-5. **Compositor sin pantalla.** `sway` con el backend *headless*, y dibujo por software en CI. Emacs dibuja con la CPU, así que el compositor no debería cambiar la comparación; lo confirma la tarea 1.2.
+5. **Compositor sin pantalla: `weston` con el backend *headless* y GL por software** (`--renderer=gl`, `LIBGL_ALWAYS_SOFTWARE=1`), igual en CI y en local. La primera idea era `sway` con dibujo por software, suponiendo que el compositor no cambia la comparación. Medido el 2026-12-23, sí la cambia:
+   - En local, una terminal visible gasta 84 % de un núcleo con `sway` y `pixman`, y 7,5 % con `sway` y GL. Probablemente `pixman` retiene el buffer de la ventana y GTK copia la ventana entera en cada fotograma; no se ha comprobado.
+   - En CI, con `pixman`, el escenario de 4 terminales satura un núcleo con y sin agrupación, así que no distingue nada.
+   - `sway` con GL no arranca en CI, porque exige un nodo DRM de render. `weston` no lo necesita.
+   - `weston` y `sway` con GL dan lo mismo en local: 20 fotogramas presentados por segundo y 41 % de CPU sin agrupación (35 % con `weston` y GL por software).
 
-6. **En local, con Guix.** `bench/manifest.scm` aporta `sway`, Python, la fuente y el Emacs parcheado, definido junto al parche. No se añade nada a `manifest.scm`, para no cargar el entorno de los tests. También se puede pasar otro Emacs con `EMACS=`.
+6. **En local, con Guix.** `bench/manifest.scm` aporta `weston`, Python, la fuente y el Emacs parcheado, definido junto al parche. No se añade nada a `manifest.scm`, para no cargar el entorno de los tests. También se puede pasar otro Emacs con `EMACS=`.
 
 7. **Workflow aparte e informativo.** `bench.yml` corre en los pull requests a `main` y a mano. Publica una tabla en el resumen del job, con permiso solo de lectura y sin comentar en el PR. Un empeoramiento se marca en la tabla, pero no falla el job. No es un check obligatorio.
 

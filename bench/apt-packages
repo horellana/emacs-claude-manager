@@ -1,3 +1,5 @@
 fonts-dejavu-core
+libegl-mesa0
+libgl1-mesa-dri
 libgtk-3-0t64
-sway
+weston
