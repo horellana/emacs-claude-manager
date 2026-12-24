@@ -251,7 +251,8 @@ Hovering over the text explains what each number means, and `mouse-1` on it open
 the panel.
 
 The indicator lives in `global-mode-string`, so a mode line that does not show
-that variable does not show it.
+that variable does not show it. If you show that variable in the tab bar
+(`tab-bar-format-global`), the numbers appear there too, but the click does not work.
 
 ## Session buffers
 
