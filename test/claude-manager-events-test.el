@@ -1937,7 +1937,7 @@ the conversation id of SESSION."
                                   s stop :pending-agents 1)))
             (should (= 1.0 (claude-manager-session-changed-at s)))))))))
 
-(ert-deftest claude-manager-events-a-turn-with-a-subagent-is-done-only-when-claude-code-finishes ()
+(ert-deftest claude-manager-events-a-turn-with-a-subagent-is-done-only-when-claude-finishes ()
   "B11: the measured sequence, with `SubagentStop' of agents never started."
   (claude-manager-events-test--with-env
     (let ((s (claude-manager-events-test--session 'idle))
