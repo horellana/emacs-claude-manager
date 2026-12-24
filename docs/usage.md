@@ -229,6 +229,28 @@ Hovering over the `State`, `Ctx` and `WT` cells shows a tooltip that explains
 their value (for example, the percentage of context used, or that the last
 computation of `WT` failed).
 
+## Mode-line indicator
+
+The mode line can show how many sessions need you, without opening the panel. It
+is off by default:
+
+```elisp
+(claude-manager-mode-line-mode 1)
+```
+
+It reads, for example, ` Claude !1 ✓2`:
+
+- `!`: sessions waiting for your answer (`PERMISSION` or `CONFIRM`).
+- `✓`: finished sessions you have not looked at yet (`DONE`).
+
+A count of zero is omitted, and when both are zero nothing is shown. The numbers
+use the faces of the `PERMISSION` and `DONE` states (see [Colors](#colors)).
+Hovering over the text explains what each number means, and `mouse-1` on it opens
+the panel.
+
+The indicator lives in `global-mode-string`, so a mode line that does not show
+that variable does not show it.
+
 ## Session buffers
 
 Buffers are named `*claude-manager:<dir>* <name>` locally and

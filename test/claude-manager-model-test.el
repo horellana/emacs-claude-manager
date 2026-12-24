@@ -142,4 +142,24 @@
     (should-not (claude-manager-session-subagents s))
     (should (= 0 (claude-manager-session-context s)))))
 
+;;; Attention state: the rule the panel and the mode line indicator share
+
+(ert-deftest claude-manager-model-attention-state-is-the-state-unless-a-confirmation-waits ()
+  "T1: with no step, or a working one, the state; in CONFIRM, needs-permission."
+  (claude-manager-model-test--with-session s
+    (let ((id (claude-manager-session-id s)))
+      (unwind-protect
+          (dolist (state '(needs-permission done working idle dead))
+            (setf (claude-manager-session-state s) state)
+            (dolist (step '(nil starting resuming stopping))
+              (claude-manager-operation-set-step id step)
+              (should (equal (list state step state)
+                             (list state step
+                                   (claude-manager-session-attention-state s)))))
+            (claude-manager-operation-set-step id 'confirm)
+            (should (equal (list state 'needs-permission)
+                           (list state
+                                 (claude-manager-session-attention-state s)))))
+        (claude-manager-operation-set-step id nil)))))
+
 ;;; claude-manager-model-test.el ends here

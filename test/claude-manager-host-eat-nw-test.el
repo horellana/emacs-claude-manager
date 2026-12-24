@@ -22,78 +22,10 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'claude-manager-test-helper)
+(require 'claude-manager-nw-test-helper)
 
-(defconst claude-manager-host-eat-nw-test--root
-  (file-name-directory (directory-file-name claude-manager-test-dir)))
-
-(defconst claude-manager-host-eat-nw-test--timeout 30
-  "Seconds a child Emacs may run.")
-
-(defun claude-manager-host-eat-nw-test--driver (name)
-  (expand-file-name name claude-manager-test-dir))
-
-(defun claude-manager-host-eat-nw-test--read-results (file)
-  "Return the sexps of FILE, oldest first."
-  (when (file-exists-p file)
-    (with-temp-buffer
-      (insert-file-contents file)
-      (goto-char (point-min))
-      (let (forms)
-        (condition-case nil
-            (while t (push (read (current-buffer)) forms))
-          (end-of-file nil))
-        (nreverse forms)))))
-
-(defun claude-manager-host-eat-nw-test--run (driver &optional scenario)
-  "Run DRIVER (a file name in test/) in a tty Emacs; return (RESULTS . OUTPUT).
-SCENARIO is the value of CM_NW_SCENARIO.  Fail if the child does not finish,
-or reports an error."
-  (unless (executable-find "script") (ert-skip "script is not installed"))
-  (let* ((results (expand-file-name "nw-results.eld" claude-manager-test-root))
-         (process-environment
-          (append (list (concat "CM_NW_RESULTS=" results))
-                  (and scenario (list (concat "CM_NW_SCENARIO=" scenario)))
-                  process-environment))
-         (emacs (expand-file-name invocation-name invocation-directory))
-         (cmd (format "stty rows 40 cols 120; TERM=xterm-256color exec %s -nw -Q -L %s -L %s -l %s"
-                      (shell-quote-argument emacs)
-                      (shell-quote-argument
-                       (directory-file-name claude-manager-host-eat-nw-test--root))
-                      (shell-quote-argument (directory-file-name claude-manager-test-dir))
-                      (shell-quote-argument
-                       (claude-manager-host-eat-nw-test--driver driver))))
-         (out (generate-new-buffer " *cm-nw-out*"))
-         (proc (make-process :name "cm-nw" :buffer out
-                             :command (list "script" "-qec" cmd "/dev/null")
-                             :connection-type 'pipe :noquery t))
-         (finished nil))
-    (unwind-protect
-        (progn
-          (setq finished
-                (claude-manager-test-wait-for-process
-                 proc claude-manager-host-eat-nw-test--timeout))
-          (let ((forms (claude-manager-host-eat-nw-test--read-results results))
-                (output (with-current-buffer out (buffer-string))))
-            (unless finished
-              (ert-fail (list "The child Emacs did not finish in time"
-                              :results forms :output (claude-manager-host-eat-nw-test--tail output))))
-            (dolist (f forms)
-              (when (plist-get f :error)
-                (ert-fail (list "The child Emacs reported an error"
-                                :error (plist-get f :error)))))
-            (unless (cl-find-if (lambda (f) (or (plist-get f :done)
-                                                (plist-get f :skip)))
-                                forms)
-              (ert-fail (list "The child Emacs ended without finishing its scenario"
-                              :results forms :output (claude-manager-host-eat-nw-test--tail output))))
-            (cons forms output)))
-      (when (process-live-p proc)
-        (ignore-errors (signal-process proc 'SIGKILL)))
-      (kill-buffer out))))
-
-(defun claude-manager-host-eat-nw-test--tail (string)
-  "Last 400 characters of STRING."
-  (substring string (max 0 (- (length string) 400))))
+;; The child runner lives in claude-manager-nw-test-helper.el.
+(defalias 'claude-manager-host-eat-nw-test--run #'claude-manager-nw-test-run)
 
 (defun claude-manager-host-eat-nw-test--measurements (results)
   "The measurements of RESULTS (the plists that carry a :window)."
