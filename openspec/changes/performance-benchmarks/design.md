@@ -62,7 +62,20 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
    - **Aceptar un empeoramiento, o fijar la primera base:** una ejecución manual en `main` que use como base ese mismo commit. Al terminar bien pasa a ser la base.
    - `bench.py` sigue saliendo con 0 aunque haya empeoramientos, para uso local. Una opción lo hace fallar, con un código distinto del de banco roto.
 
-8. **El margen se decide con datos.** La tarea 1.3 compara `main` consigo mismo varias veces para conocer el ruido. Con eso se fija el margen a partir del cual se marca un empeoramiento. Como el job falla al marcarlo, el margen debe quedar por encima de la dispersión vista entre versiones iguales.
+8. **El margen se decide con datos.** Medido el 2026-12-23 en CI (tarea 1.3), con `main` contra sí mismo en 6 ejecuciones y contra `main` sin agrupación en 2, cada una de 6 rondas y en su propio runner:
+
+   | Escenario | Igual: medianas | Igual: rondas sueltas | Sin agrupación: medianas | Margen |
+   |---|---|---|---|---|
+   | 1 visible | -0,09 a +0,16 | -0,33 a +0,59 | +8,9 y +12,9 | 1 punto |
+   | 4, 1 visible | -0,23 a +0,13 | -0,91 a +0,78 | +9,0 y +12,6 | 1 punto |
+   | 1 oculta, 5000 líneas | -0,02 a +0,26 | -0,69 a +0,72 | +6,5 y +7,7 | 1 punto |
+   | Todo quieto | 0,00 | 0,00 | 0,00 | 0,5 puntos |
+   | Eco tras reposo | -0,10 a +0,23 ms | -0,27 a +0,50 ms | +0,07 y -0,24 ms | 1 ms |
+   | Eco seguido | -0,10 a +0,06 ms | -0,31 a +0,18 ms | -0,04 y +0,03 ms | 1 ms |
+
+   Cada margen queda por encima de la peor ronda suelta entre versiones iguales. Una ejecución de 6 rondas tardó unos 9 min 20 s, con la preparación incluida.
+
+   Los márgenes valen para CI. Un portátil con otras cosas en marcha es más ruidoso: en local, una ronda suelta llegó a 3,5 puntos de diferencia entre versiones iguales. Ahí conviene mirar también el mínimo y el máximo.
 
 9. **Buscar el commit con `git bisect run`.** Arranca sola si hay regresión, y en local con un objetivo del `Makefile` que recibe el commit bueno y el malo.
    - Solo prueba commits que tocan las fuentes del paquete (los `.el` de la raíz).

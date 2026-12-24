@@ -59,15 +59,15 @@ class Scenario:
     gap: float = 0.0  # segundos entre dos teclas
 
 
-# Los márgenes son provisionales hasta la tarea 1.3, que los fijará con el ruido
-# medido en CI.  Una sesión deja de estar en reposo durante 1 s tras una tecla.
+# Cada margen supera la mayor diferencia que dio en CI una ronda suelta entre dos
+# versiones iguales (2026-12-23: 0,91 puntos y 0,50 ms).  Una sesión deja de estar en reposo durante 1 s tras una tecla.
 SCENARIOS = {
-    "visible": Scenario("%", 3.0),
-    "4, 1 visible": Scenario("%", 3.0, terminals=4),
-    "oculta 5000": Scenario("%", 3.0, visible=False, history=5000),
-    "quieto": Scenario("%", 1.0, hz=0),
-    "eco reposo": Scenario("ms", 5.0, keys=6, gap=1.25),
-    "eco seguido": Scenario("ms", 5.0, keys=25, gap=0.09),
+    "visible": Scenario("%", 1.0),
+    "4, 1 visible": Scenario("%", 1.0, terminals=4),
+    "oculta 5000": Scenario("%", 1.0, visible=False, history=5000),
+    "quieto": Scenario("%", 0.5, hz=0),
+    "eco reposo": Scenario("ms", 1.0, keys=6, gap=1.25),
+    "eco seguido": Scenario("ms", 1.0, keys=25, gap=0.09),
 }
 
 
