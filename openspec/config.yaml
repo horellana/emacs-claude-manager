@@ -1,5 +1,8 @@
 schema: spec-driven
 
+context: |
+  Write all artifacts in English.
+
 # Project context (optional)
 # Add only constraints that should guide OpenSpec artifacts and workflows.
 # Include constraints an agent cannot infer by reading the code.
@@ -7,7 +10,6 @@ schema: spec-driven
 # Example:
 #   context: |
 #     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.

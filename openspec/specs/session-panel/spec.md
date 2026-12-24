@@ -2,884 +2,884 @@
 
 ## Purpose
 
-Permite ver de un vistazo, desde Emacs, en qué estado está cada sesión de Claude Code lanzada desde Emacs, y operarlas (crear, abrir, renombrar, etiquetar, terminar y retomar) desde un único panel.
+Lets the user see at a glance, from Emacs, the state of each Claude Code session launched from Emacs, and operate on them (create, open, rename, tag, kill and resume) from a single panel.
 
 ## Requirements
 
-### Requirement: Lanzar sesiones transparentes desde Emacs
-El sistema SHALL lanzar cada sesión ejecutando el CLI oficial `claude` sin modificar en una terminal dentro de Emacs, usando la autenticación que el usuario ya tiene configurada (incluida la suscripción). El sistema MUST NOT modificar la configuración global de Claude Code del usuario.
-
-#### Scenario: Crear una sesión desde el panel
-- **WHEN** el usuario crea una sesión desde el panel eligiendo un directorio
-- **THEN** se abre un buffer de terminal con Claude Code ejecutándose en ese directorio
-- **AND** la sesión aparece en el panel
-
-#### Scenario: La configuración global queda intacta
-- **GIVEN** el archivo de configuración global de Claude Code del usuario
-- **WHEN** el usuario crea, usa y termina sesiones desde Emacs
-- **THEN** ese archivo no cambia
-
-#### Scenario: Sesiones fuera de Emacs no se ven afectadas
-- **WHEN** el usuario ejecuta `claude` en una terminal fuera de Emacs mientras hay sesiones en el panel
-- **THEN** esa sesión no aparece en el panel
-- **AND** esa sesión no envía eventos a Emacs
-
-### Requirement: Dependencias verificadas antes de lanzar
-Antes de crear o retomar una sesión, el sistema SHALL comprobar que están disponibles todos los programas externos que necesita, incluido un `nc` que admita sockets Unix. Si falta alguno, MUST negarse con un error que nombre los que faltan, sin lanzar Claude Code ni registrar nada. El sistema MUST NOT necesitar `emacsclient` ni el servidor de Emacs.
-
-#### Scenario: Falta un programa externo
-- **GIVEN** que `jq` no está instalado
-- **WHEN** el usuario crea una sesión
-- **THEN** el sistema muestra un error que nombra `jq`
-- **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
-
-#### Scenario: Retomar sin dependencias
-- **GIVEN** una sesión MUERTA y que `nc` no está instalado
-- **WHEN** el usuario la retoma
-- **THEN** el sistema muestra un error que nombra `nc` y la sesión sigue MUERTA
-
-#### Scenario: nc local sin soporte de sockets Unix
-- **GIVEN** un `nc` local que no admite sockets Unix
-- **WHEN** el usuario crea una sesión local
-- **THEN** el sistema muestra un error que nombra `nc`
-- **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
-
-#### Scenario: Sin emacsclient
-- **GIVEN** que `emacsclient` no está instalado y el servidor de Emacs no está arrancado
-- **WHEN** el usuario crea una sesión local
-- **THEN** la sesión se lanza y sus estados se actualizan en el panel
-- **AND** el servidor de Emacs sigue sin arrancar
-
-### Requirement: Listar solo sesiones lanzadas desde Emacs
-El panel SHALL listar exactamente las sesiones lanzadas desde Emacs con este sistema, vivas o muertas y aún registradas, en una lista plana sin agrupación jerárquica.
-
-#### Scenario: Varias sesiones en proyectos distintos
-- **GIVEN** tres sesiones lanzadas desde Emacs en dos proyectos distintos
-- **WHEN** el usuario abre el panel
-- **THEN** el panel muestra tres filas en una sola lista, sin secciones por proyecto
-
-### Requirement: Estado observable de cada sesión
-El sistema SHALL mantener para cada sesión uno de estos estados: NECESITA-PERMISO, TERMINÓ, TRABAJANDO, ESPERA o MUERTA, derivado de los eventos de Claude Code y del proceso, y reflejarlo en el panel en a lo sumo 1 segundo desde el evento.
-
-#### Scenario: El usuario envía un prompt
-- **WHEN** el usuario envía un prompt a una sesión
-- **THEN** la sesión pasa a TRABAJANDO
-
-#### Scenario: Claude pide permiso para una herramienta
-- **GIVEN** una sesión en TRABAJANDO
-- **WHEN** Claude Code pide al usuario permiso para continuar
-- **THEN** la sesión pasa a NECESITA-PERMISO
-
-#### Scenario: El usuario concede el permiso
-- **GIVEN** una sesión en NECESITA-PERMISO
-- **WHEN** el usuario responde y Claude Code continúa trabajando
-- **THEN** la sesión vuelve a TRABAJANDO
-
-#### Scenario: El usuario rechaza el permiso
-- **GIVEN** una sesión en NECESITA-PERMISO
-- **WHEN** el usuario rechaza el pedido de permiso
-- **THEN** la sesión pasa a ESPERA
-
-#### Scenario: El usuario interrumpe a Claude
-- **GIVEN** una sesión en TRABAJANDO
-- **WHEN** el usuario interrumpe el turno (Esc)
-- **THEN** la sesión pasa a ESPERA
-
-#### Scenario: El turno termina por un error
-- **GIVEN** una sesión en TRABAJANDO
-- **WHEN** el turno de Claude Code termina por un error de la API
-- **THEN** la sesión pasa a TERMINÓ
-
-#### Scenario: Claude termina su turno
-- **GIVEN** una sesión en TRABAJANDO
-- **WHEN** Claude Code termina de responder
-- **THEN** la sesión pasa a TERMINÓ
-
-#### Scenario: El usuario ya vio el resultado
-- **GIVEN** una sesión en TERMINÓ
-- **WHEN** el usuario visita el buffer de esa sesión
-- **THEN** la sesión pasa a ESPERA
-
-#### Scenario: Claude termina con el buffer a la vista
-- **GIVEN** una sesión en TRABAJANDO cuyo buffer está en la ventana seleccionada
-- **WHEN** Claude Code termina de responder
-- **THEN** la sesión pasa directo a ESPERA
-
-#### Scenario: Claude Code anuncia el fin de la sesión pero el proceso sigue vivo
-- **GIVEN** una sesión viva
-- **WHEN** Claude Code emite un fin de sesión (por ejemplo al limpiar o retomar otra conversación dentro del mismo proceso) y el proceso sigue ejecutándose
-- **THEN** la sesión no pasa a MUERTA y sigue mostrando sus estados en la misma fila
-
-#### Scenario: El usuario limpia la conversación
-- **GIVEN** una sesión viva
-- **WHEN** el usuario ejecuta `/clear` en esa sesión
-- **THEN** la sesión no pasa a MUERTA y sigue mostrando sus estados en la misma fila
-
-#### Scenario: Sesión recién creada
-- **WHEN** se crea una sesión y aún no recibe ningún prompt
-- **THEN** la sesión está en ESPERA
-
-#### Scenario: El proceso termina
-- **WHEN** el proceso de Claude Code de una sesión termina por cualquier causa
-- **THEN** la sesión pasa a MUERTA
-
-### Requirement: Orden por atención
-El panel SHALL ordenar las sesiones por estado en este orden: NECESITA-PERMISO, TERMINÓ, TRABAJANDO, ESPERA, MUERTA; y, dentro de un mismo estado, por el cambio de estado más antiguo primero. Una sesión cuya operación espera una confirmación del usuario SHALL ordenarse junto a las de NECESITA-PERMISO.
-
-#### Scenario: Una sesión pide permiso
-- **GIVEN** el panel muestra sesiones en TRABAJANDO y ESPERA
-- **WHEN** una sesión pasa a NECESITA-PERMISO
-- **THEN** esa sesión aparece primera en el panel
-
-#### Scenario: Empate de estado
-- **GIVEN** dos sesiones en TERMINÓ, una desde hace 10 minutos y otra desde hace 1 minuto
-- **WHEN** el usuario mira el panel
-- **THEN** la de hace 10 minutos aparece antes
-
-#### Scenario: Una operación espera confirmación
-- **GIVEN** el panel muestra sesiones en TRABAJANDO y una sesión MUERTA que se está retomando
-- **WHEN** la operación de esa sesión pasa a esperar una confirmación
-- **THEN** esa sesión aparece delante de las de TRABAJANDO
-
-### Requirement: Contenido de cada fila
-Cada fila del panel SHALL mostrar el estado, el nombre, los tags, el tiempo transcurrido desde el último cambio de estado de la sesión, la herramienta en curso, los subagentes activos, el contexto usado, los worktrees del repo y el host.
-
-#### Scenario: Fila de una sesión activa
-- **GIVEN** una sesión local llamada "Fix parser" con tag `aoc-2026` que pasó a TRABAJANDO hace 10 segundos
-- **WHEN** el usuario mira el panel
-- **THEN** su fila muestra el estado TRABAJANDO, el nombre "Fix parser", el tag `aoc-2026`, un tiempo de unos 10 segundos y el host `local`
-
-#### Scenario: Columna de worktrees en el encabezado
-- **WHEN** el usuario abre el panel
-- **THEN** el encabezado incluye la columna `WT`
-
-### Requirement: Herramienta en curso
-La fila SHALL mostrar el nombre de la última herramienta que Claude Code empezó a usar en el turno en curso, mientras la sesión esté en TRABAJANDO o NECESITA-PERMISO. En cualquier otro estado la columna MUST quedar vacía.
-
-#### Scenario: Claude empieza a usar una herramienta
-- **GIVEN** una sesión en TRABAJANDO
-- **WHEN** Claude Code empieza a usar la herramienta `Bash`
-- **THEN** en a lo sumo 1 segundo la fila muestra `Bash`
-
-#### Scenario: Claude pide permiso para una herramienta
-- **GIVEN** una sesión que empezó a usar la herramienta `Edit`
-- **WHEN** Claude Code pide permiso para continuar
-- **THEN** la sesión está en NECESITA-PERMISO y la fila sigue mostrando `Edit`
-
-#### Scenario: Cambia de herramienta
-- **GIVEN** una sesión cuya fila muestra `Read`
-- **WHEN** Claude Code empieza a usar la herramienta `Grep`
-- **THEN** la fila muestra `Grep`
-
-#### Scenario: El turno termina
-- **GIVEN** una sesión cuya fila muestra `Bash`
-- **WHEN** Claude Code termina su turno, el usuario lo interrumpe o el proceso termina
-- **THEN** la columna de herramienta queda vacía
-
-#### Scenario: Turno sin herramientas
-- **WHEN** el usuario envía un prompt y Claude Code responde sin usar herramientas
-- **THEN** la columna de herramienta queda vacía durante todo el turno
-
-### Requirement: Subagentes activos
-La fila SHALL mostrar cuántos subagentes de la sesión empezaron y aún no terminaron. Con cero subagentes activos la columna MUST quedar vacía. El conteo MUST volver a cero cuando el proceso de la sesión termina, y nunca puede ser negativo.
-
-#### Scenario: Claude lanza dos subagentes
-- **GIVEN** una sesión sin subagentes activos
-- **WHEN** Claude Code lanza dos subagentes
-- **THEN** la fila muestra 2
-
-#### Scenario: Un subagente termina
-- **GIVEN** una sesión con 2 subagentes activos
-- **WHEN** uno de ellos termina
-- **THEN** la fila muestra 1
-
-#### Scenario: Subagentes que siguen tras el fin del turno
-- **GIVEN** una sesión con 1 subagente activo en segundo plano
-- **WHEN** Claude Code termina su turno y el subagente sigue corriendo
-- **THEN** la fila sigue mostrando 1
-
-#### Scenario: Fin de un subagente que no se vio empezar
-- **GIVEN** una sesión sin subagentes activos
-- **WHEN** llega el fin de un subagente cuyo inicio no se registró
-- **THEN** la columna sigue vacía
-
-#### Scenario: El proceso termina con subagentes activos
-- **GIVEN** una sesión con 1 subagente activo
-- **WHEN** el proceso de Claude Code termina
-- **THEN** la sesión pasa a MUERTA y la columna de subagentes queda vacía
-
-### Requirement: Contexto usado
-Cuando Claude Code termina un turno, la fila SHALL mostrar qué porcentaje de la ventana de contexto del modelo ocupó ese turno, redondeado a un número entero. El valor se obtiene como mejor esfuerzo: si no se puede obtener, la fila MUST mostrar el último valor conocido o, si no hay ninguno, `—`. El panel MUST seguir funcionando en todos los casos.
-
-#### Scenario: Claude termina un turno
-- **GIVEN** una sesión cuyo modelo tiene una ventana de 200 000 tokens
-- **WHEN** Claude Code termina un turno que ocupó 50 000 tokens de contexto
-- **THEN** la fila muestra `25%`
-
-#### Scenario: Sesión renombrada a mano
-- **GIVEN** una sesión con nombre manual
-- **WHEN** Claude Code termina un turno
-- **THEN** la columna de contexto se actualiza igual que en una sesión sin nombre manual
-
-#### Scenario: Entradas grandes después de la respuesta
-- **GIVEN** una sesión, local o remota, cuyo transcript tiene más de 64 KiB de adjuntos escritos después de la última respuesta del asistente
-- **WHEN** Claude Code termina el turno
-- **THEN** la columna de contexto muestra el porcentaje de esa respuesta
-
-#### Scenario: Sesión sin turnos terminados
-- **WHEN** se crea una sesión y aún no termina ningún turno
-- **THEN** la columna de contexto muestra `—`
-
-#### Scenario: El dato no se puede leer
-- **GIVEN** una sesión cuya fila muestra `40%`
-- **WHEN** Claude Code termina un turno y el uso de contexto no se puede obtener
-- **THEN** la fila sigue mostrando `40%`
-
-#### Scenario: Sesión remota
-- **GIVEN** una sesión remota
-- **WHEN** Claude Code termina un turno
-- **THEN** la columna de contexto se actualiza sin bloquear Emacs
-
-#### Scenario: Tras reiniciar Emacs
-- **WHEN** el usuario reinicia Emacs y abre el panel
-- **THEN** la columna de contexto de cada sesión muestra `—`
-
-### Requirement: Host de la sesión
-La fila SHALL mostrar `local` para las sesiones lanzadas en la máquina de Emacs y el nombre del host SSH para las sesiones remotas, también cuando la sesión está MUERTA.
-
-#### Scenario: Sesión local
-- **WHEN** el usuario crea una sesión en un directorio local
-- **THEN** su fila muestra el host `local`
-
-#### Scenario: Sesión remota
-- **WHEN** el usuario crea una sesión en `/ssh:dev@build-box:~/proj`
-- **THEN** su fila muestra el host `build-box`
-
-#### Scenario: Sesión remota muerta tras reiniciar
-- **GIVEN** una sesión remota en `build-box`
-- **WHEN** el usuario reinicia Emacs y abre el panel
-- **THEN** la sesión aparece MUERTA con el host `build-box`
-
-### Requirement: Nombre automático con prioridad del nombre manual
-El nombre de una sesión SHALL ser, en orden de prioridad: el nombre que le dio el usuario; si no hay, el título que Claude Code generó para la conversación; si no hay, el nombre del directorio de lanzamiento. El título generado SHALL tomarse del título de terminal que Claude Code emite, sin su marca de estado inicial, en cuanto llega y mientras la sesión esté viva, local o remota; el título del transcript SHALL usarse como respaldo. Un título vacío MUST NOT reemplazar al anterior.
-
-#### Scenario: Sesión nueva sin título todavía
-- **WHEN** se crea una sesión en `~/Projects/cv-maker`
-- **THEN** su nombre es `cv-maker`
-
-#### Scenario: Claude genera un título
-- **GIVEN** una sesión sin nombre manual
-- **WHEN** Claude Code genera un título para la conversación
-- **THEN** el nombre de la sesión pasa a ser ese título
-
-#### Scenario: El título llega por la terminal antes del fin del turno
-- **GIVEN** una sesión viva sin nombre manual, en TRABAJANDO
-- **WHEN** Claude Code emite el título de terminal "◑ Lentitud del CI en synapse"
-- **THEN** el nombre de la sesión pasa a ser "Lentitud del CI en synapse" sin esperar a que termine el turno
-
-#### Scenario: Sesión remota
-- **GIVEN** una sesión viva sin nombre manual en `/ssh:mac:/Users/hector/work/synapse-platform`
-- **WHEN** Claude Code emite el título de terminal "✳ Lentitud del CI en synapse"
-- **THEN** el nombre de la sesión pasa a ser "Lentitud del CI en synapse"
-
-#### Scenario: Solo cambia la marca de estado
-- **GIVEN** una sesión cuyo nombre es "Lentitud del CI en synapse"
-- **WHEN** Claude Code emite "◐ Lentitud del CI en synapse" y luego "✳ Lentitud del CI en synapse"
-- **THEN** el nombre de la sesión no cambia y el registro guardado no se vuelve a escribir
-
-#### Scenario: Título de terminal vacío
-- **GIVEN** una sesión cuyo nombre es "Fix parser"
-- **WHEN** Claude Code emite un título de terminal vacío o formado solo por la marca de estado
-- **THEN** el nombre de la sesión sigue siendo "Fix parser"
-
-#### Scenario: El usuario renombra la sesión
-- **WHEN** el usuario renombra una sesión a "diseño-estados"
-- **THEN** su nombre es "diseño-estados"
-- **AND** sigue siéndolo aunque Claude Code genere o cambie su título
-
-#### Scenario: El usuario borra el nombre manual
-- **GIVEN** una sesión renombrada a "diseño-estados" cuyo título generado es "Fix parser"
-- **WHEN** el usuario la renombra con un texto vacío
-- **THEN** su nombre vuelve a ser "Fix parser"
-
-#### Scenario: Título generado mientras había nombre manual
-- **GIVEN** una sesión viva renombrada a "diseño-estados" y sin título generado
-- **WHEN** Claude Code emite el título de terminal "✳ Fix parser" y después el usuario la renombra con un texto vacío
-- **THEN** su nombre pasa a ser "Fix parser"
-
-#### Scenario: El título automático no está disponible
-- **GIVEN** una sesión sin nombre manual
-- **WHEN** el título de Claude Code no se puede obtener
-- **THEN** la sesión conserva el nombre del directorio y el panel sigue funcionando
-
-### Requirement: Tags automáticos editables
-Al crear una sesión, el sistema SHALL asignarle como tags el nombre de la raíz del proyecto que contiene el directorio de lanzamiento y, si el directorio de lanzamiento es distinto de esa raíz, también el nombre del directorio de lanzamiento. El usuario SHALL poder reemplazar los tags de una sesión.
-
-#### Scenario: Lanzada en la raíz del proyecto
-- **WHEN** se crea una sesión en `~/Projects/emacs-claude-manager`
-- **THEN** sus tags son `emacs-claude-manager`
-
-#### Scenario: Lanzada en una subcarpeta
-- **WHEN** se crea una sesión en `~/Projects/emacs-claude-manager/lisp`
-- **THEN** sus tags son `emacs-claude-manager` y `lisp`
-
-#### Scenario: Lanzada fuera de un proyecto
-- **WHEN** se crea una sesión en un directorio que no pertenece a ningún proyecto
-- **THEN** su único tag es el nombre de ese directorio
-
-#### Scenario: El usuario edita los tags
-- **WHEN** el usuario cambia los tags de una sesión a `guix` y `urgente`
-- **THEN** la fila muestra exactamente `guix` y `urgente`
-
-### Requirement: Persistencia entre reinicios de Emacs
-El sistema SHALL conservar, entre reinicios de Emacs, el registro de cada sesión con su identificador, el de su conversación, directorio, nombre manual, último título generado y tags.
-
-#### Scenario: Reiniciar Emacs
-- **GIVEN** una sesión renombrada a "diseño-estados" con tag `urgente`
-- **WHEN** el usuario cierra y vuelve a abrir Emacs y abre el panel
-- **THEN** la sesión aparece en estado MUERTA con nombre "diseño-estados" y tag `urgente`
-
-#### Scenario: El nombre automático sobrevive al reinicio
-- **GIVEN** una sesión sin nombre manual cuyo título generado es "Fix parser"
-- **WHEN** el usuario reinicia Emacs y abre el panel
-- **THEN** la sesión aparece MUERTA con el nombre "Fix parser"
-
-#### Scenario: Registro ilegible
-- **GIVEN** que el archivo de registro está corrupto o tiene un formato desconocido
-- **WHEN** el usuario abre el panel
-- **THEN** el panel se abre vacío e informa del problema
-- **AND** el contenido original se conserva sin cambios en un archivo aparte, que el aviso nombra
-
-### Requirement: Retomar sesiones muertas
-El usuario SHALL poder retomar desde el panel una sesión MUERTA. Retomarla relanza Claude Code sobre la misma conversación, en el mismo directorio, conservando su nombre y sus tags.
-
-#### Scenario: Retomar tras reiniciar Emacs
-- **GIVEN** una sesión MUERTA llamada "diseño-estados"
-- **WHEN** el usuario la retoma desde el panel
-- **THEN** se abre una terminal con la misma conversación de Claude Code
-- **AND** la fila sigue llamándose "diseño-estados" y pasa a ESPERA
-
-### Requirement: Terminar y olvidar sesiones
-El usuario SHALL poder terminar una sesión viva desde el panel y SHALL poder eliminar del registro una sesión MUERTA. Ambas acciones MUST pedir confirmación.
-
-#### Scenario: Terminar una sesión viva
-- **WHEN** el usuario pide terminar una sesión viva y confirma
-- **THEN** el proceso de Claude Code termina y la sesión pasa a MUERTA
-
-#### Scenario: Olvidar una sesión muerta
-- **WHEN** el usuario pide eliminar una sesión MUERTA y confirma
-- **THEN** la sesión desaparece del panel y del registro
-
-#### Scenario: El usuario cancela
-- **WHEN** el usuario pide terminar una sesión y no confirma
-- **THEN** la sesión sigue igual
-
-### Requirement: Comandos con teclas de una sola pulsación
-El panel SHALL ofrecer comandos de una tecla al estilo magit: abrir el buffer de la sesión, crear, renombrar, editar tags, terminar, retomar, refrescar, moverse entre filas y mostrar un menú con todos los comandos disponibles.
-
-#### Scenario: Abrir una sesión
-- **WHEN** el usuario pulsa la tecla de abrir sobre una fila de una sesión viva
-- **THEN** se muestra el buffer de terminal de esa sesión
-
-#### Scenario: Menú de ayuda
-- **WHEN** el usuario pulsa la tecla de ayuda en el panel
-- **THEN** se muestra un menú con todos los comandos del panel y sus teclas
-
-### Requirement: Emacs no se bloquea
-Recibir eventos de las sesiones, actualizar el panel y ejecutar las acciones del usuario sobre las sesiones (crear, retomar, terminar) MUST NOT bloquear la interacción del usuario con Emacs de forma perceptible, y el procesamiento de cada evento MUST NOT demorar a Claude Code más de 50 ms. Las esperas a procesos externos (`claude`, `ssh`) y los plazos MUST correr sin que Emacs espere activamente.
-
-#### Scenario: Varias sesiones trabajando a la vez
-- **GIVEN** cuatro sesiones en TRABAJANDO que generan eventos continuamente
-- **WHEN** el usuario edita un archivo en otro buffer
-- **THEN** la edición responde sin pausas perceptibles
-
-#### Scenario: Retomar una sesión con `claude` lento
-- **GIVEN** una sesión MUERTA local y un `claude` que tarda varios segundos en responder a la consulta de sesiones en segundo plano
-- **WHEN** el usuario la retoma desde el panel
-- **THEN** el comando vuelve al instante y el usuario puede seguir editando en otro buffer sin pausas perceptibles mientras dura la consulta
-
-### Requirement: Worktrees del repo
-La fila de una sesión viva SHALL mostrar cuántos worktrees de Claude Code tiene el repo git de su directorio y el disco que ocupan en total, como `<n> <tamaño>` (por ejemplo `3 1.2G`), con unidades de 1024. Solo cuentan los worktrees registrados en git bajo `<repo>/.claude/worktrees/` que no están marcados como prunable. Todas las sesiones de un mismo repo en el mismo host MUST mostrar el mismo valor.
-
-#### Scenario: Repo con worktrees de Claude Code
-- **GIVEN** una sesión en un repo con dos worktrees en `.claude/worktrees/` que ocupan 1 GiB y 200 MiB
-- **WHEN** se calculan sus worktrees
-- **THEN** la fila muestra `2 1.2G`
-
-#### Scenario: Dos sesiones del mismo repo
-- **GIVEN** dos sesiones vivas en el mismo repo y el mismo host, una en el directorio principal y otra dentro de uno de sus worktrees
-- **WHEN** se calculan sus worktrees
-- **THEN** las dos filas muestran el mismo número y el mismo tamaño
-
-#### Scenario: Mismo directorio en hosts distintos
-- **GIVEN** una sesión local y una remota cuyo repo tiene la misma ruta
-- **WHEN** se calculan sus worktrees
-- **THEN** cada fila muestra los worktrees de su propio host
-
-#### Scenario: Worktrees fuera de .claude/worktrees
-- **GIVEN** un repo con un worktree en `../feature-x` y ninguno en `.claude/worktrees/`
-- **WHEN** se calculan sus worktrees
-- **THEN** la columna `WT` de la sesión queda vacía
-
-#### Scenario: Worktree borrado sin git
-- **GIVEN** un repo cuyo único worktree en `.claude/worktrees/` se borró del disco sin `git worktree remove`
-- **WHEN** se calculan sus worktrees
-- **THEN** ese worktree no cuenta y la columna `WT` queda vacía
-
-#### Scenario: Directorio fuera de un repo git
-- **WHEN** se calculan los worktrees de una sesión cuyo directorio no está en un repo git
-- **THEN** la columna `WT` queda vacía
-
-#### Scenario: Sesión muerta
-- **WHEN** una sesión pasa a MUERTA
-- **THEN** su columna `WT` queda vacía y no se calcula
-
-### Requirement: Sesión dentro de un worktree
-Cuando el directorio de una sesión está dentro de uno de los worktrees contados de su repo, la columna `WT` de esa fila SHALL terminar con `*`. Las demás sesiones del repo MUST NOT llevar la marca.
-
-#### Scenario: Sesión lanzada en un worktree
-- **GIVEN** dos sesiones del mismo repo, una en `.claude/worktrees/fix-a` y otra en el directorio principal
-- **WHEN** el repo tiene 3 worktrees que ocupan 1.2 GiB
-- **THEN** la primera muestra `3 1.2G*` y la segunda `3 1.2G`
-
-### Requirement: Recálculo de worktrees
-El sistema SHALL recalcular los worktrees de un repo cuando una de sus sesiones termina un turno, cuando termina uno de sus subagentes o cuando la sesión termina, y SHALL calcularlo como máximo una vez cada 60 segundos por repo y host. El comando de refresco del panel SHALL recalcular los repos de todas las sesiones vivas sin esperar ese intervalo. Nunca SHALL haber dos cálculos simultáneos del mismo repo.
-
-#### Scenario: Primer cálculo
-- **GIVEN** una sesión recién creada sin valor de worktrees
-- **WHEN** Claude Code termina su primer turno
-- **THEN** la columna `WT` muestra `…` mientras se calcula y después el resultado
-
-#### Scenario: Eventos seguidos
-- **GIVEN** un repo cuyo último cálculo terminó hace 10 segundos
-- **WHEN** Claude Code termina otro turno en una sesión de ese repo
-- **THEN** el repo no se recalcula hasta que pasen los 60 segundos, y entonces se recalcula una sola vez
-
-#### Scenario: Evento durante un cálculo
-- **GIVEN** un cálculo de un repo en curso
-- **WHEN** termina un subagente de una sesión de ese repo
-- **THEN** no se inicia un segundo cálculo simultáneo y el repo queda pendiente de recálculo
-
-#### Scenario: Refresco manual
-- **GIVEN** un repo calculado hace 5 segundos
-- **WHEN** el usuario pulsa `g` en el panel
-- **THEN** el repo se recalcula sin esperar el intervalo de 60 segundos
-
-#### Scenario: Sin eventos
-- **GIVEN** un panel visible y sesiones en ESPERA sin eventos nuevos
-- **WHEN** pasan varios minutos
-- **THEN** no se ejecuta ningún cálculo de worktrees
-
-### Requirement: Fallo del cálculo de worktrees
-El cálculo de worktrees es de mejor esfuerzo. Si no termina en 30 segundos SHALL cancelarse, y si falla o se cancela, la fila SHALL mostrar el último valor conocido seguido de `?`, o solo `?` si no hay ninguno. El repo MUST NOT recalcularse hasta el siguiente evento que lo dispare. El panel MUST seguir funcionando en todos los casos.
-
-#### Scenario: Cálculo que excede el tiempo
-- **GIVEN** un repo cuya fila muestra `2 340M` y cuyo cálculo de tamaño tarda más de 30 segundos
-- **WHEN** se recalcula
-- **THEN** el cálculo se cancela a los 30 segundos y la fila muestra `2 340M?`
-
-#### Scenario: Falta git en la máquina
-- **GIVEN** una sesión en una máquina sin `git`
-- **WHEN** se calculan sus worktrees
-- **THEN** la columna `WT` muestra `?` y el resto del panel funciona con normalidad
-
-#### Scenario: Cálculo correcto tras un fallo
-- **GIVEN** un repo cuya fila muestra `2 340M?`
-- **WHEN** el siguiente cálculo termina bien
-- **THEN** la fila muestra el nuevo valor sin `?`
-
-#### Scenario: Cálculo largo sin bloquear
-- **GIVEN** un repo cuyos worktrees tardan 20 segundos en medirse
-- **WHEN** se recalcula
-- **THEN** el usuario puede seguir editando en otro buffer sin pausas perceptibles
-
-### Requirement: Color del estado según la atención que pide
-La celda de estado SHALL mostrarse con un face propio por estado: PERMISO como error en negrita, TERMINÓ como éxito en negrita, TRABAJANDO sin color, ESPERA y MUERTA atenuadas, y MUERTA (conexión) como advertencia. En las filas PERMISO y TERMINÓ el nombre MUST ir en negrita.
-
-#### Scenario: Sesión que pide permiso
-- **GIVEN** una sesión en PERMISO
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de estado usa el face de PERMISO, que hereda de `error`
-- **AND** el nombre de la fila va en negrita
-
-#### Scenario: Sesión que terminó
-- **GIVEN** una sesión en TERMINÓ
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de estado usa el face de TERMINÓ, que hereda de `success`
-- **AND** el nombre de la fila va en negrita
-
-#### Scenario: Sesión trabajando o en espera
-- **GIVEN** una sesión en TRABAJANDO y otra en ESPERA
-- **WHEN** el usuario mira el panel
-- **THEN** el estado TRABAJANDO no tiene color propio y el estado ESPERA va atenuado
-- **AND** el nombre de ninguna de las dos va en negrita
-
-#### Scenario: Sesión muerta por pérdida de conexión
-- **GIVEN** una sesión remota MUERTA porque se perdió la conexión
-- **WHEN** el usuario mira el panel
-- **THEN** la celda `MUERTA (conexión)` usa el face de advertencia
-
-### Requirement: Filas de sesiones muertas atenuadas
-Todas las celdas de una sesión MUERTA SHALL ir atenuadas, incluida la de estado, salvo la celda de estado de una MUERTA (conexión), que conserva su advertencia.
-
-#### Scenario: Sesión muerta
-- **GIVEN** una sesión MUERTA con tags, contexto y host remoto
-- **WHEN** el usuario mira el panel
-- **THEN** todas las celdas de su fila van atenuadas
-
-#### Scenario: Sesión muerta por conexión
-- **GIVEN** una sesión MUERTA por pérdida de conexión
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de estado va como advertencia y el resto de la fila va atenuada
-
-### Requirement: Columnas secundarias diferenciadas
-En sesiones no muertas, las columnas secundarias SHALL mostrarse así: Tags y Herr. con faces propios; Tiempo y `local` atenuados; un host remoto con un face propio; la marca `*` de WT en negrita; `—`, `…` y celdas vacías atenuadas; `?` de WT y de Host como advertencia. En PERMISO, la herramienta MUST mostrarse como error.
-
-#### Scenario: Host local y remoto
-- **GIVEN** una sesión local y otra en el host `build`
-- **WHEN** el usuario mira el panel
-- **THEN** `local` va atenuado y `build` usa el face de host remoto
-
-#### Scenario: Herramienta que pide permiso
-- **GIVEN** una sesión en PERMISO cuya herramienta en curso es `Bash`
-- **WHEN** el usuario mira el panel
-- **THEN** la celda `Bash` usa el face de error
-
-#### Scenario: Cálculo de worktrees fallido
-- **GIVEN** una sesión cuyo cálculo de worktrees falló y muestra `2 625M?`
-- **WHEN** el usuario mira el panel
-- **THEN** la marca `?` usa el face de advertencia y el valor `2 625M` no lleva color propio
-
-#### Scenario: Sesión dentro de un worktree
-- **GIVEN** una sesión cuya celda WT es `2 625M*`
-- **WHEN** el usuario mira el panel
-- **THEN** la marca `*` va en negrita
-
-#### Scenario: Contexto sin dato
-- **GIVEN** una sesión sin turnos terminados
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de contexto `—` va atenuada
-
-### Requirement: Umbrales de contexto usado
-La celda de contexto SHALL ir como advertencia desde un umbral bajo y como error desde un umbral alto, ambos configurables por el usuario y por defecto 70 % y 90 %. Por debajo del umbral bajo MUST ir sin color propio.
-
-#### Scenario: Contexto bajo
-- **GIVEN** una sesión con contexto `45%`
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de contexto no tiene color propio
-
-#### Scenario: Contexto en el umbral bajo
-- **GIVEN** los umbrales por defecto y una sesión con contexto `70%`
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de contexto usa el face de advertencia
-
-#### Scenario: Contexto en el umbral alto
-- **GIVEN** los umbrales por defecto y una sesión con contexto `90%`
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de contexto usa el face de error
-
-#### Scenario: Umbrales personalizados
-- **GIVEN** el usuario configuró los umbrales en 50 % y 80 %
-- **WHEN** una sesión tiene contexto `60%`
-- **THEN** la celda de contexto usa el face de advertencia
-
-### Requirement: Espera prolongada
-Cuando una sesión lleva en PERMISO o TERMINÓ al menos un tiempo configurable (por defecto 5 minutos), la celda de tiempo SHALL ir como advertencia en vez de atenuada. En los demás estados MUST seguir atenuada.
-
-#### Scenario: Permiso sin atender
-- **GIVEN** una sesión que pasó a PERMISO hace 6 minutos
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de tiempo usa el face de advertencia
-
-#### Scenario: Permiso reciente
-- **GIVEN** una sesión que pasó a PERMISO hace 30 segundos
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de tiempo va atenuada
-
-#### Scenario: Trabajando mucho rato
-- **GIVEN** una sesión en TRABAJANDO desde hace 20 minutos
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de tiempo va atenuada
-
-### Requirement: Colores personalizables que siguen el tema
-Cada face del panel SHALL pertenecer al grupo de personalización `claude-manager-faces` y MUST heredar de faces estándar de Emacs sin fijar colores propios, para adaptarse al tema activo. El usuario MUST poder cambiar cualquiera con las herramientas nativas de personalización de faces.
-
-#### Scenario: Faces sin colores fijos
-- **WHEN** se inspecciona cualquier face del grupo `claude-manager-faces`
-- **THEN** define una herencia y no define color de primer plano ni de fondo
-
-#### Scenario: Personalización por el usuario
-- **GIVEN** el usuario cambió el color del face de PERMISO
-- **WHEN** el panel se refresca
-- **THEN** las celdas PERMISO se ven con el color elegido por el usuario
-
-#### Scenario: Cambio de tema
-- **GIVEN** el panel abierto con un tema claro
-- **WHEN** el usuario carga un tema oscuro
-- **THEN** los colores del panel siguen los faces estándar del tema nuevo sin reiniciar el panel
-
-### Requirement: El color no es la única señal
-Agregar colores MUST NOT cambiar el texto de ninguna celda: el estado, los valores y las marcas `*` y `?` se siguen leyendo sin color, por ejemplo en una terminal sin colores.
-
-#### Scenario: Texto intacto
-- **GIVEN** una sesión en PERMISO con contexto `92%`
-- **WHEN** se lee el texto de su fila sin propiedades
-- **THEN** es idéntico al que mostraba el panel antes de agregar colores
-
-### Requirement: Tooltips explicativos
-Las celdas de estado, contexto y worktrees SHALL mostrar al pasar el puntero un texto que explica su valor, como "62 % del contexto usado" o "2 worktrees, 625M; la sesión está dentro de uno".
-
-#### Scenario: Tooltip de contexto
-- **GIVEN** una sesión con contexto `62%`
-- **WHEN** el usuario pasa el puntero sobre la celda
-- **THEN** ve un texto que explica que es el porcentaje del contexto usado en el último turno
-
-#### Scenario: Tooltip de worktrees con fallo
-- **GIVEN** una sesión cuya celda WT termina en `?`
-- **WHEN** el usuario pasa el puntero sobre la celda
-- **THEN** ve un texto que explica que el último cálculo falló y que el valor es el último conocido
-
-### Requirement: Operación en curso visible
-Mientras se crea, retoma o termina una sesión, su fila SHALL mostrar la operación en curso (INICIANDO, RETOMANDO, DETENIENDO o CONFIRMAR) en lugar del estado, sin cambiar el estado de la sesión. La operación MUST NOT guardarse en el registro.
-
-#### Scenario: Retomar muestra la operación
-- **GIVEN** una sesión MUERTA
-- **WHEN** el usuario la retoma y el sistema aún consulta si la conversación sigue activa
-- **THEN** la fila muestra RETOMANDO
-- **AND** al lanzarse Claude Code la fila pasa a ESPERA
-
-#### Scenario: Emacs se cierra a mitad de una operación
-- **GIVEN** una sesión MUERTA que se está retomando
-- **WHEN** Emacs se cierra antes de lanzar Claude Code y el usuario vuelve a abrir el panel
-- **THEN** la sesión aparece MUERTA y se puede retomar
-
-### Requirement: Fila provisional al crear
-Al crear una sesión, el panel SHALL mostrar al instante una fila en INICIANDO. La sesión MUST guardarse en el registro solo cuando Claude Code se lanza. Si la creación falla o se cancela, la fila SHALL desaparecer.
-
-#### Scenario: Creación correcta
-- **WHEN** el usuario crea una sesión en un directorio válido
-- **THEN** aparece una fila en INICIANDO al instante
-- **AND** al lanzarse Claude Code la fila pasa a ESPERA y la sesión queda en el registro
-
-#### Scenario: La creación falla
-- **GIVEN** una creación en curso
-- **WHEN** la creación falla
-- **THEN** se muestra el error, la fila desaparece y el registro no contiene la sesión
-
-### Requirement: Confirmación pausada
-Cuando una operación necesita una decisión del usuario que solo se conoce a mitad de camino, la operación SHALL pausarse en CONFIRMAR y avisar en el área de eco, sin abrir el minibuffer por sí sola. Retomar sobre esa fila SHALL hacer la pregunta en el minibuffer; terminar sobre ella SHALL cancelarla. Una pausa sin respuesta SHALL caducar y cancelar la operación.
-
-#### Scenario: La conversación sigue en segundo plano
-- **GIVEN** una sesión MUERTA cuya conversación sigue en segundo plano y la opción de detenerla al retomar en su valor por defecto
-- **WHEN** el usuario la retoma
-- **THEN** la fila pasa a CONFIRMAR y un mensaje en el área de eco dice qué se pide y con qué tecla se responde
-- **AND** el minibuffer no se abre hasta que el usuario pulsa la tecla de retomar sobre la fila
-
-#### Scenario: El usuario confirma
-- **GIVEN** una fila en CONFIRMAR
-- **WHEN** el usuario pulsa la tecla de retomar sobre ella y responde que sí
-- **THEN** la operación continúa desde donde se pausó
-
-#### Scenario: El usuario rechaza
-- **GIVEN** una fila en CONFIRMAR
-- **WHEN** el usuario pulsa la tecla de retomar sobre ella y responde que no
-- **THEN** la operación termina con el mismo mensaje de rechazo que antes y la sesión sigue MUERTA
-
-#### Scenario: La pausa caduca
-- **GIVEN** una fila en CONFIRMAR
-- **WHEN** pasa el tiempo de caducidad sin respuesta
-- **THEN** la operación se cancela, la fila vuelve a su estado y no se lanza nada
-
-#### Scenario: La opción decide sin preguntar
-- **GIVEN** la opción de detener la conversación activa al retomar fijada en detener siempre o en no detener nunca
-- **WHEN** el usuario retoma una sesión cuya conversación sigue activa
-- **THEN** la operación no se pausa y sigue el valor de la opción
-
-### Requirement: Una operación por sesión
-El sistema MUST NOT ejecutar dos operaciones a la vez sobre la misma sesión. Una nueva petición sobre una sesión con una operación en curso SHALL rechazarse con un mensaje, salvo la de terminar, que SHALL cancelar la operación y detener sus procesos.
-
-#### Scenario: Retomar dos veces
-- **GIVEN** una sesión que se está retomando
-- **WHEN** el usuario pide retomarla otra vez
-- **THEN** se muestra un mensaje que dice que la operación sigue en curso y no se lanza un segundo proceso
-
-#### Scenario: Cancelar una operación en curso
-- **GIVEN** una sesión que se está retomando
-- **WHEN** el usuario pide terminarla
-- **THEN** la operación se cancela, sus procesos auxiliares terminan, no se lanza Claude Code y la sesión sigue MUERTA
-
-### Requirement: Errores de operaciones asíncronas
-Un error que ocurra después de que el comando volvió SHALL mostrarse en el área de eco con el mismo texto que tenía cuando el error se señalaba de forma síncrona, y la fila SHALL mostrarlo en su tooltip hasta la siguiente acción sobre ella. Los errores detectables antes de empezar la operación SHALL seguir señalándose al instante.
-
-#### Scenario: El host no responde al retomar
-- **GIVEN** una sesión remota MUERTA cuyo host no responde
-- **WHEN** el usuario la retoma y se agota el tiempo del preflight
-- **THEN** el área de eco muestra el mensaje de host que no respondió y la sesión sigue MUERTA
-- **AND** el tooltip de la fila muestra ese mensaje
-
-#### Scenario: Error inmediato
-- **WHEN** el usuario pide retomar una sesión que no está MUERTA
-- **THEN** el error se señala al instante y no empieza ninguna operación
-
-### Requirement: Retomar una sesión que sigue en segundo plano
-Si la conversación de una sesión local MUERTA está en una sesión en segundo plano de Claude Code en esta máquina, el sistema MUST NOT lanzar Claude Code sobre ella sin antes detenerla. Según la opción `claude-manager-resume-stop-running`, SHALL ofrecer detenerla (`ask`), detenerla sin preguntar (`t`) o no detenerla (`nil`).
-
-#### Scenario: La conversación está en segundo plano
-- **GIVEN** una sesión local MUERTA cuya conversación está en una sesión en segundo plano de Claude Code con id corto `51fa75a2`
-- **WHEN** el usuario la retoma desde el panel
-- **THEN** el sistema pregunta si detener la sesión en segundo plano `51fa75a2` para retomarla aquí
-
-#### Scenario: El usuario rechaza detenerla
-- **GIVEN** una sesión local MUERTA cuya conversación está en una sesión en segundo plano con id corto `51fa75a2`
-- **WHEN** el usuario la retoma y responde que no
-- **THEN** el sistema muestra un mensaje que dice que la conversación sigue en segundo plano y que se abre con `claude attach 51fa75a2`
-- **AND** no se lanza Claude Code, la sesión en segundo plano sigue en marcha y la sesión sigue MUERTA
-
-#### Scenario: El usuario acepta detenerla
-- **GIVEN** una sesión local MUERTA cuya conversación está en una sesión en segundo plano
-- **WHEN** el usuario la retoma y responde que sí
-- **THEN** la sesión en segundo plano se detiene antes de lanzar Claude Code
-- **AND** se abre una terminal con la misma conversación, la fila conserva su nombre y sus tags y pasa a ESPERA
-
-#### Scenario: Detenerla sin preguntar
-- **GIVEN** la opción `claude-manager-resume-stop-running` vale `t` y una sesión local MUERTA cuya conversación está en una sesión en segundo plano
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada, la sesión en segundo plano se detiene y después se abre una terminal con la misma conversación
-
-#### Scenario: No detenerla nunca
-- **GIVEN** la opción `claude-manager-resume-stop-running` vale `nil` y una sesión local MUERTA cuya conversación está en una sesión en segundo plano con id corto `51fa75a2`
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y el sistema muestra el mensaje que dice que la conversación sigue en segundo plano y que se abre con `claude attach 51fa75a2`
-- **AND** no se lanza Claude Code, la sesión en segundo plano sigue en marcha y la sesión sigue MUERTA
-
-#### Scenario: No se detiene a tiempo
-- **GIVEN** una sesión local MUERTA cuya conversación está en una sesión en segundo plano que no se detiene en 10 segundos
-- **WHEN** el usuario la retoma y acepta detenerla
-- **THEN** el sistema muestra un mensaje que dice que no pudo detenerla
-- **AND** no se lanza Claude Code y la sesión sigue MUERTA
-
-#### Scenario: Sin sesión en segundo plano de esa conversación
-- **GIVEN** una sesión local MUERTA y ninguna sesión en segundo plano de su conversación, o un `claude` que no informa de ellas
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y la sesión se retoma como siempre
-
-### Requirement: Retomar la continuación de una conversación local
-Si Claude Code continuó la conversación de una sesión local MUERTA en otra conversación, como hace `/background`, el sistema SHALL tratar esa continuación como la conversación de la sesión: comprueba si sigue en segundo plano y es la que se retoma. Si la continuación no tiene ningún turno, SHALL retomarse la conversación anterior.
-
-#### Scenario: La continuación sigue en segundo plano
-- **GIVEN** una sesión local que el usuario pasó a segundo plano con `/background`, cuya continuación sigue en marcha con id corto `e39f6161`
-- **WHEN** el usuario la retoma
-- **THEN** el sistema pregunta si detener la sesión en segundo plano `e39f6161` para retomarla aquí
-
-#### Scenario: Retomar con lo hecho en segundo plano
-- **GIVEN** una sesión local pasada a segundo plano con `/background`, en cuya continuación hubo al menos un turno
-- **WHEN** el usuario la retoma y acepta detener la sesión en segundo plano
-- **THEN** se abre una terminal con la conversación entera, incluido lo hecho en segundo plano
-- **AND** la fila conserva su nombre y sus tags, y las siguientes veces que se retome parte de esa conversación
-
-#### Scenario: La continuación ya terminó
-- **GIVEN** una sesión local MUERTA cuya continuación tiene turnos y ya no está en segundo plano
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y se abre una terminal con la continuación
-
-#### Scenario: La continuación no tiene turnos
-- **GIVEN** una sesión local pasada a segundo plano con `/background`, sin ningún turno en la continuación
-- **WHEN** el usuario la retoma y acepta detener la sesión en segundo plano
-- **THEN** la sesión en segundo plano se detiene y se abre una terminal con la conversación anterior
-
-#### Scenario: Primer turno mientras la pregunta está abierta
-- **GIVEN** la pregunta para detener una continuación que no tenía turnos al empezar a retomar
-- **WHEN** la continuación completa su primer turno y después el usuario responde que sí
-- **THEN** se abre una terminal con la continuación, incluido ese turno
-
-#### Scenario: El usuario siguió en la conversación anterior
-- **GIVEN** una sesión local MUERTA cuya conversación tiene turnos posteriores a su paso a segundo plano
-- **WHEN** el usuario la retoma
-- **THEN** se retoma esa conversación y no la continuación
-
-#### Scenario: El usuario rechaza detener la continuación
-- **GIVEN** una sesión local MUERTA cuya continuación sigue en segundo plano
-- **WHEN** el usuario la retoma y responde que no
-- **THEN** no se lanza Claude Code, la continuación sigue en marcha y la sesión sigue MUERTA
-- **AND** si la vuelve a retomar, el sistema pregunta otra vez
-
-#### Scenario: Transcript ilegible
-- **GIVEN** una sesión local MUERTA cuyo transcript no existe o no se puede leer
-- **WHEN** el usuario la retoma
-- **THEN** se retoma la conversación guardada, sin error por esa causa
-
-### Requirement: Opción para detener la conversación activa al retomar
-El usuario SHALL poder elegir con la opción personalizable `claude-manager-resume-stop-running` qué ocurre al retomar una sesión MUERTA cuya conversación sigue en marcha: `ask` pregunta antes de detenerla, `t` la detiene sin preguntar y `nil` no la detiene nunca. El valor por defecto MUST ser `ask`.
-
-#### Scenario: Valor por defecto
-- **GIVEN** que el usuario no ha cambiado la opción `claude-manager-resume-stop-running`
-- **WHEN** retoma una sesión MUERTA cuya conversación sigue en una sesión en segundo plano
-- **THEN** el sistema pregunta antes de detenerla
-
-#### Scenario: Cambiar la opción con customize
-- **WHEN** el usuario abre `customize-option` sobre `claude-manager-resume-stop-running`
-- **THEN** puede elegir entre preguntar, detener sin preguntar y no detener nunca, dentro del grupo `claude-manager`
-
-### Requirement: Las bifurcaciones no afectan a la fila
-Los eventos de una bifurcación en segundo plano, como la que crea `/fork`, MUST NOT cambiar el estado, el título ni la conversación guardada de la sesión de la que salió, sea local o remota. Los cambios de conversación dentro de la terminal de la sesión SHALL seguir actualizando la fila, también cuando Claude Code ejecuta esa conversación en segundo plano. Si no se puede saber si un evento viene de una bifurcación, SHALL aplicarse.
-
-#### Scenario: Bifurcar y seguir en la original
-- **GIVEN** una sesión viva en ESPERA cuyo usuario ejecuta `/fork` con un mensaje
-- **WHEN** la bifurcación trabaja y termina en segundo plano
-- **THEN** la fila conserva su estado y su título
-
-#### Scenario: Retomar tras bifurcar
-- **GIVEN** una sesión cuyo usuario ejecutó `/fork` y que después murió sin más mensajes
-- **WHEN** el usuario la retoma
-- **THEN** se abre la conversación original y no la bifurcación
-
-#### Scenario: Volver de la vista de agentes
-- **GIVEN** una sesión viva cuyo usuario abrió la vista de agentes con `←`, lo que la pasa a segundo plano, y volvió a ella en la misma terminal
-- **WHEN** el usuario envía un mensaje y Claude Code termina de responder
-- **THEN** la fila pasa por TRABAJANDO y termina en TERMINÓ o ESPERA
-- **AND** la conversación guardada es la que está en la terminal
-
-#### Scenario: Pasar a segundo plano con un mensaje
-- **GIVEN** una sesión que el usuario pasó a segundo plano con `/background` y un mensaje
-- **WHEN** la copia trabaja y termina
-- **THEN** la fila sigue en MUERTA
-- **AND** al retomarla, el sistema encuentra la copia y ofrece detenerla si sigue en segundo plano
-
-#### Scenario: Limpiar la conversación
-- **GIVEN** una sesión viva
-- **WHEN** el usuario ejecuta `/clear` y envía un mensaje
-- **THEN** la conversación guardada pasa a ser la nueva
-
-#### Scenario: Datos de la sesión en segundo plano ilegibles
-- **GIVEN** una sesión en segundo plano cuyo `state.json` no existe o no se puede leer
-- **WHEN** Claude Code emite un evento
-- **THEN** el evento llega al panel
-
-#### Scenario: Emacs abierto desde una bifurcación
-- **GIVEN** un Emacs cuyo entorno tiene la variable `CLAUDE_JOB_DIR` de una bifurcación
-- **WHEN** el usuario crea una sesión local y Claude Code termina de responder
-- **THEN** los eventos de la sesión llegan al panel
-
-### Requirement: Los agentes de la vista de agentes no afectan a la fila
-Los eventos de un agente lanzado desde la vista de agentes de Claude Code, abierta en la terminal de una sesión, MUST NOT cambiar el estado, el título ni la conversación guardada de esa sesión, sea local o remota. La sesión SHALL seguir actualizando su fila cuando el usuario vuelve a ella. Si no se puede saber si un evento viene de uno de esos agentes, SHALL aplicarse.
-
-#### Scenario: Lanzar un agente desde la vista
-- **GIVEN** una sesión viva cuyo usuario abrió la vista de agentes con `←`
-- **WHEN** el usuario lanza ahí un agente nuevo, y el agente trabaja y termina
-- **THEN** sus eventos no cambian el estado de la fila ni su conversación guardada
-
-#### Scenario: Volver a la sesión tras lanzar un agente
-- **GIVEN** una sesión desde cuya vista de agentes se lanzó un agente
-- **WHEN** el usuario vuelve a la sesión, envía un mensaje y Claude Code termina de responder
-- **THEN** la fila pasa por TRABAJANDO y termina en TERMINÓ o ESPERA
-- **AND** la conversación guardada es la de la sesión y no la del agente
-
-#### Scenario: Retomar tras lanzar un agente
-- **GIVEN** una sesión desde cuya vista de agentes se lanzó un agente y que después murió
-- **WHEN** el usuario la retoma
-- **THEN** se abre la conversación de la sesión y no la del agente
-
-#### Scenario: Solo una de las señales indica un agente
-- **GIVEN** una sesión en segundo plano cuyos datos la señalan como agente en un campo pero no en el otro
-- **WHEN** Claude Code emite un evento
-- **THEN** el evento llega al panel
+### Requirement: Launch transparent sessions from Emacs
+The system SHALL launch each session by running the official, unmodified `claude` CLI in a terminal inside Emacs, using the authentication the user already has configured (including the subscription). The system MUST NOT modify the user's global Claude Code configuration.
+
+#### Scenario: Create a session from the panel
+- **WHEN** the user creates a session from the panel by choosing a directory
+- **THEN** a terminal buffer opens with Claude Code running in that directory
+- **AND** the session appears in the panel
+
+#### Scenario: The global configuration stays intact
+- **GIVEN** the user's global Claude Code configuration file
+- **WHEN** the user creates, uses and kills sessions from Emacs
+- **THEN** that file does not change
+
+#### Scenario: Sessions outside Emacs are not affected
+- **WHEN** the user runs `claude` in a terminal outside Emacs while there are sessions in the panel
+- **THEN** that session does not appear in the panel
+- **AND** that session does not send events to Emacs
+
+### Requirement: Dependencies checked before launching
+Before creating or resuming a session, the system SHALL check that all the external programs it needs are available, including an `nc` that supports Unix sockets. If any is missing, it MUST refuse with an error that names the missing ones, without launching Claude Code or registering anything. The system MUST NOT need `emacsclient` or the Emacs server.
+
+#### Scenario: An external program is missing
+- **GIVEN** that `jq` is not installed
+- **WHEN** the user creates a session
+- **THEN** the system shows an error that names `jq`
+- **AND** no process is launched and no new row appears
+
+#### Scenario: Resume without dependencies
+- **GIVEN** a MUERTA session and that `nc` is not installed
+- **WHEN** the user resumes it
+- **THEN** the system shows an error that names `nc` and the session is still MUERTA
+
+#### Scenario: Local nc without Unix socket support
+- **GIVEN** a local `nc` that does not support Unix sockets
+- **WHEN** the user creates a local session
+- **THEN** the system shows an error that names `nc`
+- **AND** no process is launched and no new row appears
+
+#### Scenario: Without emacsclient
+- **GIVEN** that `emacsclient` is not installed and the Emacs server is not running
+- **WHEN** the user creates a local session
+- **THEN** the session is launched and its states update in the panel
+- **AND** the Emacs server is still not running
+
+### Requirement: List only sessions launched from Emacs
+The panel SHALL list exactly the sessions launched from Emacs with this system, alive or dead and still registered, in a flat list without hierarchical grouping.
+
+#### Scenario: Several sessions in different projects
+- **GIVEN** three sessions launched from Emacs in two different projects
+- **WHEN** the user opens the panel
+- **THEN** the panel shows three rows in a single list, without sections per project
+
+### Requirement: Observable state of each session
+The system SHALL keep for each session one of these states: NECESITA-PERMISO, TERMINÓ, TRABAJANDO, ESPERA or MUERTA, derived from the Claude Code events and from the process, and reflect it in the panel within at most 1 second of the event.
+
+#### Scenario: The user sends a prompt
+- **WHEN** the user sends a prompt to a session
+- **THEN** the session moves to TRABAJANDO
+
+#### Scenario: Claude asks for permission for a tool
+- **GIVEN** a session in TRABAJANDO
+- **WHEN** Claude Code asks the user for permission to continue
+- **THEN** the session moves to NECESITA-PERMISO
+
+#### Scenario: The user grants the permission
+- **GIVEN** a session in NECESITA-PERMISO
+- **WHEN** the user answers and Claude Code continues working
+- **THEN** the session goes back to TRABAJANDO
+
+#### Scenario: The user rejects the permission
+- **GIVEN** a session in NECESITA-PERMISO
+- **WHEN** the user rejects the permission request
+- **THEN** the session moves to ESPERA
+
+#### Scenario: The user interrupts Claude
+- **GIVEN** a session in TRABAJANDO
+- **WHEN** the user interrupts the turn (Esc)
+- **THEN** the session moves to ESPERA
+
+#### Scenario: The turn ends because of an error
+- **GIVEN** a session in TRABAJANDO
+- **WHEN** the Claude Code turn ends because of an API error
+- **THEN** the session moves to TERMINÓ
+
+#### Scenario: Claude finishes its turn
+- **GIVEN** a session in TRABAJANDO
+- **WHEN** Claude Code finishes responding
+- **THEN** the session moves to TERMINÓ
+
+#### Scenario: The user has already seen the result
+- **GIVEN** a session in TERMINÓ
+- **WHEN** the user visits the buffer of that session
+- **THEN** the session moves to ESPERA
+
+#### Scenario: Claude finishes with the buffer in view
+- **GIVEN** a session in TRABAJANDO whose buffer is in the selected window
+- **WHEN** Claude Code finishes responding
+- **THEN** the session moves directly to ESPERA
+
+#### Scenario: Claude Code announces the end of the session but the process is still alive
+- **GIVEN** a live session
+- **WHEN** Claude Code emits a session end (for example when clearing or resuming another conversation inside the same process) and the process keeps running
+- **THEN** the session does not move to MUERTA and keeps showing its states in the same row
+
+#### Scenario: The user clears the conversation
+- **GIVEN** a live session
+- **WHEN** the user runs `/clear` in that session
+- **THEN** the session does not move to MUERTA and keeps showing its states in the same row
+
+#### Scenario: Newly created session
+- **WHEN** a session is created and has not received any prompt yet
+- **THEN** the session is in ESPERA
+
+#### Scenario: The process ends
+- **WHEN** the Claude Code process of a session ends for any reason
+- **THEN** the session moves to MUERTA
+
+### Requirement: Order by attention
+The panel SHALL sort sessions by state in this order: NECESITA-PERMISO, TERMINÓ, TRABAJANDO, ESPERA, MUERTA; and, within the same state, by the oldest state change first. A session whose operation is waiting for a confirmation from the user SHALL be sorted together with those in NECESITA-PERMISO.
+
+#### Scenario: A session asks for permission
+- **GIVEN** the panel shows sessions in TRABAJANDO and ESPERA
+- **WHEN** a session moves to NECESITA-PERMISO
+- **THEN** that session appears first in the panel
+
+#### Scenario: State tie
+- **GIVEN** two sessions in TERMINÓ, one for 10 minutes and the other for 1 minute
+- **WHEN** the user looks at the panel
+- **THEN** the one from 10 minutes ago appears first
+
+#### Scenario: An operation waits for confirmation
+- **GIVEN** the panel shows sessions in TRABAJANDO and a MUERTA session that is being resumed
+- **WHEN** the operation of that session starts waiting for a confirmation
+- **THEN** that session appears ahead of those in TRABAJANDO
+
+### Requirement: Content of each row
+Each row of the panel SHALL show the state, the name, the tags, the time elapsed since the session's last state change, the current tool, the active subagents, the context used, the worktrees of the repo and the host.
+
+#### Scenario: Row of an active session
+- **GIVEN** a local session named "Fix parser" with tag `aoc-2026` that moved to TRABAJANDO 10 seconds ago
+- **WHEN** the user looks at the panel
+- **THEN** its row shows the state TRABAJANDO, the name "Fix parser", the tag `aoc-2026`, a time of about 10 seconds and the host `local`
+
+#### Scenario: Worktrees column in the header
+- **WHEN** the user opens the panel
+- **THEN** the header includes the `WT` column
+
+### Requirement: Current tool
+The row SHALL show the name of the last tool Claude Code started using in the current turn, while the session is in TRABAJANDO or NECESITA-PERMISO. In any other state the column MUST be empty.
+
+#### Scenario: Claude starts using a tool
+- **GIVEN** a session in TRABAJANDO
+- **WHEN** Claude Code starts using the `Bash` tool
+- **THEN** within at most 1 second the row shows `Bash`
+
+#### Scenario: Claude asks for permission for a tool
+- **GIVEN** a session that started using the `Edit` tool
+- **WHEN** Claude Code asks for permission to continue
+- **THEN** the session is in NECESITA-PERMISO and the row still shows `Edit`
+
+#### Scenario: It switches tools
+- **GIVEN** a session whose row shows `Read`
+- **WHEN** Claude Code starts using the `Grep` tool
+- **THEN** the row shows `Grep`
+
+#### Scenario: The turn ends
+- **GIVEN** a session whose row shows `Bash`
+- **WHEN** Claude Code finishes its turn, the user interrupts it or the process ends
+- **THEN** the tool column becomes empty
+
+#### Scenario: Turn without tools
+- **WHEN** the user sends a prompt and Claude Code responds without using tools
+- **THEN** the tool column stays empty during the whole turn
+
+### Requirement: Active subagents
+The row SHALL show how many subagents of the session have started and not ended yet. With zero active subagents the column MUST be empty. The count MUST go back to zero when the session's process ends, and it can never be negative.
+
+#### Scenario: Claude launches two subagents
+- **GIVEN** a session without active subagents
+- **WHEN** Claude Code launches two subagents
+- **THEN** the row shows 2
+
+#### Scenario: A subagent ends
+- **GIVEN** a session with 2 active subagents
+- **WHEN** one of them ends
+- **THEN** the row shows 1
+
+#### Scenario: Subagents that continue after the end of the turn
+- **GIVEN** a session with 1 active subagent in the background
+- **WHEN** Claude Code finishes its turn and the subagent keeps running
+- **THEN** the row still shows 1
+
+#### Scenario: End of a subagent whose start was not seen
+- **GIVEN** a session without active subagents
+- **WHEN** the end of a subagent arrives whose start was not recorded
+- **THEN** the column stays empty
+
+#### Scenario: The process ends with active subagents
+- **GIVEN** a session with 1 active subagent
+- **WHEN** the Claude Code process ends
+- **THEN** the session moves to MUERTA and the subagents column becomes empty
+
+### Requirement: Context used
+When Claude Code finishes a turn, the row SHALL show what percentage of the model's context window that turn took, rounded to an integer. The value is obtained as best effort: if it cannot be obtained, the row MUST show the last known value or, if there is none, `—`. The panel MUST keep working in every case.
+
+#### Scenario: Claude finishes a turn
+- **GIVEN** a session whose model has a window of 200,000 tokens
+- **WHEN** Claude Code finishes a turn that took 50,000 tokens of context
+- **THEN** the row shows `25%`
+
+#### Scenario: Session renamed by hand
+- **GIVEN** a session with a manual name
+- **WHEN** Claude Code finishes a turn
+- **THEN** the context column updates the same as in a session without a manual name
+
+#### Scenario: Large entries after the response
+- **GIVEN** a session, local or remote, whose transcript has more than 64 KiB of attachments written after the assistant's last response
+- **WHEN** Claude Code finishes the turn
+- **THEN** the context column shows the percentage of that response
+
+#### Scenario: Session without finished turns
+- **WHEN** a session is created and has not finished any turn yet
+- **THEN** the context column shows `—`
+
+#### Scenario: The data cannot be read
+- **GIVEN** a session whose row shows `40%`
+- **WHEN** Claude Code finishes a turn and the context usage cannot be obtained
+- **THEN** the row still shows `40%`
+
+#### Scenario: Remote session
+- **GIVEN** a remote session
+- **WHEN** Claude Code finishes a turn
+- **THEN** the context column updates without blocking Emacs
+
+#### Scenario: After restarting Emacs
+- **WHEN** the user restarts Emacs and opens the panel
+- **THEN** the context column of each session shows `—`
+
+### Requirement: Session host
+The row SHALL show `local` for sessions launched on the machine running Emacs and the SSH host name for remote sessions, also when the session is MUERTA.
+
+#### Scenario: Local session
+- **WHEN** the user creates a session in a local directory
+- **THEN** its row shows the host `local`
+
+#### Scenario: Remote session
+- **WHEN** the user creates a session in `/ssh:dev@build-box:~/proj`
+- **THEN** its row shows the host `build-box`
+
+#### Scenario: Dead remote session after restarting
+- **GIVEN** a remote session on `build-box`
+- **WHEN** the user restarts Emacs and opens the panel
+- **THEN** the session appears MUERTA with the host `build-box`
+
+### Requirement: Automatic name with priority for the manual name
+The name of a session SHALL be, in order of priority: the name the user gave it; if there is none, the title Claude Code generated for the conversation; if there is none, the name of the launch directory. The generated title SHALL be taken from the terminal title Claude Code emits, without its leading status mark, as soon as it arrives and while the session is alive, local or remote; the transcript title SHALL be used as a fallback. An empty title MUST NOT replace the previous one.
+
+#### Scenario: New session without a title yet
+- **WHEN** a session is created in `~/Projects/cv-maker`
+- **THEN** its name is `cv-maker`
+
+#### Scenario: Claude generates a title
+- **GIVEN** a session without a manual name
+- **WHEN** Claude Code generates a title for the conversation
+- **THEN** the session name becomes that title
+
+#### Scenario: The title arrives through the terminal before the end of the turn
+- **GIVEN** a live session without a manual name, in TRABAJANDO
+- **WHEN** Claude Code emits the terminal title "◑ Lentitud del CI en synapse"
+- **THEN** the session name becomes "Lentitud del CI en synapse" without waiting for the turn to end
+
+#### Scenario: Remote session
+- **GIVEN** a live session without a manual name in `/ssh:mac:/Users/hector/work/synapse-platform`
+- **WHEN** Claude Code emits the terminal title "✳ Lentitud del CI en synapse"
+- **THEN** the session name becomes "Lentitud del CI en synapse"
+
+#### Scenario: Only the status mark changes
+- **GIVEN** a session whose name is "Lentitud del CI en synapse"
+- **WHEN** Claude Code emits "◐ Lentitud del CI en synapse" and then "✳ Lentitud del CI en synapse"
+- **THEN** the session name does not change and the saved registry is not written again
+
+#### Scenario: Empty terminal title
+- **GIVEN** a session whose name is "Fix parser"
+- **WHEN** Claude Code emits a terminal title that is empty or made up only of the status mark
+- **THEN** the session name is still "Fix parser"
+
+#### Scenario: The user renames the session
+- **WHEN** the user renames a session to "diseño-estados"
+- **THEN** its name is "diseño-estados"
+- **AND** it stays that way even if Claude Code generates or changes its title
+
+#### Scenario: The user removes the manual name
+- **GIVEN** a session renamed to "diseño-estados" whose generated title is "Fix parser"
+- **WHEN** the user renames it with an empty text
+- **THEN** its name is "Fix parser" again
+
+#### Scenario: Title generated while there was a manual name
+- **GIVEN** a live session renamed to "diseño-estados" and without a generated title
+- **WHEN** Claude Code emits the terminal title "✳ Fix parser" and then the user renames it with an empty text
+- **THEN** its name becomes "Fix parser"
+
+#### Scenario: The automatic title is not available
+- **GIVEN** a session without a manual name
+- **WHEN** the Claude Code title cannot be obtained
+- **THEN** the session keeps the name of the directory and the panel keeps working
+
+### Requirement: Editable automatic tags
+When creating a session, the system SHALL assign it as tags the name of the root of the project that contains the launch directory and, if the launch directory is different from that root, also the name of the launch directory. The user SHALL be able to replace the tags of a session.
+
+#### Scenario: Launched in the project root
+- **WHEN** a session is created in `~/Projects/emacs-claude-manager`
+- **THEN** its tags are `emacs-claude-manager`
+
+#### Scenario: Launched in a subfolder
+- **WHEN** a session is created in `~/Projects/emacs-claude-manager/lisp`
+- **THEN** its tags are `emacs-claude-manager` and `lisp`
+
+#### Scenario: Launched outside a project
+- **WHEN** a session is created in a directory that does not belong to any project
+- **THEN** its only tag is the name of that directory
+
+#### Scenario: The user edits the tags
+- **WHEN** the user changes the tags of a session to `guix` and `urgente`
+- **THEN** the row shows exactly `guix` and `urgente`
+
+### Requirement: Persistence across Emacs restarts
+The system SHALL preserve, across Emacs restarts, the record of each session with its identifier, that of its conversation, directory, manual name, last generated title and tags.
+
+#### Scenario: Restart Emacs
+- **GIVEN** a session renamed to "diseño-estados" with tag `urgente`
+- **WHEN** the user closes and reopens Emacs and opens the panel
+- **THEN** the session appears in state MUERTA with the name "diseño-estados" and tag `urgente`
+
+#### Scenario: The automatic name survives the restart
+- **GIVEN** a session without a manual name whose generated title is "Fix parser"
+- **WHEN** the user restarts Emacs and opens the panel
+- **THEN** the session appears MUERTA with the name "Fix parser"
+
+#### Scenario: Unreadable registry
+- **GIVEN** that the registry file is corrupt or has an unknown format
+- **WHEN** the user opens the panel
+- **THEN** the panel opens empty and reports the problem
+- **AND** the original content is kept unchanged in a separate file, which the warning names
+
+### Requirement: Resume dead sessions
+The user SHALL be able to resume a MUERTA session from the panel. Resuming it relaunches Claude Code on the same conversation, in the same directory, keeping its name and tags.
+
+#### Scenario: Resume after restarting Emacs
+- **GIVEN** a MUERTA session named "diseño-estados"
+- **WHEN** the user resumes it from the panel
+- **THEN** a terminal opens with the same Claude Code conversation
+- **AND** the row is still named "diseño-estados" and moves to ESPERA
+
+### Requirement: Kill and forget sessions
+The user SHALL be able to kill a live session from the panel and SHALL be able to delete a MUERTA session from the registry. Both actions MUST ask for confirmation.
+
+#### Scenario: Kill a live session
+- **WHEN** the user asks to kill a live session and confirms
+- **THEN** the Claude Code process ends and the session moves to MUERTA
+
+#### Scenario: Forget a dead session
+- **WHEN** the user asks to delete a MUERTA session and confirms
+- **THEN** the session disappears from the panel and the registry
+
+#### Scenario: The user cancels
+- **WHEN** the user asks to kill a session and does not confirm
+- **THEN** the session stays the same
+
+### Requirement: Single-key commands
+The panel SHALL offer magit-style single-key commands: open the session buffer, create, rename, edit tags, kill, resume, refresh, move between rows and show a menu with all the available commands.
+
+#### Scenario: Open a session
+- **WHEN** the user presses the open key on the row of a live session
+- **THEN** the terminal buffer of that session is shown
+
+#### Scenario: Help menu
+- **WHEN** the user presses the help key in the panel
+- **THEN** a menu is shown with all the panel commands and their keys
+
+### Requirement: Emacs does not block
+Receiving session events, updating the panel and running the user's actions on sessions (create, resume, kill) MUST NOT perceptibly block the user's interaction with Emacs, and processing each event MUST NOT delay Claude Code more than 50 ms. Waits for external processes (`claude`, `ssh`) and time limits MUST run without Emacs actively waiting.
+
+#### Scenario: Several sessions working at once
+- **GIVEN** four sessions in TRABAJANDO that generate events continuously
+- **WHEN** the user edits a file in another buffer
+- **THEN** editing responds without perceptible pauses
+
+#### Scenario: Resume a session with a slow `claude`
+- **GIVEN** a local MUERTA session and a `claude` that takes several seconds to answer the background sessions query
+- **WHEN** the user resumes it from the panel
+- **THEN** the command returns instantly and the user can keep editing in another buffer without perceptible pauses while the query lasts
+
+### Requirement: Repo worktrees
+The row of a live session SHALL show how many Claude Code worktrees the git repo of its directory has and the total disk space they take, as `<n> <size>` (for example `3 1.2G`), with units of 1024. Only worktrees registered in git under `<repo>/.claude/worktrees/` that are not marked as prunable count. All the sessions of the same repo on the same host MUST show the same value.
+
+#### Scenario: Repo with Claude Code worktrees
+- **GIVEN** a session in a repo with two worktrees in `.claude/worktrees/` that take 1 GiB and 200 MiB
+- **WHEN** its worktrees are computed
+- **THEN** the row shows `2 1.2G`
+
+#### Scenario: Two sessions of the same repo
+- **GIVEN** two live sessions in the same repo and the same host, one in the main directory and the other inside one of its worktrees
+- **WHEN** their worktrees are computed
+- **THEN** both rows show the same number and the same size
+
+#### Scenario: Same directory on different hosts
+- **GIVEN** a local session and a remote one whose repo has the same path
+- **WHEN** their worktrees are computed
+- **THEN** each row shows the worktrees of its own host
+
+#### Scenario: Worktrees outside .claude/worktrees
+- **GIVEN** a repo with a worktree in `../feature-x` and none in `.claude/worktrees/`
+- **WHEN** its worktrees are computed
+- **THEN** the session's `WT` column stays empty
+
+#### Scenario: Worktree deleted without git
+- **GIVEN** a repo whose only worktree in `.claude/worktrees/` was deleted from disk without `git worktree remove`
+- **WHEN** its worktrees are computed
+- **THEN** that worktree does not count and the `WT` column stays empty
+
+#### Scenario: Directory outside a git repo
+- **WHEN** the worktrees of a session whose directory is not in a git repo are computed
+- **THEN** the `WT` column stays empty
+
+#### Scenario: Dead session
+- **WHEN** a session moves to MUERTA
+- **THEN** its `WT` column becomes empty and is not computed
+
+### Requirement: Session inside a worktree
+When a session's directory is inside one of the counted worktrees of its repo, the `WT` column of that row SHALL end with `*`. The other sessions of the repo MUST NOT carry the mark.
+
+#### Scenario: Session launched in a worktree
+- **GIVEN** two sessions of the same repo, one in `.claude/worktrees/fix-a` and the other in the main directory
+- **WHEN** the repo has 3 worktrees that take 1.2 GiB
+- **THEN** the first one shows `3 1.2G*` and the second one `3 1.2G`
+
+### Requirement: Worktrees recomputation
+The system SHALL recompute the worktrees of a repo when one of its sessions finishes a turn, when one of its subagents ends or when the session ends, and SHALL compute it at most once every 60 seconds per repo and host. The panel's refresh command SHALL recompute the repos of all live sessions without waiting for that interval. There SHALL never be two simultaneous computations of the same repo.
+
+#### Scenario: First computation
+- **GIVEN** a newly created session without a worktrees value
+- **WHEN** Claude Code finishes its first turn
+- **THEN** the `WT` column shows `…` while it is computed and then the result
+
+#### Scenario: Consecutive events
+- **GIVEN** a repo whose last computation ended 10 seconds ago
+- **WHEN** Claude Code finishes another turn in a session of that repo
+- **THEN** the repo is not recomputed until the 60 seconds have passed, and then it is recomputed only once
+
+#### Scenario: Event during a computation
+- **GIVEN** a computation of a repo in progress
+- **WHEN** a subagent of a session of that repo ends
+- **THEN** no second simultaneous computation starts and the repo is left pending recomputation
+
+#### Scenario: Manual refresh
+- **GIVEN** a repo computed 5 seconds ago
+- **WHEN** the user presses `g` in the panel
+- **THEN** the repo is recomputed without waiting for the 60-second interval
+
+#### Scenario: No events
+- **GIVEN** a visible panel and sessions in ESPERA without new events
+- **WHEN** several minutes pass
+- **THEN** no worktrees computation runs
+
+### Requirement: Worktrees computation failure
+The worktrees computation is best effort. If it does not end within 30 seconds it SHALL be cancelled, and if it fails or is cancelled, the row SHALL show the last known value followed by `?`, or just `?` if there is none. The repo MUST NOT be recomputed until the next event that triggers it. The panel MUST keep working in every case.
+
+#### Scenario: Computation that exceeds the time
+- **GIVEN** a repo whose row shows `2 340M` and whose size computation takes more than 30 seconds
+- **WHEN** it is recomputed
+- **THEN** the computation is cancelled at 30 seconds and the row shows `2 340M?`
+
+#### Scenario: git is missing on the machine
+- **GIVEN** a session on a machine without `git`
+- **WHEN** its worktrees are computed
+- **THEN** the `WT` column shows `?` and the rest of the panel works normally
+
+#### Scenario: Successful computation after a failure
+- **GIVEN** a repo whose row shows `2 340M?`
+- **WHEN** the next computation ends well
+- **THEN** the row shows the new value without `?`
+
+#### Scenario: Long computation without blocking
+- **GIVEN** a repo whose worktrees take 20 seconds to measure
+- **WHEN** it is recomputed
+- **THEN** the user can keep editing in another buffer without perceptible pauses
+
+### Requirement: State color according to the attention it asks for
+The state cell SHALL be shown with its own face per state: PERMISO as an error in bold, TERMINÓ as a success in bold, TRABAJANDO without color, ESPERA and MUERTA dimmed, and MUERTA (conexión) as a warning. In PERMISO and TERMINÓ rows the name MUST be in bold.
+
+#### Scenario: Session that asks for permission
+- **GIVEN** a session in PERMISO
+- **WHEN** the user looks at the panel
+- **THEN** the state cell uses the PERMISO face, which inherits from `error`
+- **AND** the name of the row is in bold
+
+#### Scenario: Session that finished
+- **GIVEN** a session in TERMINÓ
+- **WHEN** the user looks at the panel
+- **THEN** the state cell uses the TERMINÓ face, which inherits from `success`
+- **AND** the name of the row is in bold
+
+#### Scenario: Session working or waiting
+- **GIVEN** a session in TRABAJANDO and another in ESPERA
+- **WHEN** the user looks at the panel
+- **THEN** the TRABAJANDO state has no color of its own and the ESPERA state is dimmed
+- **AND** the name of neither of them is in bold
+
+#### Scenario: Session dead because of connection loss
+- **GIVEN** a remote session MUERTA because the connection was lost
+- **WHEN** the user looks at the panel
+- **THEN** the `MUERTA (conexión)` cell uses the warning face
+
+### Requirement: Dimmed rows for dead sessions
+All the cells of a MUERTA session SHALL be dimmed, including the state one, except the state cell of a MUERTA (conexión), which keeps its warning.
+
+#### Scenario: Dead session
+- **GIVEN** a MUERTA session with tags, context and a remote host
+- **WHEN** the user looks at the panel
+- **THEN** all the cells of its row are dimmed
+
+#### Scenario: Session dead because of the connection
+- **GIVEN** a session MUERTA because of connection loss
+- **WHEN** the user looks at the panel
+- **THEN** the state cell is shown as a warning and the rest of the row is dimmed
+
+### Requirement: Differentiated secondary columns
+In sessions that are not dead, the secondary columns SHALL be shown as follows: Tags and Herr. with their own faces; Tiempo and `local` dimmed; a remote host with its own face; the `*` mark of WT in bold; `—`, `…` and empty cells dimmed; the `?` of WT and of Host as a warning. In PERMISO, the tool MUST be shown as an error.
+
+#### Scenario: Local and remote host
+- **GIVEN** a local session and another on host `build`
+- **WHEN** the user looks at the panel
+- **THEN** `local` is dimmed and `build` uses the remote host face
+
+#### Scenario: Tool that asks for permission
+- **GIVEN** a session in PERMISO whose current tool is `Bash`
+- **WHEN** the user looks at the panel
+- **THEN** the `Bash` cell uses the error face
+
+#### Scenario: Failed worktrees computation
+- **GIVEN** a session whose worktrees computation failed and shows `2 625M?`
+- **WHEN** the user looks at the panel
+- **THEN** the `?` mark uses the warning face and the value `2 625M` has no color of its own
+
+#### Scenario: Session inside a worktree
+- **GIVEN** a session whose WT cell is `2 625M*`
+- **WHEN** the user looks at the panel
+- **THEN** the `*` mark is in bold
+
+#### Scenario: Context without data
+- **GIVEN** a session without finished turns
+- **WHEN** the user looks at the panel
+- **THEN** the context cell `—` is dimmed
+
+### Requirement: Context used thresholds
+The context cell SHALL be shown as a warning from a low threshold and as an error from a high threshold, both configurable by the user and by default 70% and 90%. Below the low threshold it MUST have no color of its own.
+
+#### Scenario: Low context
+- **GIVEN** a session with context `45%`
+- **WHEN** the user looks at the panel
+- **THEN** the context cell has no color of its own
+
+#### Scenario: Context at the low threshold
+- **GIVEN** the default thresholds and a session with context `70%`
+- **WHEN** the user looks at the panel
+- **THEN** the context cell uses the warning face
+
+#### Scenario: Context at the high threshold
+- **GIVEN** the default thresholds and a session with context `90%`
+- **WHEN** the user looks at the panel
+- **THEN** the context cell uses the error face
+
+#### Scenario: Custom thresholds
+- **GIVEN** the user configured the thresholds at 50% and 80%
+- **WHEN** a session has context `60%`
+- **THEN** the context cell uses the warning face
+
+### Requirement: Long wait
+When a session has been in PERMISO or TERMINÓ for at least a configurable time (5 minutes by default), the time cell SHALL be shown as a warning instead of dimmed. In the other states it MUST stay dimmed.
+
+#### Scenario: Unattended permission
+- **GIVEN** a session that moved to PERMISO 6 minutes ago
+- **WHEN** the user looks at the panel
+- **THEN** the time cell uses the warning face
+
+#### Scenario: Recent permission
+- **GIVEN** a session that moved to PERMISO 30 seconds ago
+- **WHEN** the user looks at the panel
+- **THEN** the time cell is dimmed
+
+#### Scenario: Working for a long time
+- **GIVEN** a session in TRABAJANDO for 20 minutes
+- **WHEN** the user looks at the panel
+- **THEN** the time cell is dimmed
+
+### Requirement: Customizable colors that follow the theme
+Each face of the panel SHALL belong to the customization group `claude-manager-faces` and MUST inherit from standard Emacs faces without setting colors of its own, in order to adapt to the active theme. The user MUST be able to change any of them with the native face customization tools.
+
+#### Scenario: Faces without fixed colors
+- **WHEN** any face of the `claude-manager-faces` group is inspected
+- **THEN** it defines an inheritance and does not define a foreground or background color
+
+#### Scenario: Customization by the user
+- **GIVEN** the user changed the color of the PERMISO face
+- **WHEN** the panel refreshes
+- **THEN** the PERMISO cells are shown with the color chosen by the user
+
+#### Scenario: Theme change
+- **GIVEN** the panel open with a light theme
+- **WHEN** the user loads a dark theme
+- **THEN** the panel colors follow the standard faces of the new theme without restarting the panel
+
+### Requirement: Color is not the only signal
+Adding colors MUST NOT change the text of any cell: the state, the values and the `*` and `?` marks can still be read without color, for example in a terminal without colors.
+
+#### Scenario: Text intact
+- **GIVEN** a session in PERMISO with context `92%`
+- **WHEN** the text of its row is read without properties
+- **THEN** it is identical to what the panel showed before colors were added
+
+### Requirement: Explanatory tooltips
+The state, context and worktrees cells SHALL show, on hover, a text that explains their value, such as "62 % del contexto usado" or "2 worktrees, 625M; la sesión está dentro de uno".
+
+#### Scenario: Context tooltip
+- **GIVEN** a session with context `62%`
+- **WHEN** the user hovers over the cell
+- **THEN** they see a text explaining that it is the percentage of context used in the last turn
+
+#### Scenario: Worktrees tooltip with a failure
+- **GIVEN** a session whose WT cell ends in `?`
+- **WHEN** the user hovers over the cell
+- **THEN** they see a text explaining that the last computation failed and that the value is the last known one
+
+### Requirement: Visible operation in progress
+While a session is being created, resumed or killed, its row SHALL show the operation in progress (INICIANDO, RETOMANDO, DETENIENDO or CONFIRMAR) instead of the state, without changing the state of the session. The operation MUST NOT be saved in the registry.
+
+#### Scenario: Resuming shows the operation
+- **GIVEN** a MUERTA session
+- **WHEN** the user resumes it and the system is still querying whether the conversation is still active
+- **THEN** the row shows RETOMANDO
+- **AND** when Claude Code is launched the row moves to ESPERA
+
+#### Scenario: Emacs is closed in the middle of an operation
+- **GIVEN** a MUERTA session that is being resumed
+- **WHEN** Emacs is closed before launching Claude Code and the user opens the panel again
+- **THEN** the session appears MUERTA and can be resumed
+
+### Requirement: Provisional row when creating
+When a session is created, the panel SHALL instantly show a row in INICIANDO. The session MUST be saved in the registry only when Claude Code is launched. If the creation fails or is cancelled, the row SHALL disappear.
+
+#### Scenario: Successful creation
+- **WHEN** the user creates a session in a valid directory
+- **THEN** a row in INICIANDO appears instantly
+- **AND** when Claude Code is launched the row moves to ESPERA and the session is in the registry
+
+#### Scenario: The creation fails
+- **GIVEN** a creation in progress
+- **WHEN** the creation fails
+- **THEN** the error is shown, the row disappears and the registry does not contain the session
+
+### Requirement: Paused confirmation
+When an operation needs a decision from the user that is only known midway, the operation SHALL pause in CONFIRMAR and give notice in the echo area, without opening the minibuffer on its own. Resuming on that row SHALL ask the question in the minibuffer; killing on it SHALL cancel the operation. A pause without an answer SHALL expire and cancel the operation.
+
+#### Scenario: The conversation is still in the background
+- **GIVEN** a MUERTA session whose conversation is still in the background and the option to stop it when resuming at its default value
+- **WHEN** the user resumes it
+- **THEN** the row moves to CONFIRMAR and a message in the echo area says what is being asked and which key answers it
+- **AND** the minibuffer does not open until the user presses the resume key on the row
+
+#### Scenario: The user confirms
+- **GIVEN** a row in CONFIRMAR
+- **WHEN** the user presses the resume key on it and answers yes
+- **THEN** the operation continues from where it paused
+
+#### Scenario: The user declines
+- **GIVEN** a row in CONFIRMAR
+- **WHEN** the user presses the resume key on it and answers no
+- **THEN** the operation ends with the same rejection message as before and the session is still MUERTA
+
+#### Scenario: The pause expires
+- **GIVEN** a row in CONFIRMAR
+- **WHEN** the expiry time passes without an answer
+- **THEN** the operation is cancelled, the row goes back to its state and nothing is launched
+
+#### Scenario: The option decides without asking
+- **GIVEN** the option to stop the active conversation when resuming set to always stop or never stop
+- **WHEN** the user resumes a session whose conversation is still active
+- **THEN** the operation does not pause and follows the value of the option
+
+### Requirement: One operation per session
+The system MUST NOT run two operations at once on the same session. A new request on a session with an operation in progress SHALL be rejected with a message, except the kill one, which SHALL cancel the operation and stop its processes.
+
+#### Scenario: Resume twice
+- **GIVEN** a session that is being resumed
+- **WHEN** the user asks to resume it again
+- **THEN** a message is shown saying that the operation is still in progress and no second process is launched
+
+#### Scenario: Cancel an operation in progress
+- **GIVEN** a session that is being resumed
+- **WHEN** the user asks to kill it
+- **THEN** the operation is cancelled, its helper processes end, Claude Code is not launched and the session is still MUERTA
+
+### Requirement: Errors of asynchronous operations
+An error that occurs after the command returned SHALL be shown in the echo area with the same text it had when the error was signaled synchronously, and the row SHALL show it in its tooltip until the next action on it. Errors detectable before the operation starts SHALL still be signaled instantly.
+
+#### Scenario: The host does not respond when resuming
+- **GIVEN** a MUERTA remote session whose host does not respond
+- **WHEN** the user resumes it and the preflight time runs out
+- **THEN** the echo area shows the message of a host that did not respond and the session is still MUERTA
+- **AND** the row's tooltip shows that message
+
+#### Scenario: Immediate error
+- **WHEN** the user asks to resume a session that is not MUERTA
+- **THEN** the error is signaled instantly and no operation starts
+
+### Requirement: Resume a session that is still in the background
+If the conversation of a local MUERTA session is in a Claude Code background session on this machine, the system MUST NOT launch Claude Code on it without first stopping it. According to the option `claude-manager-resume-stop-running`, it SHALL offer to stop it (`ask`), stop it without asking (`t`) or not stop it (`nil`).
+
+#### Scenario: The conversation is in the background
+- **GIVEN** a local MUERTA session whose conversation is in a Claude Code background session with short id `51fa75a2`
+- **WHEN** the user resumes it from the panel
+- **THEN** the system asks whether to stop the background session `51fa75a2` in order to resume it here
+
+#### Scenario: The user declines to stop it
+- **GIVEN** a local MUERTA session whose conversation is in a background session with short id `51fa75a2`
+- **WHEN** the user resumes it and answers no
+- **THEN** the system shows a message saying that the conversation is still in the background and that it is opened with `claude attach 51fa75a2`
+- **AND** Claude Code is not launched, the background session keeps running and the session is still MUERTA
+
+#### Scenario: The user agrees to stop it
+- **GIVEN** a local MUERTA session whose conversation is in a background session
+- **WHEN** the user resumes it and answers yes
+- **THEN** the background session stops before Claude Code is launched
+- **AND** a terminal opens with the same conversation, the row keeps its name and tags and moves to ESPERA
+
+#### Scenario: Stop it without asking
+- **GIVEN** the option `claude-manager-resume-stop-running` is `t` and a local MUERTA session whose conversation is in a background session
+- **WHEN** the user resumes it
+- **THEN** nothing is asked, the background session stops and then a terminal opens with the same conversation
+
+#### Scenario: Never stop it
+- **GIVEN** the option `claude-manager-resume-stop-running` is `nil` and a local MUERTA session whose conversation is in a background session with short id `51fa75a2`
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and the system shows the message saying that the conversation is still in the background and that it is opened with `claude attach 51fa75a2`
+- **AND** Claude Code is not launched, the background session keeps running and the session is still MUERTA
+
+#### Scenario: It does not stop in time
+- **GIVEN** a local MUERTA session whose conversation is in a background session that does not stop within 10 seconds
+- **WHEN** the user resumes it and agrees to stop it
+- **THEN** the system shows a message saying that it could not stop it
+- **AND** Claude Code is not launched and the session is still MUERTA
+
+#### Scenario: No background session of that conversation
+- **GIVEN** a local MUERTA session and no background session of its conversation, or a `claude` that does not report them
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and the session is resumed as always
+
+### Requirement: Resume the continuation of a local conversation
+If Claude Code continued the conversation of a local MUERTA session in another conversation, as `/background` does, the system SHALL treat that continuation as the session's conversation: it checks whether it is still in the background, and it is the one that is resumed. If the continuation has no turns, the previous conversation SHALL be resumed.
+
+#### Scenario: The continuation is still in the background
+- **GIVEN** a local session that the user moved to the background with `/background`, whose continuation is still running with short id `e39f6161`
+- **WHEN** the user resumes it
+- **THEN** the system asks whether to stop the background session `e39f6161` in order to resume it here
+
+#### Scenario: Resume with what was done in the background
+- **GIVEN** a local session moved to the background with `/background`, whose continuation had at least one turn
+- **WHEN** the user resumes it and agrees to stop the background session
+- **THEN** a terminal opens with the whole conversation, including what was done in the background
+- **AND** the row keeps its name and tags, and later resumes start from that conversation
+
+#### Scenario: The continuation already ended
+- **GIVEN** a local MUERTA session whose continuation has turns and is no longer in the background
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and a terminal opens with the continuation
+
+#### Scenario: The continuation has no turns
+- **GIVEN** a local session moved to the background with `/background`, with no turns in the continuation
+- **WHEN** the user resumes it and agrees to stop the background session
+- **THEN** the background session stops and a terminal opens with the previous conversation
+
+#### Scenario: First turn while the question is open
+- **GIVEN** the question to stop a continuation that had no turns when the resume began
+- **WHEN** the continuation completes its first turn and then the user answers yes
+- **THEN** a terminal opens with the continuation, including that turn
+
+#### Scenario: The user continued in the previous conversation
+- **GIVEN** a local MUERTA session whose conversation has turns later than its move to the background
+- **WHEN** the user resumes it
+- **THEN** that conversation is resumed and not the continuation
+
+#### Scenario: The user declines to stop the continuation
+- **GIVEN** a local MUERTA session whose continuation is still in the background
+- **WHEN** the user resumes it and answers no
+- **THEN** Claude Code is not launched, the continuation keeps running and the session is still MUERTA
+- **AND** if they resume it again, the system asks again
+
+#### Scenario: Unreadable transcript
+- **GIVEN** a local MUERTA session whose transcript does not exist or cannot be read
+- **WHEN** the user resumes it
+- **THEN** the saved conversation is resumed, with no error for that reason
+
+### Requirement: Option to stop the active conversation when resuming
+The user SHALL be able to choose with the customizable option `claude-manager-resume-stop-running` what happens when resuming a MUERTA session whose conversation is still running: `ask` asks before stopping it, `t` stops it without asking and `nil` never stops it. The default value MUST be `ask`.
+
+#### Scenario: Default value
+- **GIVEN** that the user has not changed the option `claude-manager-resume-stop-running`
+- **WHEN** they resume a MUERTA session whose conversation is still in a background session
+- **THEN** the system asks before stopping it
+
+#### Scenario: Change the option with customize
+- **WHEN** the user opens `customize-option` on `claude-manager-resume-stop-running`
+- **THEN** they can choose between asking, stopping without asking and never stopping, inside the `claude-manager` group
+
+### Requirement: Forks do not affect the row
+The events of a background fork, such as the one `/fork` creates, MUST NOT change the state, the title or the saved conversation of the session it came from, whether local or remote. Conversation changes inside the session's terminal SHALL keep updating the row, also when Claude Code runs that conversation in the background. If it cannot be known whether an event comes from a fork, it SHALL be applied.
+
+#### Scenario: Fork and continue in the original
+- **GIVEN** a live session in ESPERA whose user runs `/fork` with a message
+- **WHEN** the fork works and finishes in the background
+- **THEN** the row keeps its state and its title
+
+#### Scenario: Resume after forking
+- **GIVEN** a session whose user ran `/fork` and which later died without more messages
+- **WHEN** the user resumes it
+- **THEN** the original conversation opens and not the fork
+
+#### Scenario: Go back from the agent view
+- **GIVEN** a live session whose user opened the agent view with `←`, which moves it to the background, and went back to it in the same terminal
+- **WHEN** the user sends a message and Claude Code finishes responding
+- **THEN** the row goes through TRABAJANDO and ends in TERMINÓ or ESPERA
+- **AND** the saved conversation is the one in the terminal
+
+#### Scenario: Move to the background with a message
+- **GIVEN** a session that the user moved to the background with `/background` and a message
+- **WHEN** the copy works and finishes
+- **THEN** the row is still in MUERTA
+- **AND** when resuming it, the system finds the copy and offers to stop it if it is still in the background
+
+#### Scenario: Clear the conversation
+- **GIVEN** a live session
+- **WHEN** the user runs `/clear` and sends a message
+- **THEN** the saved conversation becomes the new one
+
+#### Scenario: Unreadable background session data
+- **GIVEN** a background session whose `state.json` does not exist or cannot be read
+- **WHEN** Claude Code emits an event
+- **THEN** the event reaches the panel
+
+#### Scenario: Emacs opened from a fork
+- **GIVEN** an Emacs whose environment has the `CLAUDE_JOB_DIR` variable of a fork
+- **WHEN** the user creates a local session and Claude Code finishes responding
+- **THEN** the session's events reach the panel
+
+### Requirement: Agents from the agent view do not affect the row
+The events of an agent launched from the Claude Code agent view, opened in a session's terminal, MUST NOT change the state, the title or the saved conversation of that session, whether local or remote. The session SHALL keep updating its row when the user goes back to it. If it cannot be known whether an event comes from one of those agents, it SHALL be applied.
+
+#### Scenario: Launch an agent from the view
+- **GIVEN** a live session whose user opened the agent view with `←`
+- **WHEN** the user launches a new agent there, and the agent works and finishes
+- **THEN** its events do not change the state of the row or its saved conversation
+
+#### Scenario: Go back to the session after launching an agent
+- **GIVEN** a session from whose agent view an agent was launched
+- **WHEN** the user goes back to the session, sends a message and Claude Code finishes responding
+- **THEN** the row goes through TRABAJANDO and ends in TERMINÓ or ESPERA
+- **AND** the saved conversation is that of the session and not that of the agent
+
+#### Scenario: Resume after launching an agent
+- **GIVEN** a session from whose agent view an agent was launched and which later died
+- **WHEN** the user resumes it
+- **THEN** the conversation of the session opens and not that of the agent
+
+#### Scenario: Only one of the signals indicates an agent
+- **GIVEN** a background session whose data marks it as an agent in one field but not in the other
+- **WHEN** Claude Code emits an event
+- **THEN** the event reaches the panel
