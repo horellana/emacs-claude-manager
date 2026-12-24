@@ -3,7 +3,7 @@
 ;; Copyright (C) 2026 Hector Orellana
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
-;; Package-Requires: ((emacs "31.1") (transient "0.7") (eat "0.9"))
+;; Package-Requires: ((emacs "30.1") (transient "0.7") (eat "0.9"))
 ;; Version: 0.1.0
 ;; URL: https://github.com/horellana/emacs-claude-manager
 ;; Keywords: tools, processes
