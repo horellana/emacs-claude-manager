@@ -268,6 +268,83 @@
           (should (claude-manager-channel-test-connect other))
           (should (claude-manager-channel-test-connect mine)))))))
 
+;;; Cleanup with translated system messages
+
+(defun claude-manager-channel-test--check-sweep ()
+  "Open a second channel next to an abandoned socket and a live one.
+The abandoned one must be deleted, the live one of the first channel kept, and
+`system-messages-locale' left as it was."
+  (let* ((locale system-messages-locale)
+         (other (claude-manager-channel-ensure))
+         (dir (claude-manager-channel-test--dir))
+         (stale (claude-manager-channel-test-make-stale-socket
+                 (expand-file-name "deadbeefdeadbeef.sock" dir))))
+    (should (file-exists-p stale))
+    (claude-manager-channel-test-with-instance
+      (let ((mine (claude-manager-channel-ensure)))
+        (should-not (equal other mine))
+        ;; First the deletion, which proves that a sweep ran; only then does
+        ;; the live socket being there mean that it was kept.
+        (should (claude-manager-test-wait-until
+                 (lambda () (not (file-exists-p stale))) 3))
+        (claude-manager-test-settle 0.5)
+        (should (file-exists-p other))
+        (should (claude-manager-channel-test-connect other))
+        (should (claude-manager-channel-test-connect mine))))
+    (should (equal locale system-messages-locale))))
+
+(ert-deftest claude-manager-channel-ensure-removes-abandoned-sockets-with-translated-system-messages ()
+  "The translation is simulated: a refusal reads otherwise unless the connection
+was made with the C locale for messages, as the C library does."
+  :tags '(:integration)
+  (claude-manager-channel-test-with-channel
+    (let ((system-messages-locale "xx_XX.UTF-8")
+          (record (lambda (orig &rest args)
+                    (let ((proc (apply orig args)))
+                      (when (processp proc)
+                        (process-put proc 'cm-test-locale system-messages-locale))
+                      proc)))
+          (translate (lambda (orig proc)
+                       (let ((status (funcall orig proc)))
+                         (if (and (consp status)
+                                  (not (equal "C" (process-get proc 'cm-test-locale))))
+                             (mapcar (lambda (item)
+                                       (if (equal item "Connection refused")
+                                           "Translated refusal"
+                                         item))
+                                     status)
+                           status)))))
+      (unwind-protect
+          (progn
+            (advice-add 'make-network-process :around record)
+            (advice-add 'process-exit-status :around translate)
+            (claude-manager-channel-test--check-sweep))
+        (advice-remove 'make-network-process record)
+        (advice-remove 'process-exit-status translate)))))
+
+(ert-deftest claude-manager-channel-ensure-removes-abandoned-sockets-with-spanish-system-messages ()
+  "The same with the real translation of the C library, where the locale exists."
+  :tags '(:integration)
+  (claude-manager-channel-test-with-channel
+    (let* ((system-messages-locale "es_ES.UTF-8")
+           ;; Outside the channel directory, so that the sweep does not see it.
+           (sample (claude-manager-channel-test-make-stale-socket
+                    (expand-file-name "sample.sock"
+                                      (claude-manager-test-make-socket-dir))))
+           (probe (make-network-process
+                   :name "cm-channel-test-locale" :family 'local :service sample
+                   :nowait t :noquery t :sentinel #'ignore)))
+      (unwind-protect
+          (progn
+            (should (claude-manager-test-wait-until
+                     (lambda () (not (eq 'connect (process-status probe)))) 3))
+            (should (eq 'failed (process-status probe)))
+            (when (member "Connection refused"
+                          (ensure-list (process-exit-status probe)))
+              (ert-skip "es_ES.UTF-8 does not translate system errors here")))
+        (delete-process probe))
+      (claude-manager-channel-test--check-sweep))))
+
 (ert-deftest claude-manager-channel-two-instances-get-distinct-sockets-and-each-event-reaches-only-its-own ()
   "T39: two instances in one Emacs; an event changes only the session it names."
   :tags '(:integration)

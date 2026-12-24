@@ -133,6 +133,14 @@ TEXT is nil when the key is absent or null."
                 (<= (length value) claude-manager-events--max-text))
            (list value)))))
 
+(defun claude-manager-events--transcript-path (path)
+  "Return PATH if it can name a transcript, else nil.
+It must be an absolute, single-line path ending in `.jsonl'."
+  (and path
+       (let ((case-fold-search nil))
+         (string-match-p "\\`/.*\\.jsonl\\'" path))
+       path))
+
 (defun claude-manager-events--decode-event (table)
   "Return the event plist of the hash TABLE of a message, or nil if invalid."
   (when (hash-table-p table)
@@ -149,7 +157,9 @@ TEXT is nil when the key is absent or null."
            type reason path tool agent
            (list :name name :session-id sid
                  :notification-type (car type) :reason (car reason)
-                 :transcript-path (car path) :tool-name (car tool)
+                 :transcript-path
+                 (claude-manager-events--transcript-path (car path))
+                 :tool-name (car tool)
                  :agent-id (car agent))))))
 
 (defun claude-manager-events-decode (line)
