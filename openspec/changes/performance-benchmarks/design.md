@@ -58,7 +58,7 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
 ## Risks / Trade-offs
 
 - [El ruido de CI tapa regresiones pequeñas] → Se acepta. El objetivo son las grandes, como perder la agrupación (de 13 % a 42 %). El resto se mide en local.
-- [El parche se escribió con un LLM y su autor lo marcó "solo para uso local"; este repo es público] → Publicarlo aquí necesita su visto bueno (tarea 1.1). Si no se publica, el CI usa Emacs PGTK sin parche. La comparación sigue siendo válida, aunque con más peso del dibujo. El archivo lleva una nota: no enviar a GNU Emacs, que no acepta código generado por LLM.
+- [El parche se escribió con un LLM y su autor lo marcó "solo para uso local"; este repo es público] → El autor autorizó publicarlo aquí el 2026-12-23 (tarea 1.1). Está en `bench/pgtk-damage.patch`, con su origen, la licencia de GNU Emacs (GPL 3 o posterior) y una nota: no enviar a GNU Emacs, que no acepta código generado por LLM.
 - [El parche deja de aplicar en una versión nueva de Emacs] → La compilación falla a la vista. No hay vuelta silenciosa a un Emacs sin parche.
 - [Un PR trae código que se ejecuta en CI] → El workflow usa `pull_request`, sin secretos y con permiso de lectura.
 - [Nadie mira un resultado informativo] → El README pide revisarlo antes de aprobar un PR a `main`, y el cambio siguiente decide si se vuelve obligatorio.

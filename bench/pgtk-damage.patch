@@ -1,0 +1,185 @@
+Emacs PGTK: invalidate only the drawn parts of a frame, not all of it.
+
+Origin: written with the help of an LLM for the author's own Emacs 31.1 and
+published here, with the author's consent, only to build the Emacs that the
+benchmarks of this repo use.  It is a change to GNU Emacs, so it is under the
+license of GNU Emacs (GPL 3 or later).
+
+DO NOT send it to GNU Emacs: the project does not accept LLM-generated code.
+
+If it stops applying to a new Emacs, the build must fail: do not fall back to an
+Emacs without it.  See openspec/changes/**/performance-benchmarks/design.md.
+
+--- a/src/pgtkterm.h
++++ b/src/pgtkterm.h
+@@ -418,6 +418,8 @@
+   int cr_surface_desired_width, cr_surface_desired_height;
+   /* Cairo surface for double buffering */
+   cairo_surface_t *cr_surface_visible_bell;
++  /* Region drawn since the frame was last presented, or NULL.  */
++  cairo_region_t *cr_damage;
+ #endif
+   struct atimer *atimer_visible_bell;
+ 
+--- a/src/pgtkterm.c
++++ b/src/pgtkterm.c
+@@ -267,6 +267,46 @@
+    resize or other fundamental change.  This is called when that
+    context's surface has completed drawing.  */
+ 
++/* Damage tracking.  FRAME_X_OUTPUT (f)->cr_damage accumulates the parts
++   of F's surface drawn since F was last presented, so that only those
++   parts are invalidated instead of the whole widget.  */
++
++static void
++pgtk_add_damage (struct frame *f, int x, int y, int width, int height)
++{
++  cairo_rectangle_int_t rect = { x, y, width, height };
++
++  if (width <= 0 || height <= 0)
++    return;
++  if (FRAME_X_OUTPUT (f)->cr_damage == NULL)
++    FRAME_X_OUTPUT (f)->cr_damage = cairo_region_create ();
++  cairo_region_union_rectangle (FRAME_X_OUTPUT (f)->cr_damage, &rect);
++}
++
++static void
++pgtk_add_full_damage (struct frame *f)
++{
++  pgtk_add_damage (f, 0, 0,
++		   max (FRAME_CR_SURFACE_DESIRED_WIDTH (f),
++			FRAME_PIXEL_WIDTH (f)),
++		   max (FRAME_CR_SURFACE_DESIRED_HEIGHT (f),
++			FRAME_PIXEL_HEIGHT (f)));
++}
++
++/* Ask GTK to redraw the damaged parts of F, if any.  */
++
++static void
++pgtk_present_damage (struct frame *f)
++{
++  cairo_region_t *damage = FRAME_X_OUTPUT (f)->cr_damage;
++
++  if (damage == NULL)
++    return;
++  FRAME_X_OUTPUT (f)->cr_damage = NULL;
++  gtk_widget_queue_draw_region (FRAME_GTK_WIDGET (f), damage);
++  cairo_region_destroy (damage);
++}
++
+ static void
+ flip_cr_context (struct frame *f)
+ {
+@@ -590,6 +630,12 @@
+       FRAME_X_OUTPUT (f)->atimer_visible_bell = NULL;
+     }
+ 
++  if (FRAME_X_OUTPUT (f)->cr_damage != NULL)
++    {
++      cairo_region_destroy (FRAME_X_OUTPUT (f)->cr_damage);
++      FRAME_X_OUTPUT (f)->cr_damage = NULL;
++    }
++
+   xfree (f->output_data.pgtk);
+   f->output_data.pgtk = NULL;
+ 
+@@ -3370,6 +3416,7 @@
+     pgtk_set_cr_source_with_color (f, face->foreground, false);
+ 
+   cairo_rectangle (cr, x, y0, 1, y1 - y0);
++  cairo_clip_preserve (cr);
+   cairo_fill (cr);
+ 
+   pgtk_end_cr_clip (f);
+@@ -3395,6 +3442,9 @@
+ 			      : FRAME_FOREGROUND_PIXEL (f));
+   cairo_t *cr = pgtk_begin_cr_clip (f);
+ 
++  cairo_rectangle (cr, x0, y0, x1 - x0, y1 - y0);
++  cairo_clip (cr);
++
+   if (y1 - y0 > x1 - x0 && x1 - x0 > 2)
+     /* Vertical.  */
+     {
+@@ -3456,7 +3506,7 @@
+   if (!buffer_flipping_blocked_p ())
+     {
+       flip_cr_context (f);
+-      gtk_widget_queue_draw (FRAME_GTK_WIDGET (f));
++      pgtk_present_damage (f);
+     }
+   unblock_input ();
+ }
+@@ -3807,6 +3857,8 @@
+ 
+   if (FRAME_X_OUTPUT (f)->atimer_visible_bell != NULL)
+     FRAME_X_OUTPUT (f)->atimer_visible_bell = NULL;
++
++  pgtk_add_full_damage (f);
+ }
+ 
+ /* Invert the middle quarter of the frame for .15 sec.  */
+@@ -3884,6 +3936,7 @@
+   if (FRAME_X_OUTPUT (f)->cr_surface_visible_bell)
+     cairo_surface_destroy (FRAME_X_OUTPUT (f)->cr_surface_visible_bell);
+   FRAME_X_OUTPUT (f)->cr_surface_visible_bell = surface;
++  pgtk_add_full_damage (f);
+ 
+   delay = make_timespec (0, 50 * 1000 * 1000);
+ 
+@@ -4859,7 +4912,7 @@
+ {
+   block_input ();
+   flip_cr_context (f);
+-  gtk_widget_queue_draw (FRAME_GTK_WIDGET (f));
++  pgtk_present_damage (f);
+   unblock_input ();
+ }
+ 
+@@ -5036,6 +5089,7 @@
+   cr = pgtk_begin_cr_clip (f);
+   pgtk_set_cr_source_with_color (f, color, respect_alpha_background);
+   cairo_rectangle (cr, x, y, width, height);
++  cairo_clip_preserve (cr);
+   cairo_fill (cr);
+   pgtk_end_cr_clip (f);
+ }
+@@ -7460,6 +7514,7 @@
+   pgtk_set_cr_source_with_color (f, FRAME_X_OUTPUT (f)->background_color,
+ 				 true);
+   cairo_rectangle (cr, x, y, width, height);
++  cairo_clip_preserve (cr);
+   cairo_fill (cr);
+   pgtk_end_cr_clip (f);
+ }
+@@ -7596,6 +7651,7 @@
+ 
+       cr = FRAME_CR_CONTEXT (f) = cairo_create (surface);
+       cairo_surface_destroy (surface);
++      pgtk_add_full_damage (f);
+     }
+ 
+   cairo_save (cr);
+@@ -7606,7 +7662,21 @@
+ void
+ pgtk_end_cr_clip (struct frame *f)
+ {
+-  cairo_restore (FRAME_CR_CONTEXT (f));
++  cairo_t *cr = FRAME_CR_CONTEXT (f);
++  double x1, y1, x2, y2;
++
++  /* Everything drawn since `pgtk_begin_cr_clip' lies inside the current
++     clip.  Without a clip its extents are those of the whole surface,
++     which is always safe.  */
++  cairo_clip_extents (cr, &x1, &y1, &x2, &y2);
++  if (x1 < x2 && y1 < y2)
++    {
++      int x = floor (x1), y = floor (y1);
++
++      pgtk_add_damage (f, x, y, (int) ceil (x2) - x, (int) ceil (y2) - y);
++    }
++
++  cairo_restore (cr);
+ }
+ 
+ void
