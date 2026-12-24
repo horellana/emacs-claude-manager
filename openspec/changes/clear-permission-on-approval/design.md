@@ -28,12 +28,13 @@ While a dialog of the main conversation was open, a subagent kept sending `PreTo
    - Rejected: reading the keys the user types. A digit typed as text does not close the dialog and `permission_prompt` does not run again, so the row would say WORKING with Claude blocked (measured).
    - It must be a change from `✳`: hooks and titles arrive by different routes and an old `◐` can arrive after the `PermissionRequest`.
    - Any other mark, or a title without a mark, does nothing: if Claude Code changes its marks, the behavior is that of today.
+   - Such titles do not make the package forget the last known mark either. A new process starts without one.
    - In a session that is not in PERMISSION the mark does nothing to the state.
 2. **The session keeps who is asking**, in memory: the main conversation or the `agent_id`. The session is in PERMISSION while there is any.
    - `PermissionRequest` adds its asker.
    - `PreToolUse`, `PostToolUse` and `PostToolUseFailure` remove only the asker they come from; `SubagentStop`, its subagent; `Stop`, `StopFailure` and `UserPromptSubmit`, only the main conversation.
    - `Interrupt`, the end of the process, a resume and a change of conversation id remove all.
-   - `permission_prompt` with an asker already known changes nothing. With none known it puts the session in PERMISSION with an unknown asker, which any of those events removes, as today.
+   - `permission_prompt` with an asker already known changes nothing. With none known it puts the session in PERMISSION with an unknown asker, which any of those events removes, as today, except `SubagentStop`, which does not remove it today either.
 3. **The state behind PERMISSION is kept**: what the state would be without the askers, by the current table. When an event removes the last asker, the session takes it. This way a main turn that ended while a subagent waited is shown as DONE afterwards. `Stop` with the buffer visible gives IDLE, as today; visiting the session while it is in PERMISSION turns a DONE behind it into IDLE.
 4. **`claude-manager-state-next` stays a pure function** and its table does not change for a session with a single asker.
 
@@ -41,3 +42,5 @@ While a dialog of the main conversation was open, a subagent kept sending `PreTo
 
 - [Claude Code changes the marks, or the user disables the title] → The warning clears when the tool ends, as today.
 - [A subagent is denied and sends nothing] → `SubagentStop`, or the title when work resumes, removes it.
+- [A `◐` delayed on its way arrives after the next dialog has opened] → The row says WORKING until `permission_prompt` arrives, about 6 s later. It needs a delay longer than the tool that was approved; accepted.
+- [The Tool column shows the last tool started, which may be the one of a subagent and not the one waiting] → It is what "Current tool" says; not changed here.
