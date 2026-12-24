@@ -1829,5 +1829,40 @@ the conversation id of SESSION."
       (should (= 0 calls))
       (should-not (claude-manager-events-test--new-timers)))))
 
+;;; The window size while a dialog waits (both changes together)
+
+(ert-deftest claude-manager-events-a-permission-request-gives-the-session-its-window-size ()
+  "X3: one event both asks for permission and reports the size."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send-sized s "PermissionRequest" 1000000)
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should (eql 1000000 (claude-manager-session-context-window s))))))
+
+(ert-deftest claude-manager-events-an-invalid-window-size-does-not-lose-the-turn-that-ended ()
+  "X4: the waiting subagent ending still gives DONE."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--ask s "a1")
+      (claude-manager-test-deliver
+       (format "{\"v\":1,\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":%s}\n"
+               (claude-manager-session-id s)
+               (claude-manager-events-test--sized-event "Stop" "\"x\"")))
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should (eq 'done (claude-manager-events-test--state-after
+                         s "SubagentStop" :agent-id "a1"))))))
+
+(ert-deftest claude-manager-events-a-new-conversation-clears-who-waits-and-keeps-the-window-size ()
+  "X5"
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send-sized s "PreToolUse" 1000000)
+      (claude-manager-events-test--ask s "a1")
+      (claude-manager-events-test--send-sized
+       s "UserPromptSubmit" nil
+       (cons 'session_id claude-manager-events-test--new-id))
+      (should (eq 'working (claude-manager-session-state s)))
+      (should (eql 1000000 (claude-manager-session-context-window s))))))
+
 (provide 'claude-manager-events-test)
 ;;; claude-manager-events-test.el ends here

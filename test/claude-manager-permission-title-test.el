@@ -31,8 +31,8 @@
 
 (defun claude-manager-permission-title-test--send (session name &rest fields)
   "Deliver hook event NAME for SESSION.
-FIELDS is a plist of :agent-id, :tool-name, :notification-type and :path, the
-transcript path."
+FIELDS is a plist of :agent-id, :tool-name, :notification-type, :path, the
+transcript path, and :size, the context window size."
   (claude-manager-test-deliver
    (claude-manager-test-event-line
     (claude-manager-session-id session)
@@ -43,7 +43,9 @@ transcript path."
                                       (:notification-type notification_type)
                                       (:path transcript_path))
                  when (plist-get fields key)
-                 collect (cons field (plist-get fields key)))))))
+                 collect (cons field (plist-get fields key)))
+      ,@(when-let* ((size (plist-get fields :size)))
+          `((context_window . ((context_window_size . ,size)))))))))
 
 (defun claude-manager-permission-title-test--ask (session &optional agent)
   "Deliver a PermissionRequest for Bash of AGENT, or of the main conversation."
@@ -72,6 +74,38 @@ transcript path."
       (should (eq 'needs-permission (claude-manager-session-state s)))
       (should (equal "Titulo con uso" (claude-manager-session-title s)))
       (should (equal 25 (claude-manager-session-context s))))))
+
+(ert-deftest claude-manager-permission-title-a-turn-ending-while-a-subagent-waits-measures-its-window ()
+  "X1: the size the Stop reports is the one Ctx is measured against."
+  :tags '(:integration)
+  (claude-manager-permission-title-test--with s
+    (let ((claude-manager-context-window-default 200000))
+      (claude-manager-permission-title-test--ask s "a1")
+      (claude-manager-permission-title-test--send
+       s "Stop" :size 1000000 :path claude-manager-core-test-usage-transcript)
+      (claude-manager-core-test-flush 4)
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should (eql 1000000 (claude-manager-session-context-window s)))
+      (should (equal "5%" (nth 6 (claude-manager-core-test-row
+                                  (claude-manager-session-id s))))))))
+
+(ert-deftest claude-manager-permission-title-a-subagent-working-during-a-dialog-leaves-the-window-size ()
+  "X2: the size of the main conversation is used when its turn ends."
+  :tags '(:integration)
+  (claude-manager-permission-title-test--with s
+    (let ((claude-manager-context-window-default 200000))
+      (claude-manager-permission-title-test--send s "PreToolUse" :size 1000000)
+      (claude-manager-permission-title-test--ask s)
+      (claude-manager-permission-title-test--send
+       s "PostToolUse" :agent-id "a2" :size 200000)
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should (eql 1000000 (claude-manager-session-context-window s)))
+      (claude-manager-permission-title-test--send
+       s "Stop" :path claude-manager-core-test-usage-transcript)
+      (claude-manager-core-test-flush 4)
+      (should (eq 'done (claude-manager-session-state s)))
+      (should (equal "5%" (nth 6 (claude-manager-core-test-row
+                                  (claude-manager-session-id s))))))))
 
 ;;; The title clears PERMISSION
 
