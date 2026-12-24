@@ -1005,3 +1005,48 @@ Disabling the indicator SHALL remove it from the mode line at once and leave unt
 - **GIVEN** a mode line where another package shows information
 - **WHEN** the user enables the indicator twice and disables it once
 - **THEN** the indicator is gone and the information of the other package is still there
+
+### Requirement: Hint in an empty panel
+With no sessions, the panel SHALL say so and name the keys that create a session and that open the command menu, as they are bound at that moment. The hint MUST NOT behave as a row, and MUST disappear as soon as there is a session.
+
+#### Scenario: First time
+- **GIVEN** a user without any session
+- **WHEN** they open the panel
+- **THEN** it says that there are no sessions and which keys create one and show the commands
+
+#### Scenario: Keys changed by the user
+- **GIVEN** a user who bound the command that creates a session to another key
+- **WHEN** they open the empty panel
+- **THEN** the hint names that key
+
+#### Scenario: First session
+- **GIVEN** the panel showing the hint
+- **WHEN** a session is created
+- **THEN** the hint is replaced by the row of the session
+
+#### Scenario: Last session forgotten
+- **GIVEN** a panel with one session
+- **WHEN** the user forgets it
+- **THEN** the hint is shown
+
+#### Scenario: Row command on the hint
+- **GIVEN** the panel showing the hint
+- **WHEN** the user presses a key that acts on a row
+- **THEN** it answers the same as on a place without a session, and nothing changes
+
+### Requirement: Functions set by the user are kept
+The system SHALL use the function the user chose for the text of the name column and for making the terminal backend, whether it was set before or after loading the package, and MUST NOT replace it when it is loaded or started.
+
+#### Scenario: Name function set before opening the panel
+- **GIVEN** a user who set their own function for the name column in their configuration
+- **WHEN** they open the panel for the first time
+- **THEN** the name column shows what that function returns
+
+#### Scenario: Backend function set before loading the terminal
+- **GIVEN** a user who set their own backend function before the default terminal was loaded
+- **WHEN** the default terminal is loaded
+- **THEN** new sessions are still made by the user's function
+
+#### Scenario: Nothing set
+- **WHEN** a user without any of these settings opens the panel and creates a session
+- **THEN** the name column shows the manual name, the title or the directory name, and the session runs in the default terminal

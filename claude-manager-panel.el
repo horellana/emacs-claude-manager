@@ -16,12 +16,13 @@
 (require 'tabulated-list)
 (require 'claude-manager-model)
 (require 'claude-manager-faces)
+(require 'claude-manager-naming)
 (require 'claude-manager-worktrees)
 
 (defconst claude-manager-panel-buffer-name "*claude-manager*"
   "Name of the panel buffer.")
 
-(defcustom claude-manager-panel-name-function #'claude-manager-panel-default-name
+(defcustom claude-manager-panel-name-function #'claude-manager-naming-effective-name
   "Function taking a session and returning the text of its name column."
   :type 'function
   :group 'claude-manager)
@@ -291,13 +292,34 @@ and the tooltip of its parts, so it is returned as is."
   (when-let* ((buf (get-buffer claude-manager-panel-buffer-name)))
     (and (buffer-live-p buf) buf)))
 
+(defun claude-manager-panel--insert-hint ()
+  "Say that there are no sessions, naming the keys bound at this moment."
+  (let ((hint (substitute-command-keys
+               "\\<claude-manager-panel-mode-map>No sessions yet.\
+ Press \\[claude-manager-create-session] to create one\
+ or \\[claude-manager-dispatch] to see all the commands.")))
+    ;; Appended, so the key names keep their own face.
+    (add-face-text-property 0 (length hint) 'shadow t hint)
+    (with-silent-modifications
+      (insert hint))))
+
 (defun claude-manager-panel--render ()
-  "Redraw the panel buffer, keeping point on the same session."
+  "Redraw the panel buffer, keeping point on the same session.
+With no sessions it shows a hint, on which point stays where it was."
   (when-let* ((buf (claude-manager-panel-buffer)))
     (with-current-buffer buf
-      (tabulated-list-print t)
-      (dolist (win (get-buffer-window-list buf nil t))
-        (set-window-point win (point))))
+      (let* ((windows (get-buffer-window-list buf nil t))
+             (old-point (point))
+             (old-window-points (mapcar #'window-point windows)))
+        (tabulated-list-print t)
+        (if (claude-manager-sessions)
+            (dolist (win windows)
+              (set-window-point win (point)))
+          (claude-manager-panel--insert-hint)
+          (goto-char (min old-point (point-max)))
+          (cl-mapc (lambda (win pos)
+                     (set-window-point win (min pos (point-max))))
+                   windows old-window-points))))
     (claude-manager-panel--sync-timer)))
 
 (defun claude-manager-panel-refresh ()
