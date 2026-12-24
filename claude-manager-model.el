@@ -18,10 +18,15 @@
   "A Claude Code session managed from Emacs.
 LOST-CONNECTION is an in-memory mark, never persisted: non-nil when the
 session died because its host connection dropped.  TOOL (the tool in use),
-SUBAGENTS (the ids of the running ones) and CONTEXT (percent of the context
-window used) are in-memory too."
+SUBAGENTS (the ids of the running ones), CONTEXT (percent of the context
+window used) and CONTEXT-WINDOW (size in tokens last reported by Claude Code)
+are in-memory too.  So are, for PERMISSION, ASKERS (who is waiting: `main', a
+subagent id or `unknown') and BEHIND (the state once nobody is), and
+TITLE-IDLE, non-nil when the last status mark of the terminal title was the
+idle one."
   id claude-session-id dir name title tags state changed-at handle created
-  lost-connection tool subagents context)
+  lost-connection tool subagents context context-window
+  askers behind title-idle)
 
 (defvar claude-manager--registry (make-hash-table :test 'equal)
   "Hash table from Emacs-side session id to `claude-manager-session'.")
@@ -40,7 +45,8 @@ that follows the fake clock.")
 
 (defvar claude-manager-session-event-functions nil
   "Abnormal hook run with a SESSION and an EVENT.
-Run when the event changes the session's state or its Claude session id.")
+Run when the event changes the session's state or its Claude session id, and
+for a Stop or StopFailure that leaves it in `needs-permission'.")
 
 (defun claude-manager-now ()
   "Return the current time as a float, from `claude-manager-clock-function'."

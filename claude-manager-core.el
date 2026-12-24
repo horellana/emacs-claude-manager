@@ -47,7 +47,7 @@ asking; nil never stops it and refuses the resume.  Any other value asks."
 Called with no arguments, or with the keywords `:program', the command to run
 instead of claude (remote sessions run ssh), and `:label', the name of the
 terminal buffer in place of the directory name.  The default adapter sets
-it when it is loaded.")
+it when it is loaded, if it is nil.")
 
 (defvar claude-manager-core--started nil
   "Non-nil once `claude-manager-startup' has run.")
@@ -230,6 +230,17 @@ The registry save and the redraw are deferred."
     (claude-manager-events-schedule-redraw)
     (claude-manager-core--sync-buffer-name session)))
 
+(defun claude-manager-core--follow-mark (session title)
+  "Tell SESSION that work resumed when the mark of TITLE says so."
+  (pcase (claude-manager-naming-title-mark title)
+    ('idle (setf (claude-manager-session-title-idle session) t))
+    ;; Only a change from the idle mark counts: hooks and titles travel apart,
+    ;; so a working mark can arrive after the dialog it preceded has opened.
+    ('working
+     (when (claude-manager-session-title-idle session)
+       (setf (claude-manager-session-title-idle session) nil)
+       (claude-manager-events-apply session (list :name 'work-resumed))))))
+
 (defun claude-manager-core--on-title (session handle title)
   "Follow TITLE, the raw terminal title of HANDLE, the process of SESSION.
 Ignored when SESSION is gone or HANDLE is not its current, live process."
@@ -238,8 +249,10 @@ Ignored when SESSION is gone or HANDLE is not its current, live process."
              (eq handle (claude-manager-session-handle session))
              (claude-manager-host-live-p handle))
     (condition-case err
-        (claude-manager-core--set-title
-         session (claude-manager-naming-clean-title title))
+        (progn
+          (claude-manager-core--follow-mark session title)
+          (claude-manager-core--set-title
+           session (claude-manager-naming-clean-title title)))
       (error
        (display-warning
         'claude-manager
@@ -256,7 +269,8 @@ Signal `user-error' if it cannot start."
                      (claude-manager-host-start backend id dir args)
                    (error (user-error "Cannot start claude: %s"
                                       (error-message-string err))))))
-    (setf (claude-manager-session-handle session) handle)
+    (setf (claude-manager-session-handle session) handle
+          (claude-manager-session-title-idle session) nil)
     (claude-manager-host-on-exit
      handle (lambda (_) (claude-manager-core--on-exit session handle)))
     (claude-manager-host-on-title
@@ -1160,7 +1174,8 @@ registered."
                           (claude-manager-session-id session))))
     (let ((title (plist-get transcript :title))
           (context (claude-manager-naming-context-percent
-                    (plist-get transcript :usage))))
+                    (plist-get transcript :usage)
+                    (claude-manager-session-context-window session))))
       (claude-manager-core--set-title
        session (and (stringp title) (claude-manager-naming-clean-title title)))
       (when (and context
@@ -1212,7 +1227,6 @@ At most one read per session is in flight; failures leave the session as is."
     (claude-manager-core--drop-operations)
     (dolist (s (claude-manager-registry-load))
       (claude-manager-session-register s))
-    (setq claude-manager-panel-name-function #'claude-manager-naming-effective-name)
     (add-hook 'claude-manager-session-event-functions #'claude-manager-core--on-event)
     (claude-manager-events-install)))
 

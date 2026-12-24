@@ -118,4 +118,14 @@
                 (run-at-time 1 nil
                   (lambda ()
                     (message nil) (shot-export "mode-line.png")
-                    (kill-emacs 0)))))))))))
+                    ;; The panel of someone who has just installed the package.
+                    (claude-manager-mode-line-mode -1)
+                    (mapc #'claude-manager-session-remove
+                          (mapcar #'claude-manager-session-id
+                                  (claude-manager-sessions)))
+                    (switch-to-buffer (claude-manager-panel-open))
+                    (delete-other-windows)
+                    (run-at-time 1 nil
+                      (lambda ()
+                        (message nil) (shot-export "empty-panel.png")
+                        (kill-emacs 0)))))))))))))

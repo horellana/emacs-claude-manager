@@ -241,6 +241,36 @@ session id of the payload and defaults to ID."
       (claude-manager-pipeline-test--touch "exit")
       (should (claude-manager-core-test-wait-state s 'dead 10)))))
 
+;;; Context window from the captured Stop
+
+(ert-deftest claude-manager-pipeline-shows-the-context-against-the-window-of-the-captured-stop ()
+  "C20: the captured Stop, through the real script and channel, gives 5% of 1M."
+  :tags '(:integration)
+  (let ((claude-manager-context-window-default 200000))
+    (claude-manager-core-test-with
+      (claude-manager-startup)
+      (claude-manager-panel-open)
+      (let* ((claude-manager-events-visible-function (lambda (_s) nil))
+             (s (claude-manager-core-test-create "proj"))
+             (id (claude-manager-session-id s))
+             (socket (claude-manager-channel-ensure))
+             (payload (replace-regexp-in-string
+                       "\"transcript_path\": *\"[^\"]*\""
+                       (concat "\"transcript_path\": "
+                               (json-serialize
+                                claude-manager-core-test-usage-transcript))
+                       (claude-manager-test-fixture "stop" id)
+                       t t)))
+        (should (string-search claude-manager-core-test-usage-transcript payload))
+        (should (eql 0 (plist-get (claude-manager-hook-test-run-script
+                                   id socket payload)
+                                  :code)))
+        (should (claude-manager-test-wait-until
+                 (lambda ()
+                   (claude-manager-core-test-flush 1)
+                   (equal "5%" (nth 6 (claude-manager-core-test-row id))))
+                 5))))))
+
 ;;; T34 terminal buffer name
 
 (ert-deftest claude-manager-local-session-terminal-buffer-is-named-after-its-directory-and-visit-shows-it ()
@@ -512,6 +542,53 @@ The later events of the session still update the row."
           (leaves-row-unchanged "stop"))
         (ert-info ("session stop")
           (session-reaches "stop" 'done "DONE"))))))
+
+;;; A permission that was answered (clear-permission-on-approval)
+
+(ert-deftest claude-manager-pipeline-leaves-permission-when-the-terminal-title-resumes-work ()
+  "P37: the titles go through the real terminal; no hook runs until the tool ends."
+  :tags '(:integration)
+  (claude-manager-pipeline-test-with
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (proc (get-buffer-process
+                  (claude-manager-host-buffer (claude-manager-session-handle s)))))
+      (should (claude-manager-test-wait-until
+               (lambda () (claude-manager-pipeline-test--exists "ready")) 10))
+      (cl-flet ((step (n)
+                  (claude-manager-pipeline-test--touch (format "go-%d" n))
+                  (should (claude-manager-test-wait-until
+                           (lambda () (claude-manager-pipeline-test--exists
+                                       (format "done-%d" n)))
+                           10)))
+                (title (text)
+                  (funcall (process-filter proc) proc (format "\e]0;%s\a" text)))
+                (shows (state label)
+                  (claude-manager-test-wait-until
+                   (lambda ()
+                     (claude-manager-core-test-flush 1)
+                     (and (eq state (claude-manager-session-state s))
+                          (equal label (nth 0 (claude-manager-core-test-row id)))))
+                   1.0)))
+        (step 1)
+        (step 2)
+        (should (shows 'needs-permission "PERMISSION"))
+        (title "✳ T")
+        (should (claude-manager-test-wait-until
+                 (lambda ()
+                   (claude-manager-core-test-flush 1)
+                   (equal "T" (claude-manager-session-title s)))
+                 5))
+        (should (eq 'needs-permission (claude-manager-session-state s)))
+        (title "◐ T")
+        (should (shows 'working "WORKING"))
+        (should-not (claude-manager-pipeline-test--exists "done-3"))
+        (step 3)
+        ;; The Stop must not find the terminal in the selected window.
+        (set-window-buffer (selected-window) (get-buffer-create "*cm-other*"))
+        (step 4))
+      (claude-manager-pipeline-test--touch "exit")
+      (should (claude-manager-core-test-wait-state s 'dead 10)))))
 
 (provide 'claude-manager-pipeline-test)
 ;;; claude-manager-pipeline-test.el ends here

@@ -46,10 +46,18 @@ if [ -n "${CLAUDE_JOB_DIR-}" ]; then
   [ "$skip" != true ] || exit 0
 fi
 
+# The window size is sent flat.  Only a number in range goes: a `context_window'
+# of another type must not fail the filter, and jq 1.8 writes a huge number as
+# one Emacs cannot parse.  Either would lose the event.
 line=$("$jq" -c --arg id "$id" \
   '{v: 1, op: "event", emacs_id: $id,
     event: ({hook_event_name, session_id, notification_type, reason,
-             transcript_path, tool_name, agent_id}
+             transcript_path, tool_name, agent_id,
+             context_window_size:
+               (.context_window
+                | if type == "object" then .context_window_size else null end
+                | if type == "number" and . >= 1 and . <= 100000000
+                  then . else null end)}
             | with_entries(select(.value != null)))}' 2>/dev/null) || exit 0
 [ -n "$line" ] || exit 0
 

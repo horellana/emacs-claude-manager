@@ -287,7 +287,7 @@ shown with `message', exactly.  Return the text."
 
 (defconst claude-manager-core-test-usage-transcript
   (expand-file-name "fixtures/transcripts/usage-main.jsonl" claude-manager-test-dir)
-  "A transcript whose last main usage is 50000 tokens (25% of 200k), title \"Titulo con uso\".")
+  "A transcript whose last main usage is 50000 tokens (5% of 1M), title \"Titulo con uso\".")
 
 (provide 'claude-manager-core-test-helper)
 ;;; claude-manager-core-test-helper.el ends here
