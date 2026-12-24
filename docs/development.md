@@ -195,8 +195,9 @@ guix shell --pure -m manifest.scm -- make -j4 test \
   && .github/scripts/check-skips test/.logs/all.log .github/ci-allowed-skips
 ```
 
-The name `test (31.1)` is used by branch protection: renaming the job or removing
-31.1 from the matrix breaks it.
+Branch protection of `dev` and `main` requires `test (31.1)` and `test (30.1)`:
+renaming the job or removing either version from the matrix blocks every pull request
+until the protection is updated too.
 
 ### Weekly performance
 
