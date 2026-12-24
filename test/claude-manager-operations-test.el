@@ -37,28 +37,28 @@
 ;;; Texts that are contracts
 
 (defconst claude-manager-operations-test--busy
-  "Ya hay una operación en curso en esta sesión")
+  "This session already has an operation in progress")
 
-(defconst claude-manager-operations-test--cancelled "Operación cancelada")
+(defconst claude-manager-operations-test--cancelled "Operation cancelled")
 
 (defconst claude-manager-operations-test--expired
-  "La confirmación caducó; no se retomó la sesión")
+  "The confirmation expired; the session was not resumed")
 
 (defconst claude-manager-operations-test--bg-question
-  (concat "La conversación sigue en segundo plano ("
+  (concat "The conversation is still in the background ("
           claude-manager-test-bg-short-id
-          ") en testhost. ¿Detenerla y retomarla aquí? "))
+          ") on testhost. Stop it and resume it here? "))
 
 (defconst claude-manager-operations-test--bg-refusal
-  (concat "La conversación sigue en segundo plano en testhost: ábrela con «claude attach "
-          claude-manager-test-bg-short-id "»"))
+  (concat "The conversation is still in the background on testhost: open it with \"claude attach "
+          claude-manager-test-bg-short-id "\""))
 
 (defun claude-manager-operations-test--pause-regexp (name question)
   "Regexp of the message that tells the user an operation of NAME waits.
 QUESTION is the text of the question it will ask."
-  (concat "\\`«" (regexp-quote name) "»: "
+  (concat "\\`\"" (regexp-quote name) "\": "
           (regexp-quote (string-trim question))
-          " +Pulsa R en el panel para responder o k para cancelar\\.\\'"))
+          " +Press R in the panel to answer or k to cancel\\.\\'"))
 
 ;;; Environment and helpers
 
@@ -178,13 +178,13 @@ The stub writes its record some tens of ms after it starts."
     (let ((id (claude-manager-operations-test--seed)))
       (claude-manager-remote-test-set-delay 1)
       (let ((h (claude-manager-test-start (claude-manager-resume id))))
-        (should (equal "RETOMANDO" (claude-manager-operations-test--label id)))
+        (should (equal "RESUMING" (claude-manager-operations-test--label id)))
         (should (eq 'resuming (claude-manager-operations-test--step id)))
         (should (eq 'dead (claude-manager-operations-test--state id)))
         (should (null (plist-get h :calls)))
         (should (eq 'ok (car (claude-manager-test-await-handle h))))
         (should (null (claude-manager-operations-test--step id)))
-        (should (equal "ESPERA" (claude-manager-operations-test--label id)))))))
+        (should (equal "IDLE" (claude-manager-operations-test--label id)))))))
 
 (ert-deftest claude-manager-a-registry-save-during-a-resume-never-writes-the-operation ()
   "T8: saving the registry while one session resumes leaves its entry as it was and holds no step."
@@ -203,16 +203,16 @@ The stub writes its record some tens of ms after it starts."
         (should before)
         (claude-manager-remote-test-set-delay 1)
         (let ((h (claude-manager-test-start (claude-manager-resume a))))
-          (should (equal "RETOMANDO" (claude-manager-operations-test--label a)))
+          (should (equal "RESUMING" (claude-manager-operations-test--label a)))
           (claude-manager-rename b "otro")
           (should (equal "otro" (plist-get (claude-manager-core-test-saved-entry b)
                                            :name)))
           (should (equal before (claude-manager-core-test-saved-entry a)))
-          (dolist (needle '("RETOMANDO" "resuming" "confirm"))
+          (dolist (needle '("RESUMING" "resuming" "confirm"))
             (should-not (string-search needle (funcall text))))
           (should (eq 'ok (car (claude-manager-test-await-handle h))))
           (claude-manager-core-test-flush 3)
-          (dolist (needle '("RETOMANDO" "resuming" "confirm"))
+          (dolist (needle '("RESUMING" "resuming" "confirm"))
             (should-not (string-search needle (funcall text)))))))))
 
 (ert-deftest claude-manager-a-restart-in-the-middle-of-a-resume-finds-the-session-dead-and-resumable ()
@@ -222,13 +222,13 @@ The stub writes its record some tens of ms after it starts."
     (let ((id (claude-manager-operations-test--seed)))
       (claude-manager-remote-test-set-delay 1)
       (claude-manager-test-start (claude-manager-resume id))
-      (should (equal "RETOMANDO" (claude-manager-operations-test--label id)))
+      (should (equal "RESUMING" (claude-manager-operations-test--label id)))
       ;; A new Emacs: nothing in memory, the registry is read from disk.
       (clrhash claude-manager--registry)
       (setq claude-manager-core--started nil)
       (claude-manager-startup)
       (claude-manager-panel-refresh)
-      (should (equal "MUERTA" (claude-manager-operations-test--label id)))
+      (should (equal "DEAD" (claude-manager-operations-test--label id)))
       (should (null (claude-manager-operations-test--step id)))
       (should (eq 'dead (claude-manager-operations-test--state id)))
       (claude-manager-remote-test-set-delay nil)
@@ -268,7 +268,7 @@ The stub writes its record some tens of ms after it starts."
       (claude-manager-remote-test-set-delay 1)
       (let ((h (claude-manager-test-start (claude-manager-resume id)))
             (refusals nil))
-        (should (equal "RETOMANDO" (claude-manager-operations-test--label id)))
+        (should (equal "RESUMING" (claude-manager-operations-test--label id)))
         (claude-manager-core-test-capturing-messages messages
           (condition-case err
               (claude-manager-operations-test--press "R" id)
@@ -288,7 +288,7 @@ Asserts what T12 asserts about the key itself: no question was asked."
     (claude-manager-remote-test-set-delay 5)
     (let ((h (claude-manager-test-start (claude-manager-resume id)))
           (pid (claude-manager-operations-test--wait-stub)))
-      (should (equal "RETOMANDO" (claude-manager-operations-test--label id)))
+      (should (equal "RESUMING" (claude-manager-operations-test--label id)))
       (let (shown)
         (claude-manager-core-test-capturing-messages messages
           (claude-manager-remote-core-test-ui nil t
@@ -314,7 +314,7 @@ Asserts what T12 asserts about the key itself: no question was asked."
       (should (null (claude-manager-remote-test-launch-calls)))
       (should (eq 'dead (claude-manager-operations-test--state id)))
       (should (null (claude-manager-operations-test--step id)))
-      (should (equal "MUERTA" (claude-manager-operations-test--label id))))))
+      (should (equal "DEAD" (claude-manager-operations-test--label id))))))
 
 (ert-deftest claude-manager-a-cancelled-operation-stays-quiet-when-its-timeout-would-have-come ()
   "T13: 30 s later the callback count is still one, no timeout message, no launch, no state change."
@@ -326,10 +326,10 @@ Asserts what T12 asserts about the key itself: no question was asked."
         (claude-manager-test-advance-clock 30)
         (claude-manager-test-settle 0.2)
         (should (equal '(cancelled) (claude-manager-operations-test--status h)))
-        (should-not (cl-some (lambda (m) (string-match-p "respondi" m)) messages)))
+        (should-not (cl-some (lambda (m) (string-match-p "respond" m)) messages)))
       (should (null (claude-manager-remote-test-launch-calls)))
       (should (eq 'dead (claude-manager-operations-test--state id)))
-      (should (equal "MUERTA" (claude-manager-operations-test--label id))))))
+      (should (equal "DEAD" (claude-manager-operations-test--label id))))))
 
 (ert-deftest claude-manager-a-new-operation-after-a-cancel-is-not-disturbed-by-the-cancelled-one ()
   "T14: cancel, start again before anything is pumped: the first is cancelled once, the second ends ok once, one launch."
@@ -359,8 +359,8 @@ Asserts what T12 asserts about the key itself: no question was asked."
       (claude-manager-remote-test-set-delay 1)
       (let ((ha (claude-manager-test-start (claude-manager-resume a)))
             (hb (claude-manager-test-start (claude-manager-resume b))))
-        (should (equal "RETOMANDO" (claude-manager-operations-test--label a)))
-        (should (equal "RETOMANDO" (claude-manager-operations-test--label b)))
+        (should (equal "RESUMING" (claude-manager-operations-test--label a)))
+        (should (equal "RESUMING" (claude-manager-operations-test--label b)))
         (claude-manager-remote-core-test-ui nil t
           (claude-manager-operations-test--press "k" a))
         (should (equal '(cancelled) (claude-manager-operations-test--status ha)))
@@ -369,8 +369,8 @@ Asserts what T12 asserts about the key itself: no question was asked."
         (claude-manager-test-settle 0.3)
         (claude-manager-operations-test--should-one-launch)
         (should (eq 'dead (claude-manager-operations-test--state a)))
-        (should (equal "MUERTA" (claude-manager-operations-test--label a)))
-        (should (equal "ESPERA" (claude-manager-operations-test--label b)))))))
+        (should (equal "DEAD" (claude-manager-operations-test--label a)))
+        (should (equal "IDLE" (claude-manager-operations-test--label b)))))))
 
 ;;; T15-T16 errors after the command returned
 
@@ -379,7 +379,7 @@ Asserts what T12 asserts about the key itself: no question was asked."
   :tags '(:integration)
   (claude-manager-operations-test-with :env '("SSH_STUB_SLEEP=30")
     (let ((id (claude-manager-operations-test--seed))
-          (text "testhost no respondió en 10 s"))
+          (text "testhost did not respond within 10 s"))
       (claude-manager-core-test-capturing-messages messages
         (let ((h (claude-manager-test-start (claude-manager-resume id)))
               (pid (claude-manager-operations-test--wait-stub)))
@@ -391,7 +391,7 @@ Asserts what T12 asserts about the key itself: no question was asked."
           (should (equal (list (list 'error (claude-manager-session-get id) text))
                          (plist-get h :calls)))
           (should (member text messages))
-          (should (equal "MUERTA" (claude-manager-operations-test--label id)))
+          (should (equal "DEAD" (claude-manager-operations-test--label id)))
           (should (string-match-p (regexp-quote text)
                                   (claude-manager-operations-test--help id)))
           (should (claude-manager-test-wait-until
@@ -414,7 +414,7 @@ Asserts what T12 asserts about the key itself: no question was asked."
   (claude-manager-operations-test-with
     (let* ((id (claude-manager-operations-test--seed))
            (text (claude-manager-operations-test--fail-by-timeout id)))
-      (should (equal "testhost no respondió en 1 s" text))
+      (should (equal "testhost did not respond within 1 s" text))
       (should (string-match-p (regexp-quote text)
                               (claude-manager-operations-test--help id)))
       (claude-manager-core-test-flush 3)
@@ -439,7 +439,7 @@ Asserts what T12 asserts about the key itself: no question was asked."
       (setq claude-manager-core--started nil)
       (claude-manager-startup)
       (claude-manager-panel-refresh)
-      (should (equal "MUERTA" (claude-manager-operations-test--label id)))
+      (should (equal "DEAD" (claude-manager-operations-test--label id)))
       (should-not (string-match-p (regexp-quote text)
                                   (or (claude-manager-operations-test--help id) ""))))))
 
@@ -467,7 +467,7 @@ a form giving the error text, with DIR and HOST bound."
                    (should (null (claude-manager-remote-test-launch-calls)))
                    (should (null (claude-manager-operations-test--step id)))
                    (should (eq 'dead (claude-manager-operations-test--state id)))
-                   (should (equal "MUERTA"
+                   (should (equal "DEAD"
                                   (claude-manager-operations-test--label id))))))))
         rows)))
 
@@ -476,15 +476,15 @@ a form giving the error text, with DIR and HOST bound."
   :tags '(:integration)
   (claude-manager-operations-test--each-host-failure
    ("ssh exits 255" (:env '("SSH_STUB_EXIT=255")) nil
-    "No se pudo ejecutar ssh en testhost: ")
+    "Could not run ssh on testhost: ")
    ("jq missing" (:hide '("jq")) nil
-    "Faltan programas en testhost: jq")
+    "Missing programs on testhost: jq")
    ("nc without -U" (:programs '("uname" "claude" "git" "nc")) nil
-    "El nc de testhost no admite sockets Unix (-U)")
+    "The nc of testhost does not support Unix sockets (-U)")
    ("missing directory" nil (delete-directory dir)
-    (format "El directorio %s no existe en %s" dir host))
+    (format "Directory %s does not exist on %s" dir host))
    ("claude not logged in" (:env '("SSH_STUB_AUTH")) nil
-    "Claude Code no tiene la sesión iniciada en testhost")))
+    "Claude Code is not logged in on testhost")))
 
 ;;; T18 what is detected at once stays synchronous
 
@@ -540,10 +540,10 @@ a form giving the error text, with DIR and HOST bound."
         (dolist (id (list dead-no-conv dead-local dead-scp
                           (claude-manager-session-id live)))
           (should (null (claude-manager-operations-test--step id))))
-        (should (equal "ESPERA" (claude-manager-operations-test--label
+        (should (equal "IDLE" (claude-manager-operations-test--label
                                  (claude-manager-session-id live))))
         (dolist (id (list dead-no-conv dead-local dead-scp))
-          (should (equal "MUERTA" (claude-manager-operations-test--label id))))))))
+          (should (equal "DEAD" (claude-manager-operations-test--label id))))))))
 
 ;;; T19-T29 the pause
 
@@ -556,7 +556,7 @@ a form giving the error text, with DIR and HOST bound."
         (claude-manager-operations-test--forbidding-prompts
           (let ((h (claude-manager-test-start (claude-manager-resume id))))
             (claude-manager-operations-test--wait-confirm id)
-            (should (equal "CONFIRMAR" (claude-manager-operations-test--label id)))
+            (should (equal "CONFIRM" (claude-manager-operations-test--label id)))
             (should (null (plist-get h :calls)))
             (should (cl-some
                      (lambda (m)
@@ -598,7 +598,7 @@ a form giving the error text, with DIR and HOST bound."
                        (claude-manager-operations-test--stop-calls)))
         (should (= 1 (length (claude-manager-operations-test--preflights))))
         (claude-manager-operations-test--should-one-launch)
-        (should (equal "ESPERA" (claude-manager-operations-test--label id)))))))
+        (should (equal "IDLE" (claude-manager-operations-test--label id)))))))
 
 (ert-deftest claude-manager-r-and-no-ends-the-resume-with-the-old-refusal-text ()
   "T21: declined; the refusal is in the callback and in a message; nothing stopped; the background session stays; MUERTA."
@@ -622,7 +622,7 @@ a form giving the error text, with DIR and HOST bound."
       (should (claude-manager-remote-test-agents-listed-p
                claude-manager-test-bg-short-id))
       (should (null (claude-manager-remote-test-launch-calls)))
-      (should (equal "MUERTA" (claude-manager-operations-test--label id))))))
+      (should (equal "DEAD" (claude-manager-operations-test--label id))))))
 
 (ert-deftest claude-manager-a-pause-without-an-answer-expires-and-cancels-the-resume ()
   "T22: 59.9 s still CONFIRMAR; at 60 s cancelled with the expiry text; MUERTA; no stop, no launch, no question."
@@ -635,12 +635,12 @@ a form giving the error text, with DIR and HOST bound."
                      (prog1 (claude-manager-test-start (claude-manager-resume id))
                        (claude-manager-operations-test--wait-confirm id)))))
             (claude-manager-test-advance-clock 59.9)
-            (should (equal "CONFIRMAR" (claude-manager-operations-test--label id)))
+            (should (equal "CONFIRM" (claude-manager-operations-test--label id)))
             (should (null (plist-get h :calls)))
             (claude-manager-test-advance-clock 0.2)
             (should (equal '(cancelled) (claude-manager-operations-test--status h)))
             (should (member claude-manager-operations-test--expired messages))
-            (should (equal "MUERTA" (claude-manager-operations-test--label id)))
+            (should (equal "DEAD" (claude-manager-operations-test--label id)))
             (should (null claude-manager-operations-test--prompted)))))
       (should (null (claude-manager-operations-test--stop-calls)))
       (should (null (claude-manager-remote-test-launch-calls)))
@@ -657,11 +657,11 @@ a form giving the error text, with DIR and HOST bound."
       (claude-manager-operations-test--wait-confirm id)
       (should (= 1 (length (claude-manager-operations-test--preflights))))
       (claude-manager-test-advance-clock 61)
-      (should (equal "MUERTA" (claude-manager-operations-test--label id)))
+      (should (equal "DEAD" (claude-manager-operations-test--label id)))
       (claude-manager-operations-test--forbidding-prompts
         (claude-manager-operations-test--press "R" id)
         (claude-manager-operations-test--wait-confirm id)
-        (should (equal "CONFIRMAR" (claude-manager-operations-test--label id)))
+        (should (equal "CONFIRM" (claude-manager-operations-test--label id)))
         (should (= 2 (length (claude-manager-operations-test--preflights))))
         (should (null claude-manager-operations-test--prompted))))))
 
@@ -760,7 +760,7 @@ a form giving the error text, with DIR and HOST bound."
       (should (null (claude-manager-operations-test--stop-calls)))
       (should (claude-manager-remote-test-agents-listed-p
                claude-manager-test-bg-short-id))
-      (should (equal "MUERTA" (claude-manager-operations-test--label id))))))
+      (should (equal "DEAD" (claude-manager-operations-test--label id))))))
 
 (ert-deftest claude-manager-an-unknown-option-value-pauses-like-ask ()
   "T27: the value `always' pauses in CONFIRMAR and asks nothing by itself."
@@ -771,7 +771,7 @@ a form giving the error text, with DIR and HOST bound."
       (claude-manager-operations-test--forbidding-prompts
         (claude-manager-test-start (claude-manager-resume id))
         (claude-manager-operations-test--wait-confirm id)
-        (should (equal "CONFIRMAR" (claude-manager-operations-test--label id)))
+        (should (equal "CONFIRM" (claude-manager-operations-test--label id)))
         (should (null claude-manager-operations-test--prompted))
         (should (null (claude-manager-operations-test--stop-calls)))))))
 
@@ -801,7 +801,7 @@ a form giving the error text, with DIR and HOST bound."
         (should (null (claude-manager-operations-test--stop-calls)))
         (should (claude-manager-remote-test-agents-listed-p
                  claude-manager-test-bg-short-id))
-        (should (equal "MUERTA" (claude-manager-operations-test--label id)))))))
+        (should (equal "DEAD" (claude-manager-operations-test--label id)))))))
 
 ;;; T30-T31 `claude-manager-kill' with a callback
 
@@ -817,7 +817,7 @@ a form giving the error text, with DIR and HOST bound."
       (claude-manager-kill id (lambda (&rest args) (push args calls)))
       (should (equal (list (list 'ok s nil)) calls))
       (should (claude-manager-core-test-wait-state s 'dead 10))
-      (should (equal "MUERTA" (claude-manager-operations-test--label id))))))
+      (should (equal "DEAD" (claude-manager-operations-test--label id))))))
 
 (ert-deftest claude-manager-kill-cancels-the-operation-of-a-session-and-answers-ok ()
   "T31: the resume ends cancelled once; the callback of the kill gets ok once."
@@ -836,7 +836,7 @@ a form giving the error text, with DIR and HOST bound."
                  (lambda () (not (claude-manager-remote-test-process-alive-p pid)))
                  2))
         (should (null (claude-manager-remote-test-launch-calls)))
-        (should (equal "MUERTA" (claude-manager-operations-test--label id)))))))
+        (should (equal "DEAD" (claude-manager-operations-test--label id)))))))
 
 ;;; T39b rows with an operation cannot be forgotten, renamed or retagged
 
@@ -848,7 +848,7 @@ a form giving the error text, with DIR and HOST bound."
       (claude-manager-remote-test-set-delay 1)
       (let ((h (claude-manager-test-start (claude-manager-resume id)))
             (before (claude-manager-core-test-file-signature)))
-        (should (equal "RETOMANDO" (claude-manager-operations-test--label id)))
+        (should (equal "RESUMING" (claude-manager-operations-test--label id)))
         (claude-manager-operations-test--forbidding-prompts
           (dolist (key '("x" "r" "t"))
             (ert-info (key)

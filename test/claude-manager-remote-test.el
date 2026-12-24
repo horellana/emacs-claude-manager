@@ -134,6 +134,54 @@
     (should (equal (process-list) procs))
     (should (null (tramp-list-connections)))))
 
+;;; Exact English wording of the refusals
+
+(ert-deftest claude-manager-remote-refused-paths-and-endpoints-say-why-in-english ()
+  "Multi-hop paths, other methods and unsafe host, user or port."
+  (dolist (case `((,(lambda () (claude-manager-remote--parse "/ssh:a|ssh:b:/x"))
+                   "Multi-hop paths are not supported: /ssh:a|ssh:b:/x")
+                  (,(lambda () (claude-manager-remote--parse "/scp:mac:/x"))
+                   "Unsupported remote method: scp (only ssh)")
+                  (,(lambda () (claude-manager-remote--check-endpoint nil "-bad" nil))
+                   "Invalid value for host: \"-bad\"")
+                  (,(lambda () (claude-manager-remote--check-endpoint "-x" "mac" nil))
+                   "Invalid value for user: \"-x\"")
+                  (,(lambda () (claude-manager-remote--check-endpoint nil "mac" "2x"))
+                   "Invalid value for port: \"2x\"")))
+    (pcase-let ((`(,thunk ,expected) case))
+      (ert-info (expected)
+        (should (equal expected
+                       (claude-manager-remote-test--user-error
+                        (funcall thunk))))))))
+
+(defconst claude-manager-remote-test--valid-preflight
+  '(("os" . "Linux") ("claude" . "/bin/claude") ("jq" . "/bin/jq")
+    ("timeout" . "/bin/timeout") ("nc" . "/bin/nc") ("ncunix" . "1")
+    ("dir" . "/h") ("home" . "/h") ("sockdir" . "ok") ("auth" . "ok"))
+  "A parsed preflight that is accepted.")
+
+(ert-deftest claude-manager-remote-preflight-refuses-a-bad-answer-of-the-host-in-english ()
+  "One key of a valid preflight is changed per row; nil removes it."
+  (should (equal "Linux"
+                 (plist-get (claude-manager-remote--preflight-plist
+                             "h" "/h" claude-manager-remote-test--valid-preflight
+                             nil "c1")
+                            :os)))
+  (dolist (case '(("os" nil "Invalid response from h")
+                  ("auth" "maybe" "Invalid response from h")
+                  ("sockdir" "bad"
+                   "The socket directory ~/.cache/claude-manager of h is not usable (does it belong to another user?)")))
+    (pcase-let ((`(,key ,value ,expected) case))
+      (ert-info ((format "%s=%s" key value))
+        (let ((alist (cl-remove key claude-manager-remote-test--valid-preflight
+                                :key #'car :test #'equal)))
+          (when value
+            (push (cons key value) alist))
+          (should (equal expected
+                         (claude-manager-remote-test--user-error
+                          (claude-manager-remote--preflight-plist
+                           "h" "/h" alist nil "c1")))))))))
+
 ;;; Quoting (3.2)
 
 (ert-deftest claude-manager-remote-quote-escapes-a-single-quote-as-close-escape-open ()
@@ -461,7 +509,10 @@ VAR must be bound by the caller; it is set to the messages, oldest first."
         (claude-manager-remote-test--with-messages msgs
           (setq result (claude-manager-remote-test--bg-id json)))
         (should-not result)
-        (should msgs)))))
+        (should msgs)
+        (when (equal raw "\"a;b\"")
+          (should (equal '("claude-manager: invalid background session id: \"a;b\"")
+                         msgs)))))))
 
 (ert-deftest claude-manager-remote-background-id-accepts-ids-of-up-to-64-safe-characters ()
   (dolist (id (list (make-string 64 ?a) "a" "7" "A_b-c" "ab_" "a-"

@@ -104,7 +104,7 @@
       (claude-manager-core-test-flush)
       (let ((row (claude-manager-core-test-row id)))
         (should row)
-        (should (equal "ESPERA" (nth 0 row)))
+        (should (equal "IDLE" (nth 0 row)))
         (should (equal "cv-maker" (nth 1 row)))))))
 
 ;;; T87 create failures
@@ -204,7 +204,7 @@
         (should (eql 0 (plist-get res :code)))
         (should (claude-manager-core-test-wait-state s 'working 5))
         (claude-manager-core-test-flush)
-        (should (equal "TRABAJANDO" (nth 0 (claude-manager-core-test-row id))))
+        (should (equal "WORKING" (nth 0 (claude-manager-core-test-row id))))
         (should-not (and (processp server-process) (process-live-p server-process)))))))
 
 (ert-deftest claude-manager-create-with-an-nc-without-unix-sockets-refuses-and-leaves-nothing ()
@@ -303,7 +303,7 @@
         (claude-manager-core-test-flush)
         (should (eq 'dead (claude-manager-session-state s)))
         (should (equal 2000.0 (claude-manager-session-changed-at s)))
-        (should (equal "MUERTA" (nth 0 (claude-manager-core-test-row id))))
+        (should (equal "DEAD" (nth 0 (claude-manager-core-test-row id))))
         (should (equal before (claude-manager-core-test-file-signature)))))))
 
 (ert-deftest claude-manager-session-end-keeps-the-session-alive-until-the-process-exits ()
@@ -325,7 +325,7 @@
       (should (eq 'idle (claude-manager-session-state s)))
       (should (equal 1000.0 (claude-manager-session-changed-at s)))
       (should (claude-manager-host-live-p (claude-manager-session-handle s)))
-      (should-not (equal "MUERTA" (nth 0 (claude-manager-core-test-row id))))
+      (should-not (equal "DEAD" (nth 0 (claude-manager-core-test-row id))))
       (claude-manager-test-set-clock 3000.0)
       (claude-manager-host-contract-finish
        claude-manager-backend (claude-manager-session-handle s) 0)
@@ -337,7 +337,7 @@
       (should (eq 'dead (claude-manager-session-state s)))
       (should (equal 3000.0 (claude-manager-session-changed-at s)))
       (should (= 1 dead-events))
-      (should (equal "MUERTA" (nth 0 (claude-manager-core-test-row id)))))))
+      (should (equal "DEAD" (nth 0 (claude-manager-core-test-row id)))))))
 
 ;;; T91 automatic title
 
@@ -451,7 +451,7 @@
            (id (claude-manager-session-id s)))
       (claude-manager-core-test-hook s "pre-tool-use")
       (claude-manager-core-test-flush 1)
-      (should (equal "TRABAJANDO" (nth 0 (claude-manager-core-test-row id))))
+      (should (equal "WORKING" (nth 0 (claude-manager-core-test-row id))))
       (should (equal "Bash" (nth 4 (claude-manager-core-test-row id))))
       (claude-manager-core-test-hook s "stop")
       (claude-manager-core-test-flush 1)
@@ -1152,11 +1152,11 @@
 (defvar claude-manager-core--background-poll)
 
 (defconst claude-manager-core-test--bg-question
-  (concat "La conversación sigue en segundo plano (" claude-manager-test-bg-short-id "). ¿Detenerla y retomarla aquí? "))
+  (concat "The conversation is still in the background (" claude-manager-test-bg-short-id "). Stop it and resume it here? "))
 (defconst claude-manager-core-test--bg-refusal
-  (concat "La conversación sigue en segundo plano: ábrela con «claude attach " claude-manager-test-bg-short-id "»"))
+  (concat "The conversation is still in the background: open it with \"claude attach " claude-manager-test-bg-short-id "\""))
 (defconst claude-manager-core-test--bg-failure
-  (concat "No se pudo detener la sesión en segundo plano " claude-manager-test-bg-short-id))
+  (concat "Could not stop the background session " claude-manager-test-bg-short-id))
 
 (defvar claude-manager-core-test--prompts nil
   "Prompts given to the stubbed `y-or-n-p', oldest first once the body ends.")
@@ -1702,7 +1702,7 @@ VARS is (SAVES RENAMES REDRAWS), symbols bound to the running counts."
       (claude-manager-core-test-flush)
       (should (equal "Lentitud del CI en synapse"
                      (nth 1 (claude-manager-core-test-row id))))
-      (should (equal "TRABAJANDO" (nth 0 (claude-manager-core-test-row id))))
+      (should (equal "WORKING" (nth 0 (claude-manager-core-test-row id))))
       (should (eq 'working (claude-manager-session-state s))))))
 
 (ert-deftest claude-manager-terminal-title-is-saved-in-the-registry ()

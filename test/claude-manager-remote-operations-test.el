@@ -47,38 +47,38 @@
 
 ;;; Texts that are contracts
 
-(defconst claude-manager-remote-operations-test--cancelled "Operación cancelada")
+(defconst claude-manager-remote-operations-test--cancelled "Operation cancelled")
 
 (defconst claude-manager-remote-operations-test--unlock-failed
-  "No se pudo desbloquear el llavero de testhost con esa contraseña")
+  "Could not unlock the keychain of testhost with that password")
 
 (defconst claude-manager-remote-operations-test--password-prompt
-  "Contraseña del llavero de testhost: ")
+  "Keychain password for testhost: ")
 
 (defconst claude-manager-remote-operations-test--bg-question
-  (concat "La conversación sigue en segundo plano ("
+  (concat "The conversation is still in the background ("
           claude-manager-test-bg-short-id
-          ") en testhost. ¿Detenerla y retomarla aquí? "))
+          ") on testhost. Stop it and resume it here? "))
 
 (defconst claude-manager-remote-operations-test--bg-failure
-  (concat "No se pudo detener la sesión en segundo plano "
-          claude-manager-test-bg-short-id " en testhost"))
+  (concat "Could not stop the background session "
+          claude-manager-test-bg-short-id " on testhost"))
 
 (defconst claude-manager-remote-operations-test--orphan-question
-  "La conversación sigue activa en testhost. ¿Terminarla y retomarla aquí? ")
+  "The conversation is still active on testhost. End it and resume it here? ")
 
 (defconst claude-manager-remote-operations-test--orphan-refusal
-  "La conversación sigue activa en testhost")
+  "The conversation is still active on testhost")
 
 (defconst claude-manager-remote-operations-test--orphan-failure
-  "No se pudo terminar la conversación activa en testhost")
+  "Could not end the active conversation on testhost")
 
 (defun claude-manager-remote-operations-test--pause-regexp (name question)
   "Regexp of the message that tells the user an operation of NAME waits.
 QUESTION is the text of the question it will ask."
-  (concat "\\`«" (regexp-quote name) "»: "
+  (concat "\\`\"" (regexp-quote name) "\": "
           (regexp-quote (string-trim question))
-          " +Pulsa R en el panel para responder o k para cancelar\\.\\'"))
+          " +Press R in the panel to answer or k to cancel\\.\\'"))
 
 ;;; Environment and helpers
 
@@ -183,12 +183,12 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
         (should-not (claude-manager-core--live-p s))
         (should (null (plist-get h :calls)))
         (should (null (claude-manager-core-test-saved-entry id)))
-        (should (equal "INICIANDO" (claude-manager-remote-operations-test--label id)))
+        (should (equal "STARTING" (claude-manager-remote-operations-test--label id)))
         (let ((result (claude-manager-test-await-handle h)))
           (should (eq 'ok (nth 0 result)))
           (should (eq s (nth 1 result))))
         (should (eq s (claude-manager-session-get id)))
-        (should (equal "ESPERA" (claude-manager-remote-operations-test--label id)))
+        (should (equal "IDLE" (claude-manager-remote-operations-test--label id)))
         (should (equal (claude-manager-remote-core-test-tramp (file-truename real))
                        (plist-get (claude-manager-core-test-saved-entry id) :dir)))))))
 
@@ -201,7 +201,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
       (let* ((h (claude-manager-test-start
                   (claude-manager-create (claude-manager-remote-operations-test--path))))
              (id (claude-manager-session-id (plist-get h :value))))
-        (should (equal "INICIANDO" (claude-manager-remote-operations-test--label id)))
+        (should (equal "STARTING" (claude-manager-remote-operations-test--label id)))
         (claude-manager-rename other "nueva")
         (should (equal "nueva" (plist-get (claude-manager-core-test-saved-entry other)
                                           :name)))
@@ -251,20 +251,20 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
   (claude-manager-remote-operations-test--each-failing-create
    ("jq missing" (:hide '("jq"))
     (claude-manager-remote-operations-test--path)
-    "Faltan programas en testhost: jq")
+    "Missing programs on testhost: jq")
    ("nc without -U" (:programs '("uname" "claude" "git" "nc"))
     (claude-manager-remote-operations-test--path)
-    "El nc de testhost no admite sockets Unix (-U)")
+    "The nc of testhost does not support Unix sockets (-U)")
    ("ssh exits 255" (:env '("SSH_STUB_EXIT=255"))
     (claude-manager-remote-operations-test--path)
-    "No se pudo ejecutar ssh en testhost: ")
+    "Could not run ssh on testhost: ")
    ("claude not logged in" (:env '("SSH_STUB_AUTH"))
     (claude-manager-remote-operations-test--path)
-    "Claude Code no tiene la sesión iniciada en testhost")
+    "Claude Code is not logged in on testhost")
    ("missing directory" nil
     (claude-manager-remote-core-test-tramp
      (claude-manager-remote-test-file "no-such-dir"))
-    (format "El directorio %s no existe en testhost"
+    (format "Directory %s does not exist on testhost"
             (claude-manager-remote-test-file "no-such-dir")))))
 
 (ert-deftest claude-manager-a-failed-create-leaves-no-error-behind-for-its-id ()
@@ -291,7 +291,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
                 (claude-manager-create (claude-manager-remote-operations-test--path))))
            (id (claude-manager-session-id (plist-get h :value)))
            (pid (claude-manager-remote-operations-test--wait-stub)))
-      (should (equal "INICIANDO" (claude-manager-remote-operations-test--label id)))
+      (should (equal "STARTING" (claude-manager-remote-operations-test--label id)))
       (claude-manager-core-test-capturing-messages messages
         (claude-manager-remote-core-test-ui nil t
           (claude-manager-remote-core-test-press "k" id)
@@ -353,7 +353,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
       (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
         (let ((h (claude-manager-test-start (claude-manager-resume id))))
           (claude-manager-remote-core-test-wait-confirm id)
-          (should (equal "CONFIRMAR" (claude-manager-remote-operations-test--label id)))
+          (should (equal "CONFIRM" (claude-manager-remote-operations-test--label id)))
           (should (null (plist-get h :calls)))
           (claude-manager-test-settle 0.2)
           (should (null claude-manager-remote-core-test--password-prompts))
@@ -367,7 +367,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
           (should (= 2 (length (claude-manager-remote-test-preflight-calls))))
           (should (password-in-cache-p
                    claude-manager-remote-core-test--password-key))
-          (should (equal "ESPERA" (claude-manager-remote-operations-test--label id))))))))
+          (should (equal "IDLE" (claude-manager-remote-operations-test--label id))))))))
 
 (ert-deftest claude-manager-a-locked-keychain-pauses-the-create-in-its-provisional-row ()
   "T47: INICIANDO becomes CONFIRMAR, nothing saved; after R the session launches and is saved."
@@ -382,7 +382,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
                (s (plist-get h :value))
                (id (claude-manager-session-id s)))
           (claude-manager-remote-core-test-wait-confirm id)
-          (should (equal "CONFIRMAR" (claude-manager-remote-operations-test--label id)))
+          (should (equal "CONFIRM" (claude-manager-remote-operations-test--label id)))
           (should (null (claude-manager-core-test-saved-entry id)))
           (should (cl-some
                    (lambda (m)
@@ -403,7 +403,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
           (claude-manager-remote-core-test-should-one-launch))))))
 
 (defconst claude-manager-remote-operations-test--keychain-refusal
-  "No se desbloqueó el llavero de testhost")
+  "The keychain of testhost was not unlocked")
 
 (ert-deftest claude-manager-k-on-a-keychain-pause-declines-the-resume-with-the-keychain-text ()
   "S3 pin (D11.8): k on the CONFIRMAR row of a locked keychain: declined with the keychain text in the callback and in a message; no password asked, no verify call, nothing cached, no launch; MUERTA."
@@ -431,7 +431,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
                          claude-manager-remote-core-test--password-key))
             (should (null (claude-manager-remote-test-launch-calls)))
             (should (null (claude-manager-operation-step id)))
-            (should (equal "MUERTA" (claude-manager-remote-operations-test--label id)))))))))
+            (should (equal "DEAD" (claude-manager-remote-operations-test--label id)))))))))
 
 (ert-deftest claude-manager-k-on-a-keychain-pause-declines-the-create-and-leaves-no-row-or-file-entry ()
   "S3 pin (D11.8): the same for a create: declined with the keychain text, the provisional row and its registry entry gone."
@@ -564,7 +564,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
                                         (string-match-p "stdin-bytes=8 " l)))
                        (claude-manager-remote-core-test-keychain-log)))
       (should (null (claude-manager-remote-test-launch-calls)))
-      (should (equal "MUERTA" (claude-manager-remote-operations-test--label id)))
+      (should (equal "DEAD" (claude-manager-remote-operations-test--label id)))
       (should-not (string-search "bad-pw-1"
                                  (or (claude-manager-remote-core-test-help id) ""))))))
 
@@ -609,7 +609,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
       (should-not (cl-some (lambda (l) (string-match-p "stdin-bytes=[1-9]" l))
                            (claude-manager-remote-core-test-keychain-log)))
       (should-not (password-in-cache-p claude-manager-remote-core-test--password-key))
-      (should (equal "MUERTA" (claude-manager-remote-operations-test--label id))))))
+      (should (equal "DEAD" (claude-manager-remote-operations-test--label id))))))
 
 (ert-deftest claude-manager-a-remembered-keychain-password-skips-the-pause-in-create-and-resume ()
   "T52: no pause and no question for a create and a resume; both launch."
@@ -648,7 +648,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
         (should (null claude-manager-remote-core-test--password-prompts)))
       (should-not (password-in-cache-p claude-manager-remote-core-test--password-key))
       (should (null (claude-manager-remote-test-launch-calls)))
-      (should (equal "MUERTA" (claude-manager-remote-operations-test--label id))))))
+      (should (equal "DEAD" (claude-manager-remote-operations-test--label id))))))
 
 (ert-deftest claude-manager-k-during-the-password-verification-cancels-it-and-caches-nothing ()
   "T54: cancelled; nothing cached; the verification stub is gone; no launch."
@@ -671,7 +671,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
             (should-not (password-in-cache-p
                          claude-manager-remote-core-test--password-key))
             (should (null (claude-manager-remote-test-launch-calls)))
-            (should (equal "MUERTA"
+            (should (equal "DEAD"
                            (claude-manager-remote-operations-test--label id)))))))))
 
 ;;; T55-T56 stopping a background session and ending an orphan
@@ -689,7 +689,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
           (claude-manager-remote-core-test-press "R" id)))
       (should (null (plist-get h :calls)))
       (should (eq 'stopping (claude-manager-remote-core-test-step id)))
-      (should (equal "DETENIENDO" (claude-manager-remote-operations-test--label id)))
+      (should (equal "STOPPING" (claude-manager-remote-operations-test--label id)))
       (should (eq 'ok (car (claude-manager-test-await-handle h))))
       (should (equal (list (list "stop" claude-manager-test-bg-short-id))
                      (claude-manager-remote-operations-test--stop-calls)))
@@ -706,7 +706,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
            (pgid (claude-manager-remote-test-spawn-orphan
                   claude-manager-test-bg-claude-id)))
       (claude-manager-remote-core-test-ui
-          nil (and (string-match-p "segundo plano" prompt) t)
+          nil (and (string-match-p "background" prompt) t)
         (pcase-let ((`(,status ,_session ,err ,pauses)
                      (claude-manager-core-test-await-answering
                        (claude-manager-resume id))))
@@ -722,7 +722,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
                    claude-manager-test-bg-short-id))
       (should (claude-manager-remote-test-group-alive-p pgid))
       (should (null (claude-manager-remote-test-launch-calls)))
-      (should (equal "MUERTA" (claude-manager-remote-operations-test--label id))))))
+      (should (equal "DEAD" (claude-manager-remote-operations-test--label id))))))
 
 ;;; T57-T58 the ssh calls of a stop and of an end of orphan are capped on the fake clock
 
@@ -807,7 +807,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
             (should (>= elapsed 0.8))
             (should (< elapsed 3.0)))))
       (should (null (claude-manager-remote-test-launch-calls)))
-      (should (equal "MUERTA" (claude-manager-remote-operations-test--label id))))))
+      (should (equal "DEAD" (claude-manager-remote-operations-test--label id))))))
 
 (ert-deftest claude-manager-an-orphan-that-ignores-term-ends-with-the-old-error-and-no-launch ()
   "T60 (end-orphan wait 1 s): the failure text in [0.8, 3) s; the group stays; no launch; MUERTA."
@@ -832,7 +832,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
               (should (< elapsed 3.0)))))
         (should (null (claude-manager-remote-test-launch-calls)))
         (should (claude-manager-remote-test-group-alive-p pgid))
-        (should (equal "MUERTA" (claude-manager-remote-operations-test--label id)))))))
+        (should (equal "DEAD" (claude-manager-remote-operations-test--label id)))))))
 
 ;;; T61 k during the stop and during the end of the orphan
 
@@ -961,7 +961,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
           (should (= count (- (length (claude-manager-remote-core-test-preflights))
                               base))))
         (should (eq 'confirm (claude-manager-remote-core-test-step id)))
-        (should (equal "CONFIRMAR" (claude-manager-remote-operations-test--label id)))
+        (should (equal "CONFIRM" (claude-manager-remote-operations-test--label id)))
         (should (null (plist-get h :calls)))
         ;; The only launch is that of the session before it was killed.
         (should (= 1 (length (claude-manager-remote-test-launch-calls))))))))
@@ -989,7 +989,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
           (claude-manager-test-settle 0.3)
           (should (= count (- (length (claude-manager-remote-core-test-preflights))
                               base))))
-        (should (equal "MUERTA" (claude-manager-remote-operations-test--label id)))))))
+        (should (equal "DEAD" (claude-manager-remote-operations-test--label id)))))))
 
 (ert-deftest claude-manager-the-kill-grace-follows-the-injected-clock ()
   "T64: kill, 13 s later on the fake clock, resume: one preflight, then the pause; no re-check."
@@ -1027,7 +1027,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
           (claude-manager-test-settle 0.3)
           (should (= count (length (claude-manager-remote-core-test-preflights))))
           (should (= 1 (length (claude-manager-remote-test-launch-calls))))
-          (should (equal "MUERTA" (claude-manager-remote-operations-test--label id))))))))
+          (should (equal "DEAD" (claude-manager-remote-operations-test--label id))))))))
 
 ;;; T66 a backend that cannot start
 
@@ -1063,7 +1063,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
       (should (eq 'dead (claude-manager-session-state
                          (claude-manager-session-get id))))
       (should (null (claude-manager-operation-step id)))
-      (should (equal "MUERTA" (claude-manager-remote-operations-test--label id))))))
+      (should (equal "DEAD" (claude-manager-remote-operations-test--label id))))))
 
 ;;; T66b a restart in the middle of operations
 
@@ -1079,8 +1079,8 @@ COMMANDS are the argv, flattened, of every process alive at any step."
                     (claude-manager-remote-operations-test--path "nueva"))))
              (created (claude-manager-session-id (plist-get hc :value))))
         (should (claude-manager-remote-core-test-wait-call-count 2))
-        (should (equal "INICIANDO" (claude-manager-remote-operations-test--label created)))
-        (should (equal "RETOMANDO" (claude-manager-remote-operations-test--label resuming)))
+        (should (equal "STARTING" (claude-manager-remote-operations-test--label created)))
+        (should (equal "RESUMING" (claude-manager-remote-operations-test--label resuming)))
         ;; A new Emacs: nothing in memory, the registry is read from disk.
         (clrhash claude-manager--registry)
         (setq claude-manager-core--started nil)
@@ -1114,7 +1114,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
       (let ((err (claude-manager-core-test-late-error
                    (claude-manager-resume id))))
         (should (string-search dir err))
-        (should (string-match-p "no existe" err)))
+        (should (string-match-p "does not exist" err)))
       (should (eq 'dead (claude-manager-session-state
                          (claude-manager-session-get id))))
       (should (null (claude-manager-remote-test-launch-calls))))))
