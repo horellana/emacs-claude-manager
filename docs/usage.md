@@ -11,6 +11,7 @@
 | `k`   | Kill the process (asks for confirmation) or cancel the operation in progress |
 | `x`   | Forget a dead session (asks for confirmation)                           |
 | `R`   | Resume a dead session, or answer a row in `CONFIRM`                     |
+| `a`   | Go to the next session that needs you (see [Next session that needs you](#next-session-that-needs-you)) |
 | `g`   | Refresh                                                                 |
 | `n` / `p` | Next / previous row                                                 |
 | `?`   | Menu with all the commands                                              |
@@ -21,17 +22,61 @@ The panel sorts rows from most to least urgent:
 
 | State        | Meaning                                                                  |
 |--------------|--------------------------------------------------------------------------|
-| `PERMISSION` | Claude is blocked waiting for you to approve or reject a permission.     |
+| `PERMISSION` | Claude is blocked on a dialog: a permission, or a form or address request of an MCP server. |
 | `DONE`       | Claude finished its turn and you have not looked at the session yet.     |
-| `WORKING`    | Claude is processing a prompt or running tools.                          |
-| `IDLE`       | Live session with nothing pending (for example, you already saw that it finished). |
+| `WORKING`    | Claude is processing a prompt or running tools, or its turn ended with subagents still running. |
+| `IDLE`       | Live session with nothing waiting for you (for example, you already saw that it finished). |
 | `DEAD`       | The `claude` process no longer exists. It can be resumed.                |
 
 A session stays in `PERMISSION` while the conversation or any of its subagents is
 waiting, even if the others keep working or the turn ends. It goes back to
 `WORKING` as soon as Claude Code resumes work, which it announces in the terminal
-title (`✳` changes to `◐`). Without that change (for example, if the title is
-disabled), it goes back when the tool ends.
+title (`✳` changes to `◐`).
+
+While the last mark of the title is `✳`, a dialog is open: tools that start, end
+or fail, and the answer to a form, do not take the session out of `PERMISSION`.
+The end of a turn, of a subagent or of the process, a new prompt and an
+interruption still count for whoever was asking. If a dialog closes and the title
+does not change, the session can stay in `PERMISSION` until one of those happens.
+
+A form or an address request of an MCP server puts the session in `PERMISSION`
+when it opens, and it goes back to `WORKING` when you accept, decline or close it.
+
+Without a title mark (for example, if the title is disabled), the session goes
+back to `WORKING` when the tool that asked ends or the form is answered. Claude
+Code does not say which dialog of a conversation an event belongs to, so in this
+case the end of one tool can hide the dialog of another.
+
+### Work in the background
+
+A turn can end with work still running, and Claude Code reports what:
+
+- **Subagents or workflows**: they end by themselves and Claude Code then goes on,
+  so the session stays in `WORKING`, also if you are looking at it, and the
+  mode-line indicator does not count it. The title and `Ctx` are updated as at the
+  end of any turn.
+- **Anything else**, such as a command (it may be a server that never ends), a
+  monitor or a teammate: the session moves to `DONE` or `IDLE` as usual, and the
+  state shows how many are running, as in `DONE +1` or `IDLE +1`. The tooltip
+  says `1 background task is still running` or `N background tasks are still
+  running`. The mark changes neither the order, the colors nor what the indicator
+  counts.
+
+With both at once, the row shows `WORKING`, without a number. The number is
+replaced at each end of turn that reports it, and cleared when the process ends or
+the conversation changes. It is not saved in the registry. Scheduled wake-ups are
+not counted. If your Claude Code does not report this, turns end in `DONE` or
+`IDLE` as usual.
+
+If the subagents end and Claude Code does not go on, the way out is its report
+that it has been idle (`idle_prompt`): a session in `WORKING` then moves to
+`DONE`, or to `IDLE` if you are looking at it. Claude Code sends it about 60 s
+after finishing, only if you have not typed and no background agent is running;
+otherwise the session stays in `WORKING` until the next turn ends or you
+interrupt it.
+
+A background command that you stop by hand sends no event: the mark stays until
+the next turn ends.
 
 In a remote session, `DEAD (connection)` means that it died because the SSH
 connection was lost and not because Claude exited (see
@@ -264,6 +309,32 @@ the panel.
 The indicator lives in `global-mode-string`, so a mode line that does not show
 that variable does not show it. If you show that variable in the tab bar
 (`tab-bar-format-global`), the numbers appear there too, but the click does not work.
+
+## Next session that needs you
+
+`M-x claude-manager-next-waiting` takes you, from any buffer, to the next session
+that needs you; in the panel it is `a`, also listed in the `?` menu. It goes
+through the sessions that the mode-line indicator counts, in the order of the
+panel: first `PERMISSION` and `CONFIRM`, then `DONE`. It does not need the
+indicator to be on.
+
+- It shows the session's terminal in the selected window, as `RET` does in the
+  panel. A session in `CONFIRM`, or one without a terminal buffer, opens the panel
+  with the cursor on its row; in `CONFIRM`, `R` answers there.
+- Repeating it goes through all of them before returning to one already visited.
+  A session whose state changed counts as not visited.
+- The session you are in (its buffer, or the row under the cursor in the panel) is
+  skipped if there is another. In the panel, if the only one is the row under the
+  cursor and it has a terminal, it is visited.
+- With nothing pending it says `No Claude session needs you`, and if the only one
+  is the one you are in, `No other Claude session needs you`. The window does not
+  change.
+
+The package sets no global key. To bind one, for example:
+
+```elisp
+(keymap-global-set "C-c j" #'claude-manager-next-waiting)
+```
 
 ## Session buffers
 
