@@ -1,5 +1,8 @@
 ;;; claude-manager-pipeline-test.el --- End-to-end tests of the manager  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T112-T115.  T113 and T114 run the real terminal backend (eat) on
 ;; test/bin/claude-pipeline-stub, which replays hook events through the real
 ;; bin/claude-manager-hook into the private event channel the manager opens in
@@ -119,12 +122,12 @@ session id of the payload and defaults to ID."
       (should (claude-manager-test-wait-until
                (lambda () (claude-manager-pipeline-test--exists "ready")) 10))
       (claude-manager-core-test-flush)
-      (should (equal "ESPERA" (nth 0 (claude-manager-core-test-row id))))
+      (should (equal "IDLE" (nth 0 (claude-manager-core-test-row id))))
       (cl-loop
-       for (step state label) in '((1 working "TRABAJANDO")
-                                   (2 needs-permission "PERMISO")
-                                   (3 working "TRABAJANDO")
-                                   (4 done "TERMINÓ"))
+       for (step state label) in '((1 working "WORKING")
+                                   (2 needs-permission "PERMISSION")
+                                   (3 working "WORKING")
+                                   (4 done "DONE"))
        do
        (when (= step 4)
          ;; The terminal window may be the selected one: the Stop
@@ -222,7 +225,7 @@ session id of the payload and defaults to ID."
                  (lambda ()
                    (claude-manager-core-test-flush 1)
                    (and (eq 'working (claude-manager-session-state s))
-                        (equal "TRABAJANDO"
+                        (equal "WORKING"
                                (nth 0 (claude-manager-core-test-row id)))))
                  1.0))
         (should (< (- (float-time) returned) 1.1)))
@@ -262,7 +265,7 @@ session id of the payload and defaults to ID."
 ;;; T115 responsiveness
 
 (ert-deftest claude-manager-emacs-stays-responsive-while-four-sessions-send-events ()
-  "T113: with 4 sessions fed by the real script for 3 s, no timer gap reaches 100 ms and all end TERMINÓ."
+  "T113: with 4 sessions fed by the real script for 3 s, no timer gap reaches 100 ms and all end DONE."
   :tags '(:integration)
   (claude-manager-core-test-with
    (claude-manager-test-with-real-timers
@@ -331,7 +334,7 @@ session id of the payload and defaults to ID."
                (lambda ()
                  (claude-manager-core-test-flush 1)
                  (cl-every (lambda (x)
-                             (equal "TERMINÓ"
+                             (equal "DONE"
                                     (nth 0 (claude-manager-core-test-row
                                             (claude-manager-session-id x)))))
                            sessions))
@@ -377,7 +380,7 @@ session id of the payload and defaults to ID."
                  (lambda ()
                    (claude-manager-core-test-flush 1)
                    (and (eq 'working (claude-manager-session-state s))
-                        (equal "TRABAJANDO"
+                        (equal "WORKING"
                                (nth 0 (claude-manager-core-test-row id)))))
                  5))
         ;; The stub reaches its exit loop only after steps 2-4.
@@ -445,8 +448,8 @@ The row goes to working and then done, and the new conversation is stored."
                            "jobs/bg" claude-manager-hook-test-job-state))
                   process-environment)))
       (cl-loop
-       for (fixture state label) in '(("user-prompt-submit" working "TRABAJANDO")
-                                      ("stop" done "TERMINÓ"))
+       for (fixture state label) in '(("user-prompt-submit" working "WORKING")
+                                      ("stop" done "DONE"))
        do
        (ert-info (fixture)
          (should (= 0 (claude-manager-pipeline-test--run-script
@@ -504,11 +507,11 @@ The later events of the session still update the row."
         (ert-info ("agent user-prompt-submit")
           (leaves-row-unchanged "user-prompt-submit"))
         (ert-info ("session user-prompt-submit")
-          (session-reaches "user-prompt-submit" 'working "TRABAJANDO"))
+          (session-reaches "user-prompt-submit" 'working "WORKING"))
         (ert-info ("agent stop")
           (leaves-row-unchanged "stop"))
         (ert-info ("session stop")
-          (session-reaches "stop" 'done "TERMINÓ"))))))
+          (session-reaches "stop" 'done "DONE"))))))
 
 (provide 'claude-manager-pipeline-test)
 ;;; claude-manager-pipeline-test.el ends here

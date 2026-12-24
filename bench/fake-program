@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Programa falso del banco: pinta un transcript y anima un indicador.
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Fake program of the benchmark: paints a transcript and animates a spinner.
 
-Uso: fake-program HZ HISTORIAL CONTADOR
+Usage: fake-program HZ HISTORY COUNTER
 
-HZ son los fotogramas por segundo (0 = quieto), HISTORIAL las líneas que quedan
-fuera de la pantalla y CONTADOR el archivo donde deja cuántos fotogramas lleva
-escritos.  Cada «z» que recibe la añade a la línea del prompt.
+HZ is the frames per second (0 = still), HISTORY the lines left off the screen
+and COUNTER the file where it leaves how many frames it has written so far.
+Each "z" that it receives is added to the prompt line.
 """
 import os
 import select
@@ -14,11 +16,11 @@ import sys
 import time
 import tty
 
-# El host reajusta el tamaño de la terminal hasta los 2 s de arrancar.
+# The host keeps resizing the terminal until 2 s after it starts.
 START_DELAY = 2.5
 GLYPHS = "·✢✳✶✻✽"
-MESSAGE = "Pensando en la respuesta…"
-# Más «z» no caben en una línea del prompt: se vuelve a empezar.
+MESSAGE = "Thinking about the answer…"
+# More "z" do not fit on one prompt line: start over.
 MAX_KEYS = 200
 
 
@@ -29,26 +31,26 @@ def write(text):
 
 
 def draw_screen(history):
-    """El transcript, el indicador en su fotograma 0 y el prompt vacío."""
+    """The transcript, the spinner at its frame 0 and the empty prompt."""
     columns, rows = shutil.get_terminal_size()
     lines = [
-        f"\x1b[38;2;{i % 255};180;120m⏺\x1b[39m línea {i:05d} "
-        f"\x1b[1mresaltado\x1b[22m texto \x1b[38;5;{i % 200 + 20}mcolor"
-        f"\x1b[39m ─ una salida normal del transcript\r\n"
+        f"\x1b[38;2;{i % 255};180;120m⏺\x1b[39m line {i:05d} "
+        f"\x1b[1mhighlighted\x1b[22m text \x1b[38;5;{i % 200 + 20}mcolor"
+        f"\x1b[39m ─ a normal output of the transcript\r\n"
         for i in range(history + rows - 6)]
     for start in range(0, len(lines), 200):
         write("".join(lines[start:start + 200]))
     rule = "─" * (columns - 1)
-    write(f"✻ {MESSAGE} (fotograma 0)\r\n\r\n{rule}\r\n❯ \r\n{rule}")
+    write(f"✻ {MESSAGE} (frame 0)\r\n\r\n{rule}\r\n❯ \r\n{rule}")
 
 
 def draw_frame(frame):
-    """Reescribe el indicador, con una letra resaltada que avanza."""
+    """Rewrite the spinner, with a highlighted letter that moves along."""
     p = frame % len(MESSAGE)
     write(f"\x1b[?2026h\x1b[4A\r"
           f"\x1b[38;2;215;119;87m{GLYPHS[frame % len(GLYPHS)]} {MESSAGE[:p]}"
           f"\x1b[38;2;245;149;117m{MESSAGE[p]}"
-          f"\x1b[38;2;215;119;87m{MESSAGE[p + 1:]}\x1b[39m (fotograma {frame})"
+          f"\x1b[38;2;215;119;87m{MESSAGE[p + 1:]}\x1b[39m (frame {frame})"
           f"\x1b[4B\r\x1b[?2026l")
 
 
@@ -65,7 +67,7 @@ def main():
     fd = os.open(counter, os.O_WRONLY | os.O_CREAT, 0o600)
     frame, keys, start = 0, 0, time.monotonic()
     while True:
-        # Ancho fijo: quien lo lee nunca ve un número a medias.
+        # Fixed width: the reader never sees a half-written number.
         os.pwrite(fd, b"%012d" % frame, 0)
         due = start + (frame + 1) / hz if hz else None
         while due is None or time.monotonic() < due:
@@ -84,5 +86,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except OSError:  # la terminal se cerró
+    except OSError:  # the terminal was closed
         pass

@@ -2,127 +2,127 @@
 
 ## Purpose
 
-Canal privado por el que las sesiones lanzadas desde Emacs, locales o remotas, envían sus eventos de hooks y piden datos a Emacs, sin que quien pueda conectarse a él pueda ejecutar código en Emacs.
+Private channel through which sessions launched from Emacs, local or remote, send their hook events and request data from Emacs, without letting anyone who can connect to it execute code in Emacs.
 
 ## Requirements
 
-### Requirement: El canal nunca ejecuta lo que recibe
-Emacs SHALL recibir los eventos de las sesiones por un canal propio que solo interpreta mensajes de datos del protocolo de este sistema. Ningún contenido recibido por el canal MUST evaluarse como código ni producir otro efecto que los definidos para sus operaciones. El sistema MUST NOT exponer el servidor de Emacs a las sesiones.
+### Requirement: The channel never executes what it receives
+Emacs SHALL receive session events through its own channel, which only interprets data messages of this system's protocol. Content received through the channel MUST NOT be evaluated as code or produce any effect other than those defined for its operations. The system MUST NOT expose the Emacs server to the sessions.
 
-#### Scenario: Un mensaje con código Lisp
-- **GIVEN** un canal de eventos abierto
-- **WHEN** un proceso envía por él `(kill-emacs)` u otra forma Lisp, sola o dentro de un campo de texto de un mensaje válido
-- **THEN** Emacs sigue funcionando y no evalúa nada
-- **AND** la conexión se cierra
+#### Scenario: A message with Lisp code
+- **GIVEN** an open event channel
+- **WHEN** a process sends `(kill-emacs)` or another Lisp form through it, alone or inside a text field of a valid message
+- **THEN** Emacs keeps running and evaluates nothing
+- **AND** the connection is closed
 
-#### Scenario: Una sesión no recibe la dirección del servidor de Emacs
-- **WHEN** el usuario crea o retoma una sesión, local o remota
-- **THEN** ni la configuración ni los argumentos de esa sesión contienen la dirección del servidor de Emacs
-- **AND** sus eventos llegan al panel aunque el servidor de Emacs no esté arrancado
+#### Scenario: A session does not receive the address of the Emacs server
+- **WHEN** the user creates or resumes a session, local or remote
+- **THEN** neither the configuration nor the arguments of that session contain the address of the Emacs server
+- **AND** its events reach the panel even if the Emacs server is not running
 
-### Requirement: Formato de los mensajes
-Cada petición SHALL ser una única línea con un objeto JSON terminada en salto de línea, de 16 KiB (16384 bytes, salto de línea incluido) como máximo, y una sola por conexión. El objeto MUST tener `v` igual a `1` y `op` igual a `event` o `password`, con exactamente los campos de esa operación. Un mensaje que no cumpla el formato MUST descartarse sin respuesta y sin cambiar ningún estado.
+### Requirement: Message format
+Each request SHALL be a single line with a JSON object terminated by a newline, of at most 16 KiB (16384 bytes, newline included), and only one per connection. The object MUST have `v` equal to `1` and `op` equal to `event` or `password`, with exactly the fields of that operation. A message that does not follow the format MUST be discarded without a response and without changing any state.
 
-#### Scenario: Versión desconocida
-- **WHEN** llega un mensaje de evento por lo demás válido con `v` igual a `2`
-- **THEN** se descarta y ninguna sesión cambia de estado
+#### Scenario: Unknown version
+- **WHEN** an otherwise valid event message arrives with `v` equal to `2`
+- **THEN** it is discarded and no session changes state
 
-#### Scenario: Campo desconocido en el sobre
-- **WHEN** llega un mensaje de evento válido con un campo adicional al mismo nivel que `op`
-- **THEN** se descarta y ninguna sesión cambia de estado
+#### Scenario: Unknown field in the envelope
+- **WHEN** a valid event message arrives with an additional field at the same level as `op`
+- **THEN** it is discarded and no session changes state
 
-#### Scenario: Línea demasiado larga
-- **WHEN** un proceso envía más de 16 KiB sin salto de línea
-- **THEN** la conexión se cierra sin procesar nada
+#### Scenario: Line too long
+- **WHEN** a process sends more than 16 KiB without a newline
+- **THEN** the connection is closed without processing anything
 
-#### Scenario: JSON inválido o con anidamiento extremo
-- **WHEN** llega una línea que no es JSON válido, o un JSON con miles de niveles de anidamiento
-- **THEN** se descarta y Emacs sigue funcionando
+#### Scenario: Invalid JSON or extreme nesting
+- **WHEN** a line that is not valid JSON arrives, or JSON with thousands of nesting levels
+- **THEN** it is discarded and Emacs keeps running
 
-#### Scenario: Mensaje fragmentado
-- **WHEN** un mensaje válido llega partido en varios trozos dentro del plazo
-- **THEN** se procesa igual que si hubiera llegado entero
+#### Scenario: Fragmented message
+- **WHEN** a valid message arrives split into several chunks within the time limit
+- **THEN** it is processed as if it had arrived whole
 
-### Requirement: Operación de evento
-Un mensaje `event` SHALL llevar `emacs_id`, el identificador UUID de la sesión en Emacs, y `event`, un objeto con al menos `hook_event_name` (uno de los eventos que el sistema registra) y `session_id` (un UUID). Los campos opcionales del evento SHALL ser textos de largo acotado; los campos que el sistema no conoce dentro de `event` MUST ignorarse. Un evento válido SHALL producir el mismo efecto en la sesión que hoy y no tiene respuesta.
+### Requirement: Event operation
+An `event` message SHALL carry `emacs_id`, the UUID that identifies the session in Emacs, and `event`, an object with at least `hook_event_name` (one of the events the system registers) and `session_id` (a UUID). The optional event fields SHALL be texts of bounded length; fields inside `event` that the system does not know MUST be ignored. A valid event SHALL produce the same effect on the session as today and has no response.
 
-#### Scenario: Evento válido
-- **GIVEN** una sesión viva en TRABAJANDO
-- **WHEN** llega por el canal un evento `Stop` con su `emacs_id` y un `session_id` UUID
-- **THEN** en a lo sumo 1 segundo la sesión pasa a TERMINÓ
+#### Scenario: Valid event
+- **GIVEN** a live session in WORKING
+- **WHEN** a `Stop` event arrives through the channel with its `emacs_id` and a UUID `session_id`
+- **THEN** within at most 1 second the session moves to DONE
 
-#### Scenario: Campo extra dentro del evento
-- **WHEN** llega un evento válido cuyo objeto `event` trae un campo que el sistema no conoce
-- **THEN** el evento se aplica y el campo extra se ignora
+#### Scenario: Extra field inside the event
+- **WHEN** a valid event arrives whose `event` object carries a field the system does not know
+- **THEN** the event is applied and the extra field is ignored
 
-#### Scenario: Identificador de conversación inválido
-- **GIVEN** una sesión viva con su conversación de Claude Code conocida
-- **WHEN** llega un evento suyo cuyo `session_id` no es un UUID
-- **THEN** el evento se descarta y la conversación que retomaría `R` no cambia
+#### Scenario: Invalid conversation identifier
+- **GIVEN** a live session whose Claude Code conversation is known
+- **WHEN** one of its events arrives with a `session_id` that is not a UUID
+- **THEN** the event is discarded and the conversation that `R` would resume does not change
 
-#### Scenario: Evento de una sesión desconocida
-- **WHEN** llega un evento válido cuyo `emacs_id` no corresponde a ninguna sesión registrada
-- **THEN** se descarta y ninguna sesión cambia de estado
+#### Scenario: Event from an unknown session
+- **WHEN** a valid event arrives whose `emacs_id` does not match any registered session
+- **THEN** it is discarded and no session changes state
 
-#### Scenario: Nombre de evento desconocido
-- **WHEN** llega un evento cuyo `hook_event_name` no es uno de los que el sistema registra
-- **THEN** se descarta y la sesión no cambia de estado
+#### Scenario: Unknown event name
+- **WHEN** an event arrives whose `hook_event_name` is not one of those the system registers
+- **THEN** it is discarded and the session does not change state
 
-### Requirement: Operación de contraseña
-Un mensaje `password` SHALL llevar `nonce`, 8 caracteres hexadecimales. Si el nonce está registrado y no se ha usado, Emacs SHALL responder una línea JSON con la contraseña asociada en `password` (o `null` si no hay) y olvidarlo. Un nonce desconocido, caducado o ya usado SHALL responderse con `password` en `null`. La contraseña MUST NOT entregarse más de una vez.
+### Requirement: Password operation
+A `password` message SHALL carry `nonce`, 8 hexadecimal characters. If the nonce is registered and has not been used, Emacs SHALL respond with one JSON line carrying the associated password in `password` (or `null` if there is none) and forget it. An unknown, expired or already used nonce SHALL be answered with `password` set to `null`. The password MUST NOT be delivered more than once.
 
-#### Scenario: Primera petición de un nonce
-- **GIVEN** un lanzamiento remoto que registró un nonce con una contraseña
-- **WHEN** el host pide la contraseña con ese nonce
-- **THEN** recibe la contraseña una vez
+#### Scenario: First request for a nonce
+- **GIVEN** a remote launch that registered a nonce with a password
+- **WHEN** the host requests the password with that nonce
+- **THEN** it receives the password once
 
-#### Scenario: Segunda petición del mismo nonce
-- **GIVEN** un nonce cuya contraseña ya se entregó
-- **WHEN** cualquier proceso vuelve a pedirla con ese nonce
-- **THEN** la respuesta lleva `password` en `null`
+#### Scenario: Second request for the same nonce
+- **GIVEN** a nonce whose password was already delivered
+- **WHEN** any process requests it again with that nonce
+- **THEN** the response carries `password` set to `null`
 
-### Requirement: Límites del canal
-El canal SHALL cerrar una conexión que no complete su línea en 5 segundos y SHALL aceptar como máximo 32 conexiones abiertas a la vez, cerrando las que excedan el tope. Recibir un mensaje MUST limitarse a acumular y encolar; su efecto SHALL aplicarse de forma diferida, sin bloquear a Emacs ni al proceso que envía.
+### Requirement: Channel limits
+The channel SHALL close a connection that does not complete its line within 5 seconds and SHALL accept at most 32 connections open at once, closing those that exceed the cap. Receiving a message MUST be limited to accumulating and queueing; its effect SHALL be applied in a deferred way, without blocking Emacs or the sending process.
 
-#### Scenario: Conexión que no termina su línea
-- **WHEN** un proceso abre una conexión y envía medio mensaje sin completarlo
-- **THEN** a los 5 segundos la conexión se cierra y el canal sigue aceptando mensajes
+#### Scenario: Connection that does not finish its line
+- **WHEN** a process opens a connection and sends half a message without completing it
+- **THEN** after 5 seconds the connection is closed and the channel keeps accepting messages
 
-#### Scenario: Muchas conexiones a la vez
-- **GIVEN** 32 conexiones abiertas que no envían nada
-- **WHEN** se abre otra conexión
-- **THEN** esa conexión se cierra
-- **AND** Emacs sigue respondiendo al usuario sin pausas perceptibles
+#### Scenario: Many connections at once
+- **GIVEN** 32 open connections that send nothing
+- **WHEN** another connection is opened
+- **THEN** that connection is closed
+- **AND** Emacs keeps responding to the user without perceptible pauses
 
-#### Scenario: Ráfaga de eventos válidos
-- **GIVEN** cuatro sesiones en TRABAJANDO que envían eventos continuamente
-- **WHEN** el usuario edita un archivo en otro buffer
-- **THEN** la edición responde sin pausas perceptibles y cada sesión refleja su último estado
+#### Scenario: Burst of valid events
+- **GIVEN** four sessions in WORKING that send events continuously
+- **WHEN** the user edits a file in another buffer
+- **THEN** editing responds without perceptible pauses and each session reflects its latest state
 
-### Requirement: Socket local privado
-El canal local SHALL ser un socket Unix en un directorio privado del usuario, propio de cada instancia de Emacs, abierto al lanzar o retomar la primera sesión y cerrado al salir de Emacs. El directorio MUST tener permisos 0700 y pertenecer al usuario, y el socket 0600; si el directorio no cumple, el sistema MUST negarse a lanzar con un error que lo nombre.
+### Requirement: Private local socket
+The local channel SHALL be a Unix socket in a private directory of the user, specific to each Emacs instance, opened when the first session is launched or resumed and closed when Emacs exits. The directory MUST have 0700 permissions and belong to the user, and the socket 0600; if the directory does not comply, the system MUST refuse to launch with an error that names it.
 
-#### Scenario: Otro usuario de la máquina local
-- **GIVEN** un canal de eventos abierto
-- **WHEN** otro usuario de la máquina intenta conectarse a él
-- **THEN** el sistema operativo le niega el acceso
+#### Scenario: Another user on the local machine
+- **GIVEN** an open event channel
+- **WHEN** another user on the machine tries to connect to it
+- **THEN** the operating system denies access
 
-#### Scenario: Directorio ajeno
-- **GIVEN** que el directorio del canal existe y pertenece a otro usuario o tiene permisos más abiertos que 0700
-- **WHEN** el usuario crea una sesión
-- **THEN** el sistema muestra un error que nombra ese directorio y no lanza nada
+#### Scenario: Directory owned by someone else
+- **GIVEN** that the channel directory exists and belongs to another user or has permissions more open than 0700
+- **WHEN** the user creates a session
+- **THEN** the system shows an error that names that directory and launches nothing
 
-#### Scenario: Dos instancias de Emacs
-- **GIVEN** dos Emacs del mismo usuario, cada uno con sesiones vivas
-- **WHEN** las sesiones de ambos generan eventos
-- **THEN** cada evento llega solo al Emacs que lanzó su sesión
+#### Scenario: Two Emacs instances
+- **GIVEN** two Emacs of the same user, each with live sessions
+- **WHEN** the sessions of both generate events
+- **THEN** each event reaches only the Emacs that launched its session
 
-#### Scenario: Restos de un Emacs que terminó mal
-- **GIVEN** un socket abandonado en el directorio del canal por un Emacs que ya no existe
-- **WHEN** el usuario crea una sesión en otro Emacs
-- **THEN** el socket abandonado se borra y la sesión se lanza con normalidad
+#### Scenario: Leftovers of an Emacs that ended badly
+- **GIVEN** a socket abandoned in the channel directory by an Emacs that no longer exists
+- **WHEN** the user creates a session in another Emacs
+- **THEN** the abandoned socket is deleted and the session launches normally
 
-#### Scenario: Salir de Emacs
-- **GIVEN** un canal de eventos abierto
-- **WHEN** el usuario sale de Emacs
-- **THEN** el socket del canal desaparece
+#### Scenario: Exiting Emacs
+- **GIVEN** an open event channel
+- **WHEN** the user exits Emacs
+- **THEN** the channel socket disappears

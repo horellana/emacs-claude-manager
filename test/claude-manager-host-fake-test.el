@@ -1,5 +1,8 @@
 ;;; claude-manager-host-fake-test.el --- Contract run for the fake backend  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Code:
 
 (require 'ert)

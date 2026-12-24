@@ -1,5 +1,8 @@
 ;;; claude-manager-worktrees-script-test.el --- Tests for the worktrees script  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T167-T176, T217, T218: the script of `claude-manager-worktrees-command' run
 ;; by the real `dash' and `bash' against real git repositories (two names for
 ;; every case, `-under-dash' and `-under-bash').  T182-T184 run it through the
@@ -455,7 +458,7 @@ Inside BODY, `shell' is the absolute path of the shell and the test runs in
       (claude-manager-panel-refresh)
       (let ((cells (cdr (assoc (claude-manager-session-id session)
                                (claude-manager-worktrees-test-rows)))))
-        (should (equal "ESPERA" (nth 0 cells)))
+        (should (equal "IDLE" (nth 0 cells)))
         (should (equal "?" (nth 7 cells)))
         (should (equal "local" (nth 8 cells)))))))
 

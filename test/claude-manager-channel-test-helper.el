@@ -1,5 +1,8 @@
 ;;; claude-manager-channel-test-helper.el --- Helpers for the event channel tests  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Clients of the private event channel for tests: they connect to the Unix

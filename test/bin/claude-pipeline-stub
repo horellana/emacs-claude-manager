@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Stand-in for `claude' in the pipeline test.  It never talks to any API: it
 # reads the hooks the manager injected with --settings and, when the test says
 # so, runs the configured hook command for one event with a fixture payload,

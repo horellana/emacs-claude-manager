@@ -1,5 +1,8 @@
 ;;; claude-manager-sh-portability-test.el --- The sh scripts under the macOS /bin/sh  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T703-T706: the /bin/sh of macOS is bash 3.2.57, which finds the end of a
 ;; `$(...)' by counting parentheses, so a `case' pattern written `x)' inside
 ;; one is a syntax error there; `(x)' is not.  dash and bash 5 accept both, so

@@ -2,50 +2,50 @@
 
 ## Why
 
-Claude Code crea git worktrees en `<repo>/.claude/worktrees/` (con `claude --worktree`, `/batch` y los agentes con `isolation: worktree`). Esos worktrees se acumulan y ocupan disco: cada uno es una copia del árbol de trabajo, a menudo con `node_modules` o `target`. Hoy el panel no los muestra, así que el usuario no sabe cuántos hay ni cuánto ocupan hasta que revisa el disco a mano.
+Claude Code creates git worktrees in `<repo>/.claude/worktrees/` (with `claude --worktree`, `/batch` and agents with `isolation: worktree`). Those worktrees pile up and take disk space: each one is a copy of the working tree, often with `node_modules` or `target`. Today the panel does not show them, so the user does not know how many there are or how much they take until checking the disk by hand.
 
 ## What Changes
 
-- Nueva columna `WT` en el panel. Muestra cuántos worktrees de Claude Code tiene el repo de la sesión y cuánto disco ocupan en total, por ejemplo `3 1.2G`.
-- El dato es **por repo**: todas las sesiones de un mismo repo muestran el mismo valor. Se marca con `*` la sesión cuyo directorio es en sí uno de esos worktrees.
-- Solo cuentan los worktrees registrados en git bajo `<repo>/.claude/worktrees/` que no están marcados como prunable. No cuentan ni el worktree principal ni los worktrees creados en otras rutas.
-- El cálculo es asíncrono y se dispara tras `Stop`, `SubagentStop` y `SessionEnd`, con un intervalo mínimo de 60 s por repo, y también con el refresco manual `g`.
-  - Tiene un timeout de 30 s. Si falla o se excede, se conserva el último valor marcado con `?`.
-  - En sesiones remotas se ejecuta por ssh, sin TRAMP.
-- Nuevo núcleo asíncrono para ejecutar comandos en el host remoto. La función síncrona actual (`claude-manager-remote--run`) pasa a ser un envoltorio sobre él, con el mismo contrato.
-- Fuera de alcance:
-  - Migrar a asíncronos los flujos interactivos (preflight, terminar la conversación huérfana, verificar la contraseña). Irá en un change aparte.
-  - Atribuir los worktrees a la sesión exacta que los creó.
+- New `WT` column in the panel. It shows how many Claude Code worktrees the session's repo has and how much disk they take in total, for example `3 1.2G`.
+- The value is **per repo**: all the sessions of the same repo show the same value. The session whose directory is itself one of those worktrees is marked with `*`.
+- Only worktrees registered in git under `<repo>/.claude/worktrees/` that are not marked as prunable count. Neither the main worktree nor worktrees created in other paths count.
+- The computation is asynchronous and is triggered after `Stop`, `SubagentStop` and `SessionEnd`, with a minimum interval of 60 s per repo, and also with the manual refresh `g`.
+  - It has a 30 s timeout. If it fails or exceeds it, the last value is kept, marked with `?`.
+  - In remote sessions it runs over ssh, without TRAMP.
+- New asynchronous core to run commands on the remote host. The current synchronous function (`claude-manager-remote--run`) becomes a wrapper around it, with the same contract.
+- Out of scope:
+  - Migrating the interactive flows (preflight, killing the orphan conversation, verifying the password) to asynchronous. It will go in a separate change.
+  - Attributing the worktrees to the exact session that created them.
 
 ## Capabilities
 
 ### New Capabilities
 
-Ninguna.
+None.
 
 ### Modified Capabilities
 
 - `session-panel`:
-  - la fila incluye la columna de worktrees;
-  - nuevo requisito "Worktrees del repo", que fija qué se cuenta, cuándo se recalcula, el formato y el comportamiento ante fallos.
+  - the row includes the worktrees column;
+  - new requirement "Repo worktrees", which defines what is counted, when it is recomputed, the format and the behavior on failures.
 - `remote-sessions`:
-  - el cálculo de worktrees de una sesión remota se hace en el host remoto sin I/O síncrona;
-  - da el mismo resultado en hosts GNU y BSD/macOS.
+  - the worktrees computation of a remote session is done on the remote host without synchronous I/O;
+  - it gives the same result on GNU and BSD/macOS hosts.
 
 ## Impact
 
-- `claude-manager-panel.el`: formato de la tabla (nueva columna `WT`, ancho 8) y entradas.
-- Nuevo módulo o funciones para el cálculo de worktrees:
-  - el script POSIX `sh`;
-  - el parser de su salida;
-  - la caché por (host, git-common-dir);
-  - el intervalo mínimo y la cola de recálculo;
-  - el formato del tamaño.
-- `claude-manager-events.el`: los eventos `Stop`, `SubagentStop` y `SessionEnd` marcan el repo para recálculo.
-- `claude-manager-remote.el`: nuevo `claude-manager-remote--run-async`; `claude-manager-remote--run` pasa a ser un envoltorio síncrono sobre él.
-- `claude-manager-commands.el`: `claude-manager-refresh` (`g`) fuerza el recálculo.
-- Dependencias externas, solo de mejor esfuerzo:
-  - `git` y `du` en la máquina donde vive el repo;
-  - si faltan, la columna queda vacía o con `?`;
-  - no se añaden a las comprobaciones previas obligatorias.
-- No cambia la configuración de Claude Code ni los hooks inyectados. No se usan los hooks `WorktreeCreate` ni `WorktreeRemove`.
+- `claude-manager-panel.el`: table format (new `WT` column, width 8) and entries.
+- New module or functions for the worktrees computation:
+  - the POSIX `sh` script;
+  - the parser of its output;
+  - the cache by (host, git-common-dir);
+  - the minimum interval and the recomputation queue;
+  - the size formatting.
+- `claude-manager-events.el`: the `Stop`, `SubagentStop` and `SessionEnd` events mark the repo for recomputation.
+- `claude-manager-remote.el`: new `claude-manager-remote--run-async`; `claude-manager-remote--run` becomes a synchronous wrapper around it.
+- `claude-manager-commands.el`: `claude-manager-refresh` (`g`) forces the recomputation.
+- External dependencies, best effort only:
+  - `git` and `du` on the machine where the repo lives;
+  - if they are missing, the column stays empty or shows `?`;
+  - they are not added to the mandatory preflight checks.
+- It changes neither the Claude Code configuration nor the injected hooks. The `WorktreeCreate` and `WorktreeRemove` hooks are not used.

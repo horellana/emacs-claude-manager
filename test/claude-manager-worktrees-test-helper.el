@@ -1,5 +1,8 @@
 ;;; claude-manager-worktrees-test-helper.el --- Helpers for the WT column tests  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Infrastructure shared by the tests of the `add-worktrees-column' change:
 ;;
 ;; - a real git repository builder (`-make-repo', `-add-worktree', `-write');

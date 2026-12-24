@@ -2,391 +2,391 @@
 
 ## Purpose
 
-Permite lanzar y administrar desde el panel del Emacs local sesiones de Claude Code que se ejecutan en otro host accesible por SSH, con el mismo comportamiento de estados, orden y persistencia que una sesión local.
+Lets the user launch and manage, from the panel of the local Emacs, Claude Code sessions that run on another host reachable over SSH, with the same behavior of states, order and persistence as a local session.
 
 ## Requirements
 
-### Requirement: Lanzar una sesión en un host remoto
-Cuando el usuario crea una sesión en un directorio TRAMP `/ssh:<host>:<ruta>`, el sistema SHALL ejecutar el CLI `claude` sin modificar en ese host, en esa ruta y con la autenticación del usuario allí, mostrándolo en una terminal del Emacs local. El host remoto MUST NOT necesitar Emacs ni `emacsclient`.
-
-#### Scenario: Crear una sesión remota
-- **GIVEN** un host `mac` accesible por SSH con los programas remotos requeridos
-- **WHEN** el usuario crea una sesión en `/ssh:mac:/Users/hector/proyecto`
-- **THEN** se abre en el Emacs local un buffer de terminal con Claude Code ejecutándose en `/Users/hector/proyecto` del host `mac`
-- **AND** la sesión aparece en el panel en ESPERA, junto a las sesiones locales y ordenada con ellas
-
-#### Scenario: Remoto sin Emacs
-- **GIVEN** un host remoto sin Emacs ni `emacsclient` instalados, con los demás programas requeridos
-- **WHEN** el usuario crea allí una sesión
-- **THEN** la sesión se lanza y sus estados se actualizan en el panel
-
-#### Scenario: Ruta con caracteres especiales
-- **WHEN** el usuario crea una sesión remota en un directorio cuyo nombre contiene espacios, comillas simples y `$`
-- **THEN** Claude Code se ejecuta exactamente en ese directorio del host remoto
-
-#### Scenario: Método TRAMP no soportado
-- **WHEN** el usuario crea una sesión en un directorio TRAMP cuyo método no es `ssh` o que usa varios saltos
-- **THEN** el sistema muestra un error que dice que ese tipo de ruta remota no está soportado
-- **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
-
-### Requirement: Comprobación previa en el host remoto
-Antes de crear o retomar una sesión remota, el sistema SHALL comprobar en el host remoto, con un tiempo límite, que el host responde, que el directorio existe y que están disponibles los programas remotos requeridos. Si algo falla, MUST negarse con un error que nombre el host y lo que falta, sin lanzar Claude Code ni registrar nada.
-
-#### Scenario: Falta un programa en el remoto
-- **GIVEN** un host remoto donde `jq` no está instalado
-- **WHEN** el usuario crea una sesión en ese host
-- **THEN** el sistema muestra un error que nombra el host y `jq`
-- **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
-
-#### Scenario: nc sin soporte de sockets Unix
-- **GIVEN** un host remoto cuyo `nc` no admite sockets Unix
-- **WHEN** el usuario crea una sesión en ese host
-- **THEN** el sistema muestra un error que nombra `nc`
-
-#### Scenario: Programas fuera del PATH no interactivo
-- **GIVEN** un host remoto donde `claude` solo está en el PATH de la shell de login del usuario
-- **WHEN** el usuario crea una sesión en ese host
-- **THEN** la comprobación encuentra `claude` y la sesión se lanza
-
-#### Scenario: Host inalcanzable
-- **GIVEN** un host remoto que no responde
-- **WHEN** el usuario crea una sesión en ese host
-- **THEN** en a lo sumo 10 segundos el sistema muestra un error que nombra el host
-- **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
-
-#### Scenario: Directorio remoto inexistente
-- **WHEN** el usuario crea una sesión en un directorio remoto que no existe
-- **THEN** el sistema muestra un error que nombra ese directorio y no registra nada
-
-#### Scenario: Retomar sin dependencias remotas
-- **GIVEN** una sesión remota MUERTA cuyo host ya no tiene `nc`
-- **WHEN** el usuario la retoma
-- **THEN** el sistema muestra un error que nombra `nc` y la sesión sigue MUERTA
-
-### Requirement: Autenticación de Claude Code en el remoto
-Antes de crear o retomar una sesión remota, el sistema SHALL comprobar que Claude Code tiene una sesión iniciada en el host remoto. Si el host necesita una contraseña para desbloquear las credenciales del usuario (el llavero de macOS), el sistema SHALL pedirla en el minibuffer con entrada oculta. La contraseña MUST NOT aparecer en los argumentos de ningún proceso, MUST NOT escribirse en disco y MUST NOT mostrarse en el buffer de la terminal. Solo puede recordarse en memoria, con caducidad.
-
-#### Scenario: Llavero ya desbloqueado
-- **GIVEN** un host macOS con la sesión gráfica del usuario abierta y Claude Code con la sesión iniciada
-- **WHEN** el usuario crea una sesión en ese host
-- **THEN** la sesión se lanza sin pedir ninguna contraseña
-
-#### Scenario: Llavero bloqueado
-- **GIVEN** un host macOS cuyo llavero está bloqueado
-- **WHEN** el usuario crea una sesión en ese host
-- **THEN** el sistema pide la contraseña del host en el minibuffer sin mostrarla
-- **AND** con la contraseña correcta, la sesión se lanza con Claude Code autenticado
-
-#### Scenario: Contraseña incorrecta
-- **GIVEN** un host macOS cuyo llavero está bloqueado
-- **WHEN** el usuario escribe una contraseña incorrecta
-- **THEN** el sistema muestra un error que nombra el host
-- **AND** no se lanza ningún proceso, no aparece ninguna fila nueva y esa contraseña no queda recordada
-
-#### Scenario: Contraseña recordada
-- **GIVEN** el usuario escribió correctamente la contraseña de un host hace menos que el tiempo de caducidad
-- **WHEN** crea o retoma otra sesión en ese host con el llavero bloqueado
-- **THEN** la sesión se lanza sin volver a pedirla
-
-#### Scenario: Claude Code sin sesión iniciada en el remoto
-- **GIVEN** un host donde Claude Code no tiene ninguna sesión iniciada y no hay llavero que desbloquear
-- **WHEN** el usuario crea una sesión en ese host
-- **THEN** el sistema muestra un error que dice que Claude Code no tiene la sesión iniciada en ese host
-- **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
-
-### Requirement: Eventos de sesiones remotas
-Los eventos de hooks de una sesión remota SHALL llegar al Emacs local y producir los mismos estados y tiempos que en una sesión local. El canal de vuelta MUST ser accesible solo para el usuario en el host remoto y MUST existir solo mientras dura la sesión. Lo que el canal expone en el host MUST ser el canal de eventos propio del sistema, nunca el servidor de Emacs.
-
-#### Scenario: Claude termina su turno en el remoto
-- **GIVEN** una sesión remota en TRABAJANDO
-- **WHEN** Claude Code termina de responder en el host remoto
-- **THEN** en a lo sumo 1 segundo la sesión pasa a TERMINÓ en el panel local
-
-#### Scenario: Claude pide permiso en el remoto
-- **GIVEN** una sesión remota en TRABAJANDO
-- **WHEN** Claude Code pide permiso para una herramienta
-- **THEN** la sesión pasa a NECESITA-PERMISO y aparece primera en el panel
-
-#### Scenario: Otro usuario del remoto
-- **GIVEN** una sesión remota viva
-- **WHEN** otro usuario del host remoto intenta conectarse al canal de eventos de esa sesión
-- **THEN** el sistema operativo remoto le niega el acceso
-
-#### Scenario: Dos sesiones en el mismo host
-- **GIVEN** dos sesiones remotas vivas en el mismo host y el mismo directorio
-- **WHEN** cada una genera eventos
-- **THEN** cada evento cambia solo el estado de su propia sesión
-
-#### Scenario: Canal de una ejecución anterior
-- **GIVEN** una sesión remota cuya conexión anterior se cortó dejando restos de su canal en el remoto
-- **WHEN** el usuario la retoma
-- **THEN** la sesión se lanza y sus eventos llegan al panel
-
-#### Scenario: Un proceso del host intenta ejecutar código en Emacs
-- **GIVEN** una sesión remota viva
-- **WHEN** un proceso del mismo usuario en el host envía Lisp o un mensaje del protocolo de `server.el` por el canal reenviado
-- **THEN** el Emacs local no evalúa nada y la conexión se cierra
-
-### Requirement: Configuración de Claude Code intacta en el remoto
-El sistema MUST NOT modificar la configuración global de Claude Code del usuario en el host remoto, y MUST NOT instalar archivos en el remoto fuera de los que necesita el canal de eventos de las sesiones vivas.
-
-#### Scenario: La configuración global remota queda intacta
-- **GIVEN** el archivo de configuración global de Claude Code del usuario en el host remoto
-- **WHEN** el usuario crea, usa, termina y retoma sesiones remotas
-- **THEN** ese archivo no cambia
-
-#### Scenario: Sesiones remotas lanzadas fuera de Emacs
-- **WHEN** el usuario ejecuta `claude` en el host remoto fuera de Emacs mientras hay sesiones remotas en el panel
-- **THEN** esa sesión no aparece en el panel y no envía eventos a Emacs
-
-### Requirement: Nombre y tags de una sesión remota
-Una sesión remota SHALL seguir la misma prioridad de nombre que una local, leyendo el título generado del transcript en el host remoto como mejor esfuerzo. Sus tags automáticos SHALL calcularse en el remoto, tomando como raíz de proyecto la raíz del repositorio git que contiene el directorio.
-
-#### Scenario: Título generado en el remoto
-- **GIVEN** una sesión remota sin nombre manual
-- **WHEN** Claude Code genera un título para la conversación en el host remoto
-- **THEN** el nombre de la sesión pasa a ser ese título
-
-#### Scenario: Título remoto no disponible
-- **GIVEN** una sesión remota sin nombre manual
-- **WHEN** el transcript remoto no se puede leer o el host deja de responder
-- **THEN** la sesión conserva el nombre del directorio y el panel sigue funcionando
-
-#### Scenario: Tags en una subcarpeta de un repositorio remoto
-- **WHEN** se crea una sesión en `/ssh:mac:/Users/hector/proyecto/lisp`, dentro del repositorio git `/Users/hector/proyecto`
-- **THEN** sus tags son `proyecto` y `lisp`
-
-#### Scenario: Directorio remoto fuera de un repositorio
-- **WHEN** se crea una sesión en un directorio remoto que no pertenece a ningún repositorio git
-- **THEN** su único tag es el nombre de ese directorio
-
-### Requirement: Pérdida de la conexión
-Si una sesión remota termina porque se perdió la conexión SSH, la sesión SHALL pasar a MUERTA y su fila SHALL indicar que la causa fue la conexión, de forma distinguible de una salida normal de Claude Code.
-
-#### Scenario: Se corta la red
-- **GIVEN** una sesión remota viva
-- **WHEN** se pierde la conexión con el host remoto
-- **THEN** en a lo sumo 60 segundos la sesión pasa a MUERTA
-- **AND** su fila indica que se perdió la conexión
-
-#### Scenario: Claude termina normalmente
-- **GIVEN** una sesión remota viva
-- **WHEN** el usuario sale de Claude Code con `/exit`
-- **THEN** la sesión pasa a MUERTA sin indicar pérdida de conexión
-
-#### Scenario: Terminar una sesión remota
-- **WHEN** el usuario termina desde el panel una sesión remota viva y confirma
-- **THEN** el proceso de Claude Code en el host remoto termina y la sesión pasa a MUERTA
-- **AND** en a lo sumo 15 segundos no queda en el host remoto ningún proceso de esa sesión ni su canal de eventos
-
-### Requirement: Retomar una sesión remota
-El usuario SHALL poder retomar una sesión remota MUERTA, lo que relanza Claude Code en el mismo host y directorio sobre la misma conversación. Si en el host remoto sigue vivo un proceso de Claude Code de esa misma conversación, el sistema MUST NOT lanzar un segundo proceso sin antes terminar ese. Según la opción `claude-manager-resume-stop-running`, SHALL ofrecer al usuario terminarlo y retomar (`ask`, por defecto), terminarlo sin preguntar (`t`) o no terminarlo nunca (`nil`).
-
-#### Scenario: Retomar tras un corte
-- **GIVEN** una sesión remota MUERTA por pérdida de conexión, sin proceso de Claude Code vivo en el remoto
-- **WHEN** el usuario la retoma
-- **THEN** se abre una terminal con la misma conversación en el mismo host y directorio
-- **AND** la fila conserva su nombre y sus tags y pasa a ESPERA
-
-#### Scenario: La conversación sigue viva en el remoto
-- **GIVEN** una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
-- **WHEN** el usuario la retoma
-- **THEN** el sistema pregunta si terminar el proceso remoto de esa conversación para retomarla
-
-#### Scenario: El usuario rechaza terminar el proceso remoto
-- **GIVEN** una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
-- **WHEN** el usuario la retoma y responde que no a la pregunta
-- **THEN** el sistema muestra un mensaje que dice que la conversación sigue activa en el host
-- **AND** no se lanza un segundo proceso, el proceso remoto sigue vivo y la sesión sigue MUERTA
-
-#### Scenario: El usuario acepta terminar el proceso remoto
-- **GIVEN** una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
-- **WHEN** el usuario la retoma y responde que sí a la pregunta
-- **THEN** el proceso remoto anterior de esa conversación termina antes de lanzar el nuevo
-
-#### Scenario: El proceso remoto no termina
-- **GIVEN** el usuario aceptó terminar el proceso remoto de una conversación
-- **WHEN** ese proceso sigue vivo tras el tiempo límite de terminación
-- **THEN** el sistema muestra un error que lo dice, no lanza un segundo proceso y la sesión sigue MUERTA
-
-#### Scenario: Terminar el proceso remoto sin preguntar
-- **GIVEN** la opción `claude-manager-resume-stop-running` vale `t` y una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada, el proceso remoto anterior termina y después se lanza el nuevo
-
-#### Scenario: No terminar nunca el proceso remoto
-- **GIVEN** la opción `claude-manager-resume-stop-running` vale `nil` y una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y el sistema muestra un mensaje que dice que la conversación sigue activa en el host
-- **AND** no se lanza un segundo proceso, el proceso remoto sigue vivo y la sesión sigue MUERTA
-
-### Requirement: Persistencia de sesiones remotas
-El registro SHALL conservar entre reinicios de Emacs que una sesión es remota, con su host y su directorio, sin cambiar la versión del formato del registro.
-
-#### Scenario: Reiniciar Emacs con una sesión remota
-- **GIVEN** una sesión remota en `/ssh:mac:/Users/hector/proyecto` renombrada a "api"
-- **WHEN** el usuario reinicia Emacs y abre el panel
-- **THEN** la sesión aparece MUERTA con nombre "api"
-- **AND** al retomarla se relanza en el host `mac`
-
-#### Scenario: Abrir el panel sin conexión
-- **GIVEN** un registro con sesiones remotas y el host remoto apagado
-- **WHEN** el usuario abre el panel
-- **THEN** el panel se abre sin esperar al host y muestra esas sesiones MUERTAS
-
-### Requirement: Emacs no se bloquea con sesiones remotas
-Recibir eventos de sesiones remotas, leer su título, calcular sus worktrees, redibujar el panel, crear, retomar y terminar sesiones remotas y desbloquear el llavero MUST NOT hacer I/O síncrona con el host remoto. Toda llamada al host MUST tener un tiempo límite explícito y, al agotarse o cancelarse, MUST terminar sus procesos locales.
-
-#### Scenario: Host lento durante la lectura del título
-- **GIVEN** una sesión remota cuyo host tarda varios segundos en responder
-- **WHEN** Claude Code termina un turno y se lee su título
-- **THEN** el usuario puede seguir editando en otro buffer sin pausas perceptibles
-
-#### Scenario: Host lento durante el cálculo de worktrees
-- **GIVEN** una sesión remota cuyo host tarda varios segundos en responder
-- **WHEN** se calculan los worktrees de su repo
-- **THEN** el usuario puede seguir editando en otro buffer sin pausas perceptibles
-
-#### Scenario: Host lento al retomar
-- **GIVEN** una sesión remota MUERTA cuyo host tarda varios segundos en responder al preflight
-- **WHEN** el usuario la retoma
-- **THEN** el comando vuelve al instante y el usuario puede seguir editando en otro buffer sin pausas perceptibles hasta que la sesión se lanza o falla
-
-#### Scenario: Host lento al crear
-- **GIVEN** un host que tarda varios segundos en responder
-- **WHEN** el usuario crea una sesión en ese host
-- **THEN** el comando vuelve al instante y el usuario puede seguir editando en otro buffer sin pausas perceptibles
-
-#### Scenario: Esperar a que termine una sesión recién matada
-- **GIVEN** una sesión remota que el usuario acaba de terminar y cuyo proceso aún sigue vivo en el host
-- **WHEN** el usuario la retoma dentro del periodo de gracia
-- **THEN** el sistema vuelve a comprobar el host con timers hasta que el proceso termina o se agota el periodo, sin bloquear Emacs
-
-#### Scenario: Cancelar una operación remota
-- **GIVEN** una operación remota en curso con un ssh vivo
-- **WHEN** el usuario la cancela
-- **THEN** el ssh y sus procesos hijos locales terminan
-
-### Requirement: Worktrees de sesiones remotas
-Los worktrees de una sesión remota SHALL calcularse en su host remoto, por SSH y sin abrir una conexión TRAMP, con las mismas reglas que los de una sesión local. El resultado MUST ser el mismo en hosts con herramientas GNU y en hosts BSD o macOS.
-
-#### Scenario: Sesión en un host macOS
-- **GIVEN** una sesión remota en un host macOS cuyo repo tiene dos worktrees en `.claude/worktrees/`
-- **WHEN** se calculan sus worktrees
-- **THEN** la fila muestra `2` seguido del tamaño total, sin abrir una conexión TRAMP
-
-#### Scenario: Host inalcanzable
-- **GIVEN** una sesión remota cuya fila muestra `1 80M` y cuyo host deja de responder
-- **WHEN** se recalculan sus worktrees
-- **THEN** la fila muestra `1 80M?` en un máximo de 30 segundos
-
-### Requirement: Contraseña del llavero pedida al responder
-Cuando una operación remota descubre que el llavero del host está bloqueado y no hay contraseña recordada, la operación SHALL pausarse en CONFIRMAR. La contraseña SHALL pedirse en el minibuffer con entrada oculta solo cuando el usuario responde sobre esa fila, y su verificación MUST NOT bloquear Emacs.
-
-#### Scenario: Llavero bloqueado al retomar
-- **GIVEN** una sesión remota MUERTA en un host macOS con el llavero bloqueado y sin contraseña recordada
-- **WHEN** el usuario la retoma
-- **THEN** la fila pasa a CONFIRMAR sin abrir el minibuffer
-- **AND** al pulsar la tecla de retomar sobre la fila se pide la contraseña con entrada oculta y, si es correcta, la sesión se lanza
-
-#### Scenario: Contraseña recordada
-- **GIVEN** una contraseña del host recordada y vigente
-- **WHEN** el usuario crea o retoma una sesión en ese host con el llavero bloqueado
-- **THEN** la operación no se pausa y la sesión se lanza sin volver a pedirla
-
-### Requirement: Retomar una sesión remota que sigue en segundo plano
-Si en el host remoto la conversación de una sesión MUERTA está en una sesión en segundo plano de Claude Code, el sistema MUST NOT lanzar Claude Code sobre ella sin antes detenerla. Según la opción `claude-manager-resume-stop-running`, SHALL ofrecer detenerla (`ask`), detenerla sin preguntar (`t`) o no detenerla (`nil`). La comprobación no abre conexiones ssh adicionales cuando no hay sesión en segundo plano.
-
-#### Scenario: La conversación está en segundo plano en el remoto
-- **GIVEN** una sesión remota MUERTA cuya conversación está en una sesión en segundo plano de Claude Code con id corto `51fa75a2` en el host
-- **WHEN** el usuario la retoma
-- **THEN** el sistema pregunta si detener la sesión en segundo plano `51fa75a2` para retomarla aquí
-
-#### Scenario: El usuario rechaza detener la sesión en segundo plano
-- **GIVEN** una sesión remota MUERTA cuya conversación está en una sesión en segundo plano con id corto `51fa75a2` en el host
-- **WHEN** el usuario la retoma y responde que no
-- **THEN** el sistema muestra un mensaje que dice que la conversación sigue en segundo plano en el host y que se abre con `claude attach 51fa75a2`
-- **AND** no se lanza Claude Code, la sesión en segundo plano sigue en marcha y la sesión sigue MUERTA
-
-#### Scenario: El usuario acepta detener la sesión en segundo plano
-- **GIVEN** una sesión remota MUERTA cuya conversación está en una sesión en segundo plano en el host
-- **WHEN** el usuario la retoma y responde que sí
-- **THEN** la sesión en segundo plano se detiene antes de lanzar Claude Code
-- **AND** se abre una terminal con la misma conversación y la sesión pasa a ESPERA
-
-#### Scenario: Detener la sesión en segundo plano remota sin preguntar
-- **GIVEN** la opción `claude-manager-resume-stop-running` vale `t` y una sesión remota MUERTA cuya conversación está en una sesión en segundo plano en el host
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada, la sesión en segundo plano se detiene y después se abre una terminal con la misma conversación
-
-#### Scenario: No detener nunca la sesión en segundo plano remota
-- **GIVEN** la opción `claude-manager-resume-stop-running` vale `nil` y una sesión remota MUERTA cuya conversación está en una sesión en segundo plano con id corto `51fa75a2` en el host
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y el sistema muestra el mensaje que dice que la conversación sigue en segundo plano en el host y que se abre con `claude attach 51fa75a2`
-- **AND** no se lanza Claude Code, la sesión en segundo plano sigue en marcha y la sesión sigue MUERTA
-
-#### Scenario: La sesión en segundo plano no se detiene
-- **GIVEN** una sesión remota MUERTA cuya conversación está en una sesión en segundo plano que no se detiene en 10 segundos
-- **WHEN** el usuario la retoma y acepta detenerla
-- **THEN** el sistema muestra un mensaje que dice que no pudo detenerla
-- **AND** no se lanza Claude Code y la sesión sigue MUERTA
-
-#### Scenario: Otra conversación en segundo plano
-- **GIVEN** una sesión remota MUERTA y, en el host, sesiones en segundo plano solo de otras conversaciones
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y la sesión se retoma como siempre
-
-#### Scenario: Claude Code no informa de sesiones en segundo plano
-- **GIVEN** un host cuyo Claude Code no admite `claude agents --json` o cuya respuesta no se puede leer
-- **WHEN** el usuario retoma una sesión remota MUERTA
-- **THEN** la sesión se retoma como antes de este cambio, sin error por esa causa
-
-### Requirement: Retomar la continuación de una conversación remota
-Si Claude Code continuó la conversación de una sesión remota MUERTA en otra conversación, como hace `/background`, el sistema SHALL tratar esa continuación como la conversación de la sesión: comprueba si sigue en segundo plano y es la que se retoma. Si la continuación no tiene ningún turno, SHALL retomarse la conversación anterior. La comprobación MUST NOT abrir conexiones ssh adicionales.
-
-#### Scenario: La continuación sigue en segundo plano
-- **GIVEN** una sesión remota que el usuario pasó a segundo plano con `/background`, cuya continuación sigue en marcha en el host con id corto `e39f6161`
-- **WHEN** el usuario la retoma
-- **THEN** el sistema pregunta si detener la sesión en segundo plano `e39f6161` para retomarla aquí
-
-#### Scenario: Retomar con lo hecho en segundo plano
-- **GIVEN** una sesión remota pasada a segundo plano con `/background`, en cuya continuación hubo al menos un turno
-- **WHEN** el usuario la retoma y acepta detener la sesión en segundo plano
-- **THEN** se abre una terminal con la conversación entera, incluido lo hecho en segundo plano
-- **AND** la fila conserva su nombre y sus tags, y las siguientes veces que se retome parte de esa conversación
-
-#### Scenario: La continuación ya terminó
-- **GIVEN** una sesión remota MUERTA cuya continuación tiene turnos y ya no está en segundo plano
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y se abre una terminal con la continuación
-
-#### Scenario: La continuación no tiene turnos
-- **GIVEN** una sesión remota pasada a segundo plano con `/background`, sin ningún turno en la continuación
-- **WHEN** el usuario la retoma y acepta detener la sesión en segundo plano
-- **THEN** la sesión en segundo plano se detiene y se abre una terminal con la conversación anterior
-
-#### Scenario: Primer turno mientras la pregunta está abierta
-- **GIVEN** la pregunta para detener una continuación que no tenía turnos al empezar a retomar
-- **WHEN** la continuación completa su primer turno y después el usuario responde que sí
-- **THEN** se abre una terminal con la continuación, incluido ese turno
-
-#### Scenario: El usuario siguió en la conversación anterior
-- **GIVEN** una sesión remota MUERTA cuya conversación tiene turnos posteriores a su paso a segundo plano
-- **WHEN** el usuario la retoma
-- **THEN** se retoma esa conversación y no la continuación
-
-#### Scenario: El usuario rechaza detener la continuación
-- **GIVEN** una sesión remota MUERTA cuya continuación sigue en segundo plano en el host
-- **WHEN** el usuario la retoma y responde que no
-- **THEN** no se lanza Claude Code, la continuación sigue en marcha y la sesión sigue MUERTA
-- **AND** si la vuelve a retomar, el sistema pregunta otra vez
-
-#### Scenario: Transcript ilegible
-- **GIVEN** una sesión remota MUERTA cuyo transcript no existe o no se puede leer
-- **WHEN** el usuario la retoma
-- **THEN** se retoma la conversación guardada, sin error por esa causa
-
-#### Scenario: Una sola pregunta por la misma sesión en segundo plano
-- **GIVEN** una sesión remota MUERTA cuya única conversación viva en el host es una sesión en segundo plano que corre como `claude --session-id ID`
-- **WHEN** el usuario la retoma y acepta detenerla
-- **THEN** no se pregunta además por un proceso activo de la conversación
+### Requirement: Launch a session on a remote host
+When the user creates a session in a TRAMP directory `/ssh:<host>:<path>`, the system SHALL run the unmodified `claude` CLI on that host, in that path and with the user's authentication there, showing it in a terminal of the local Emacs. The remote host MUST NOT need Emacs or `emacsclient`.
+
+#### Scenario: Create a remote session
+- **GIVEN** a host `mac` reachable over SSH with the required remote programs
+- **WHEN** the user creates a session in `/ssh:mac:/Users/hector/proyecto`
+- **THEN** a terminal buffer opens in the local Emacs with Claude Code running in `/Users/hector/proyecto` on host `mac`
+- **AND** the session appears in the panel in IDLE, next to the local sessions and sorted with them
+
+#### Scenario: Remote without Emacs
+- **GIVEN** a remote host without Emacs or `emacsclient` installed, with the other required programs
+- **WHEN** the user creates a session there
+- **THEN** the session is launched and its states update in the panel
+
+#### Scenario: Path with special characters
+- **WHEN** the user creates a remote session in a directory whose name contains spaces, single quotes and `$`
+- **THEN** Claude Code runs in exactly that directory of the remote host
+
+#### Scenario: Unsupported TRAMP method
+- **WHEN** the user creates a session in a TRAMP directory whose method is not `ssh` or that uses several hops
+- **THEN** the system shows an error saying that this kind of remote path is not supported
+- **AND** no process is launched and no new row appears
+
+### Requirement: Preflight check on the remote host
+Before creating or resuming a remote session, the system SHALL check on the remote host, with a time limit, that the host responds, that the directory exists and that the required remote programs are available. If something fails, it MUST refuse with an error that names the host and what is missing, without launching Claude Code or registering anything.
+
+#### Scenario: A program is missing on the remote
+- **GIVEN** a remote host where `jq` is not installed
+- **WHEN** the user creates a session on that host
+- **THEN** the system shows an error that names the host and `jq`
+- **AND** no process is launched and no new row appears
+
+#### Scenario: nc without Unix socket support
+- **GIVEN** a remote host whose `nc` does not support Unix sockets
+- **WHEN** the user creates a session on that host
+- **THEN** the system shows an error that names `nc`
+
+#### Scenario: Programs outside the non-interactive PATH
+- **GIVEN** a remote host where `claude` is only in the PATH of the user's login shell
+- **WHEN** the user creates a session on that host
+- **THEN** the check finds `claude` and the session is launched
+
+#### Scenario: Unreachable host
+- **GIVEN** a remote host that does not respond
+- **WHEN** the user creates a session on that host
+- **THEN** within at most 10 seconds the system shows an error that names the host
+- **AND** no process is launched and no new row appears
+
+#### Scenario: Nonexistent remote directory
+- **WHEN** the user creates a session in a remote directory that does not exist
+- **THEN** the system shows an error that names that directory and registers nothing
+
+#### Scenario: Resume without remote dependencies
+- **GIVEN** a DEAD remote session whose host no longer has `nc`
+- **WHEN** the user resumes it
+- **THEN** the system shows an error that names `nc` and the session is still DEAD
+
+### Requirement: Claude Code authentication on the remote
+Before creating or resuming a remote session, the system SHALL check that Claude Code is logged in on the remote host. If the host needs a password to unlock the user's credentials (the macOS keychain), the system SHALL ask for it in the minibuffer with hidden input. The password MUST NOT appear in the arguments of any process, MUST NOT be written to disk and MUST NOT be shown in the terminal buffer. It may only be remembered in memory, with an expiry.
+
+#### Scenario: Keychain already unlocked
+- **GIVEN** a macOS host with the user's graphical session open and Claude Code logged in
+- **WHEN** the user creates a session on that host
+- **THEN** the session is launched without asking for any password
+
+#### Scenario: Keychain locked
+- **GIVEN** a macOS host whose keychain is locked
+- **WHEN** the user creates a session on that host
+- **THEN** the system asks for the host's password in the minibuffer without showing it
+- **AND** with the correct password, the session is launched with Claude Code authenticated
+
+#### Scenario: Wrong password
+- **GIVEN** a macOS host whose keychain is locked
+- **WHEN** the user types a wrong password
+- **THEN** the system shows an error that names the host
+- **AND** no process is launched, no new row appears and that password is not remembered
+
+#### Scenario: Remembered password
+- **GIVEN** the user typed a host's password correctly less than the expiry time ago
+- **WHEN** they create or resume another session on that host with the keychain locked
+- **THEN** the session is launched without asking for it again
+
+#### Scenario: Claude Code not logged in on the remote
+- **GIVEN** a host where Claude Code is not logged in and there is no keychain to unlock
+- **WHEN** the user creates a session on that host
+- **THEN** the system shows an error saying that Claude Code is not logged in on that host
+- **AND** no process is launched and no new row appears
+
+### Requirement: Remote session events
+The hook events of a remote session SHALL reach the local Emacs and produce the same states and times as in a local session. The return channel MUST be accessible only to the user on the remote host and MUST exist only while the session lasts. What the channel exposes on the host MUST be the system's own event channel, never the Emacs server.
+
+#### Scenario: Claude finishes its turn on the remote
+- **GIVEN** a remote session in WORKING
+- **WHEN** Claude Code finishes responding on the remote host
+- **THEN** within at most 1 second the session moves to DONE in the local panel
+
+#### Scenario: Claude asks for permission on the remote
+- **GIVEN** a remote session in WORKING
+- **WHEN** Claude Code asks for permission for a tool
+- **THEN** the session moves to PERMISSION and appears first in the panel
+
+#### Scenario: Another user on the remote
+- **GIVEN** a live remote session
+- **WHEN** another user of the remote host tries to connect to that session's event channel
+- **THEN** the remote operating system denies access
+
+#### Scenario: Two sessions on the same host
+- **GIVEN** two live remote sessions on the same host and the same directory
+- **WHEN** each one generates events
+- **THEN** each event changes only the state of its own session
+
+#### Scenario: Channel from a previous run
+- **GIVEN** a remote session whose previous connection dropped, leaving remains of its channel on the remote
+- **WHEN** the user resumes it
+- **THEN** the session is launched and its events reach the panel
+
+#### Scenario: A process on the host tries to execute code in Emacs
+- **GIVEN** a live remote session
+- **WHEN** a process of the same user on the host sends Lisp or a `server.el` protocol message through the forwarded channel
+- **THEN** the local Emacs evaluates nothing and the connection is closed
+
+### Requirement: Claude Code configuration intact on the remote
+The system MUST NOT modify the user's global Claude Code configuration on the remote host, and MUST NOT install files on the remote beyond those needed by the event channel of live sessions.
+
+#### Scenario: The remote global configuration stays intact
+- **GIVEN** the user's global Claude Code configuration file on the remote host
+- **WHEN** the user creates, uses, kills and resumes remote sessions
+- **THEN** that file does not change
+
+#### Scenario: Remote sessions launched outside Emacs
+- **WHEN** the user runs `claude` on the remote host outside Emacs while there are remote sessions in the panel
+- **THEN** that session does not appear in the panel and does not send events to Emacs
+
+### Requirement: Name and tags of a remote session
+A remote session SHALL follow the same name priority as a local one, reading the generated title from the transcript on the remote host as best effort. Its automatic tags SHALL be computed on the remote, taking as project root the root of the git repository that contains the directory.
+
+#### Scenario: Title generated on the remote
+- **GIVEN** a remote session without a manual name
+- **WHEN** Claude Code generates a title for the conversation on the remote host
+- **THEN** the session name becomes that title
+
+#### Scenario: Remote title not available
+- **GIVEN** a remote session without a manual name
+- **WHEN** the remote transcript cannot be read or the host stops responding
+- **THEN** the session keeps the name of the directory and the panel keeps working
+
+#### Scenario: Tags in a subfolder of a remote repository
+- **WHEN** a session is created in `/ssh:mac:/Users/hector/proyecto/lisp`, inside the git repository `/Users/hector/proyecto`
+- **THEN** its tags are `proyecto` and `lisp`
+
+#### Scenario: Remote directory outside a repository
+- **WHEN** a session is created in a remote directory that does not belong to any git repository
+- **THEN** its only tag is the name of that directory
+
+### Requirement: Connection loss
+If a remote session ends because the SSH connection was lost, the session SHALL move to DEAD and its row SHALL indicate that the connection was the cause, distinguishable from a normal exit of Claude Code.
+
+#### Scenario: The network goes down
+- **GIVEN** a live remote session
+- **WHEN** the connection to the remote host is lost
+- **THEN** within at most 60 seconds the session moves to DEAD
+- **AND** its row indicates that the connection was lost
+
+#### Scenario: Claude ends normally
+- **GIVEN** a live remote session
+- **WHEN** the user exits Claude Code with `/exit`
+- **THEN** the session moves to DEAD without indicating connection loss
+
+#### Scenario: Kill a remote session
+- **WHEN** the user kills a live remote session from the panel and confirms
+- **THEN** the Claude Code process on the remote host ends and the session moves to DEAD
+- **AND** within at most 15 seconds no process of that session nor its event channel remains on the remote host
+
+### Requirement: Resume a remote session
+The user SHALL be able to resume a DEAD remote session, which relaunches Claude Code on the same host and directory on the same conversation. If a Claude Code process of that same conversation is still alive on the remote host, the system MUST NOT launch a second process without first ending that one. According to the option `claude-manager-resume-stop-running`, it SHALL offer the user to end it and resume (`ask`, the default), end it without asking (`t`) or never end it (`nil`).
+
+#### Scenario: Resume after a drop
+- **GIVEN** a remote session DEAD because of connection loss, with no live Claude Code process on the remote
+- **WHEN** the user resumes it
+- **THEN** a terminal opens with the same conversation on the same host and directory
+- **AND** the row keeps its name and tags and moves to IDLE
+
+#### Scenario: The conversation is still alive on the remote
+- **GIVEN** a DEAD remote session whose Claude Code process is still running on the remote host
+- **WHEN** the user resumes it
+- **THEN** the system asks whether to end the remote process of that conversation in order to resume it
+
+#### Scenario: The user declines to end the remote process
+- **GIVEN** a DEAD remote session whose Claude Code process is still running on the remote host
+- **WHEN** the user resumes it and answers no to the question
+- **THEN** the system shows a message saying that the conversation is still active on the host
+- **AND** no second process is launched, the remote process stays alive and the session is still DEAD
+
+#### Scenario: The user agrees to end the remote process
+- **GIVEN** a DEAD remote session whose Claude Code process is still running on the remote host
+- **WHEN** the user resumes it and answers yes to the question
+- **THEN** the previous remote process of that conversation ends before the new one is launched
+
+#### Scenario: The remote process does not end
+- **GIVEN** the user agreed to end the remote process of a conversation
+- **WHEN** that process is still alive after the termination time limit
+- **THEN** the system shows an error saying so, does not launch a second process and the session is still DEAD
+
+#### Scenario: End the remote process without asking
+- **GIVEN** the option `claude-manager-resume-stop-running` is `t` and a DEAD remote session whose Claude Code process is still running on the remote host
+- **WHEN** the user resumes it
+- **THEN** nothing is asked, the previous remote process ends and then the new one is launched
+
+#### Scenario: Never end the remote process
+- **GIVEN** the option `claude-manager-resume-stop-running` is `nil` and a DEAD remote session whose Claude Code process is still running on the remote host
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and the system shows a message saying that the conversation is still active on the host
+- **AND** no second process is launched, the remote process stays alive and the session is still DEAD
+
+### Requirement: Persistence of remote sessions
+The registry SHALL preserve across Emacs restarts that a session is remote, with its host and directory, without changing the version of the registry format.
+
+#### Scenario: Restart Emacs with a remote session
+- **GIVEN** a remote session in `/ssh:mac:/Users/hector/proyecto` renamed to "api"
+- **WHEN** the user restarts Emacs and opens the panel
+- **THEN** the session appears DEAD with the name "api"
+- **AND** when resumed it is relaunched on host `mac`
+
+#### Scenario: Open the panel without a connection
+- **GIVEN** a registry with remote sessions and the remote host powered off
+- **WHEN** the user opens the panel
+- **THEN** the panel opens without waiting for the host and shows those sessions as DEAD
+
+### Requirement: Emacs does not block with remote sessions
+Receiving events from remote sessions, reading their title, computing their worktrees, redrawing the panel, creating, resuming and killing remote sessions, and unlocking the keychain MUST NOT do synchronous I/O with the remote host. Every call to the host MUST have an explicit time limit and, when it runs out or is cancelled, MUST end its local processes.
+
+#### Scenario: Slow host while reading the title
+- **GIVEN** a remote session whose host takes several seconds to respond
+- **WHEN** Claude Code finishes a turn and its title is read
+- **THEN** the user can keep editing in another buffer without perceptible pauses
+
+#### Scenario: Slow host while computing worktrees
+- **GIVEN** a remote session whose host takes several seconds to respond
+- **WHEN** the worktrees of its repo are computed
+- **THEN** the user can keep editing in another buffer without perceptible pauses
+
+#### Scenario: Slow host when resuming
+- **GIVEN** a DEAD remote session whose host takes several seconds to respond to the preflight
+- **WHEN** the user resumes it
+- **THEN** the command returns instantly and the user can keep editing in another buffer without perceptible pauses until the session is launched or fails
+
+#### Scenario: Slow host when creating
+- **GIVEN** a host that takes several seconds to respond
+- **WHEN** the user creates a session on that host
+- **THEN** the command returns instantly and the user can keep editing in another buffer without perceptible pauses
+
+#### Scenario: Wait for a session that was just killed to end
+- **GIVEN** a remote session that the user has just killed and whose process is still alive on the host
+- **WHEN** the user resumes it within the grace period
+- **THEN** the system rechecks the host with timers until the process ends or the period runs out, without blocking Emacs
+
+#### Scenario: Cancel a remote operation
+- **GIVEN** a remote operation in progress with a live ssh
+- **WHEN** the user cancels it
+- **THEN** the ssh and its local child processes end
+
+### Requirement: Worktrees of remote sessions
+The worktrees of a remote session SHALL be computed on its remote host, over SSH and without opening a TRAMP connection, with the same rules as those of a local session. The result MUST be the same on hosts with GNU tools and on BSD or macOS hosts.
+
+#### Scenario: Session on a macOS host
+- **GIVEN** a remote session on a macOS host whose repo has two worktrees in `.claude/worktrees/`
+- **WHEN** its worktrees are computed
+- **THEN** the row shows `2` followed by the total size, without opening a TRAMP connection
+
+#### Scenario: Unreachable host
+- **GIVEN** a remote session whose row shows `1 80M` and whose host stops responding
+- **WHEN** its worktrees are recomputed
+- **THEN** the row shows `1 80M?` within at most 30 seconds
+
+### Requirement: Keychain password requested when answering
+When a remote operation finds that the host's keychain is locked and there is no remembered password, the operation SHALL pause in CONFIRM. The password SHALL be requested in the minibuffer with hidden input only when the user answers on that row, and its verification MUST NOT block Emacs.
+
+#### Scenario: Keychain locked when resuming
+- **GIVEN** a DEAD remote session on a macOS host with the keychain locked and no remembered password
+- **WHEN** the user resumes it
+- **THEN** the row moves to CONFIRM without opening the minibuffer
+- **AND** pressing the resume key on the row asks for the password with hidden input and, if it is correct, the session is launched
+
+#### Scenario: Remembered password
+- **GIVEN** a remembered and still valid password for the host
+- **WHEN** the user creates or resumes a session on that host with the keychain locked
+- **THEN** the operation does not pause and the session is launched without asking for it again
+
+### Requirement: Resume a remote session that is still in the background
+If, on the remote host, the conversation of a DEAD session is in a Claude Code background session, the system MUST NOT launch Claude Code on it without first stopping it. According to the option `claude-manager-resume-stop-running`, it SHALL offer to stop it (`ask`), stop it without asking (`t`) or not stop it (`nil`). The check does not open additional ssh connections when there is no background session.
+
+#### Scenario: The conversation is in the background on the remote
+- **GIVEN** a DEAD remote session whose conversation is in a Claude Code background session with short id `51fa75a2` on the host
+- **WHEN** the user resumes it
+- **THEN** the system asks whether to stop the background session `51fa75a2` in order to resume it here
+
+#### Scenario: The user declines to stop the background session
+- **GIVEN** a DEAD remote session whose conversation is in a background session with short id `51fa75a2` on the host
+- **WHEN** the user resumes it and answers no
+- **THEN** the system shows a message saying that the conversation is still in the background on the host and that it is opened with `claude attach 51fa75a2`
+- **AND** Claude Code is not launched, the background session keeps running and the session is still DEAD
+
+#### Scenario: The user agrees to stop the background session
+- **GIVEN** a DEAD remote session whose conversation is in a background session on the host
+- **WHEN** the user resumes it and answers yes
+- **THEN** the background session stops before Claude Code is launched
+- **AND** a terminal opens with the same conversation and the session moves to IDLE
+
+#### Scenario: Stop the remote background session without asking
+- **GIVEN** the option `claude-manager-resume-stop-running` is `t` and a DEAD remote session whose conversation is in a background session on the host
+- **WHEN** the user resumes it
+- **THEN** nothing is asked, the background session stops and then a terminal opens with the same conversation
+
+#### Scenario: Never stop the remote background session
+- **GIVEN** the option `claude-manager-resume-stop-running` is `nil` and a DEAD remote session whose conversation is in a background session with short id `51fa75a2` on the host
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and the system shows the message saying that the conversation is still in the background on the host and that it is opened with `claude attach 51fa75a2`
+- **AND** Claude Code is not launched, the background session keeps running and the session is still DEAD
+
+#### Scenario: The background session does not stop
+- **GIVEN** a DEAD remote session whose conversation is in a background session that does not stop within 10 seconds
+- **WHEN** the user resumes it and agrees to stop it
+- **THEN** the system shows a message saying that it could not stop it
+- **AND** Claude Code is not launched and the session is still DEAD
+
+#### Scenario: Another conversation in the background
+- **GIVEN** a DEAD remote session and, on the host, background sessions only of other conversations
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and the session is resumed as always
+
+#### Scenario: Claude Code does not report background sessions
+- **GIVEN** a host whose Claude Code does not support `claude agents --json` or whose response cannot be read
+- **WHEN** the user resumes a DEAD remote session
+- **THEN** the session is resumed as before this change, with no error for that reason
+
+### Requirement: Resume the continuation of a remote conversation
+If Claude Code continued the conversation of a DEAD remote session in another conversation, as `/background` does, the system SHALL treat that continuation as the session's conversation: it checks whether it is still in the background, and it is the one that is resumed. If the continuation has no turns, the previous conversation SHALL be resumed. The check MUST NOT open additional ssh connections.
+
+#### Scenario: The continuation is still in the background
+- **GIVEN** a remote session that the user moved to the background with `/background`, whose continuation is still running on the host with short id `e39f6161`
+- **WHEN** the user resumes it
+- **THEN** the system asks whether to stop the background session `e39f6161` in order to resume it here
+
+#### Scenario: Resume with what was done in the background
+- **GIVEN** a remote session moved to the background with `/background`, whose continuation had at least one turn
+- **WHEN** the user resumes it and agrees to stop the background session
+- **THEN** a terminal opens with the whole conversation, including what was done in the background
+- **AND** the row keeps its name and tags, and later resumes start from that conversation
+
+#### Scenario: The continuation already ended
+- **GIVEN** a DEAD remote session whose continuation has turns and is no longer in the background
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and a terminal opens with the continuation
+
+#### Scenario: The continuation has no turns
+- **GIVEN** a remote session moved to the background with `/background`, with no turns in the continuation
+- **WHEN** the user resumes it and agrees to stop the background session
+- **THEN** the background session stops and a terminal opens with the previous conversation
+
+#### Scenario: First turn while the question is open
+- **GIVEN** the question to stop a continuation that had no turns when the resume began
+- **WHEN** the continuation completes its first turn and then the user answers yes
+- **THEN** a terminal opens with the continuation, including that turn
+
+#### Scenario: The user continued in the previous conversation
+- **GIVEN** a DEAD remote session whose conversation has turns later than its move to the background
+- **WHEN** the user resumes it
+- **THEN** that conversation is resumed and not the continuation
+
+#### Scenario: The user declines to stop the continuation
+- **GIVEN** a DEAD remote session whose continuation is still in the background on the host
+- **WHEN** the user resumes it and answers no
+- **THEN** Claude Code is not launched, the continuation keeps running and the session is still DEAD
+- **AND** if they resume it again, the system asks again
+
+#### Scenario: Unreadable transcript
+- **GIVEN** a DEAD remote session whose transcript does not exist or cannot be read
+- **WHEN** the user resumes it
+- **THEN** the saved conversation is resumed, with no error for that reason
+
+#### Scenario: A single question for the same background session
+- **GIVEN** a DEAD remote session whose only live conversation on the host is a background session that runs as `claude --session-id ID`
+- **WHEN** the user resumes it and agrees to stop it
+- **THEN** no additional question is asked about an active process of the conversation

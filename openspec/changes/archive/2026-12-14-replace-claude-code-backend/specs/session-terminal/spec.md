@@ -2,87 +2,87 @@
 
 ## Purpose
 
-Define la terminal de Emacs donde corre cada sesión de Claude Code, local o remota: que Claude Code dibuje exactamente en el espacio que la ventana le da, las teclas propias del buffer y cómo se llama ese buffer.
+Defines the Emacs terminal where each Claude Code session runs, local or remote: that Claude Code draws in exactly the space the window gives it, the buffer's own keys and how that buffer is named.
 
 ## ADDED Requirements
 
-### Requirement: Tamaño de la terminal igual al de la ventana
-El número de filas y columnas que ve el proceso de Claude Code SHALL ser igual al de la terminal de Emacs que lo dibuja, y este SHALL ajustarse a la ventana que muestra el buffer de la sesión, también cuando solo cambia el alto. En una sesión remota, el tamaño SHALL llegar al proceso en el host remoto. Cuando el buffer de una sesión no se muestra en ninguna ventana, el proceso MAY conservar el último tamaño.
+### Requirement: Terminal size equal to the window size
+The number of rows and columns seen by the Claude Code process SHALL be equal to that of the Emacs terminal that draws it, and this terminal SHALL adjust to the window that shows the session buffer, also when only the height changes. In a remote session, the size SHALL reach the process on the remote host. When a session's buffer is not shown in any window, the process MAY keep the last size.
 
-#### Scenario: Cambiar solo el alto de la ventana
-- **GIVEN** una sesión viva mostrada en una ventana
-- **WHEN** el usuario divide la ventana horizontalmente o la vuelve a unir, sin cambiar su ancho
-- **THEN** el proceso de Claude Code ve el nuevo número de filas
-- **AND** el número de filas que ve el proceso es igual al de la terminal de Emacs
+#### Scenario: Change only the height of the window
+- **GIVEN** a live session shown in a window
+- **WHEN** the user splits the window horizontally or joins it again, without changing its width
+- **THEN** the Claude Code process sees the new number of rows
+- **AND** the number of rows the process sees is equal to that of the Emacs terminal
 
-#### Scenario: Sesión remota
-- **GIVEN** una sesión viva en `/ssh:mac:/Users/hector/proyecto` mostrada en una ventana
-- **WHEN** cambia el alto o el ancho de esa ventana
-- **THEN** el proceso de Claude Code en `mac` ve las mismas filas y columnas que la terminal de Emacs
+#### Scenario: Remote session
+- **GIVEN** a live session in `/ssh:mac:/Users/hector/proyecto` shown in a window
+- **WHEN** the height or width of that window changes
+- **THEN** the Claude Code process on `mac` sees the same rows and columns as the Emacs terminal
 
-#### Scenario: Primera vez que se muestra una sesión creada sin mostrar
-- **GIVEN** una sesión creada desde el panel cuyo buffer todavía no se ha mostrado
-- **WHEN** el usuario abre su buffer en una ventana
-- **THEN** el proceso de Claude Code ve el tamaño de esa ventana, sin que el usuario tenga que redimensionarla
+#### Scenario: First time a session created without being shown is shown
+- **GIVEN** a session created from the panel whose buffer has not been shown yet
+- **WHEN** the user opens its buffer in a window
+- **THEN** the Claude Code process sees the size of that window, without the user having to resize it
 
-#### Scenario: La línea de estado queda visible
-- **GIVEN** una sesión mostrada en una ventana
-- **WHEN** Claude Code dibuja su input y la línea de estado debajo
-- **THEN** ambas quedan dentro de la ventana, en las últimas filas
+#### Scenario: The status line stays visible
+- **GIVEN** a session shown in a window
+- **WHEN** Claude Code draws its input and the status line below it
+- **THEN** both are inside the window, in the last rows
 
-### Requirement: Teclas propias del buffer de una sesión
-En el buffer de una sesión, `S-RET` SHALL insertar un salto de línea en el input de Claude Code sin enviarlo, y `C-g` SHALL enviar Esc a Claude Code. Las demás teclas SHALL llegar a Claude Code como en la terminal.
+### Requirement: Own keys of a session buffer
+In a session buffer, `S-RET` SHALL insert a newline in Claude Code's input without sending it, and `C-g` SHALL send Esc to Claude Code. All other keys SHALL reach Claude Code as in the terminal.
 
-#### Scenario: Salto de línea con S-RET
-- **GIVEN** el buffer de una sesión viva con texto escrito en el input de Claude Code
-- **WHEN** el usuario pulsa `S-RET` y luego escribe más texto
-- **THEN** el input contiene ambas líneas y no se ha enviado
-- **AND** la sesión no pasa a TRABAJANDO
+#### Scenario: Newline with S-RET
+- **GIVEN** the buffer of a live session with text typed in Claude Code's input
+- **WHEN** the user presses `S-RET` and then types more text
+- **THEN** the input contains both lines and has not been sent
+- **AND** the session does not move to TRABAJANDO
 
-#### Scenario: RET envía el input
-- **GIVEN** el buffer de una sesión viva con texto escrito en el input
-- **WHEN** el usuario pulsa `RET`
-- **THEN** Claude Code recibe el prompt y la sesión pasa a TRABAJANDO
+#### Scenario: RET sends the input
+- **GIVEN** the buffer of a live session with text typed in the input
+- **WHEN** the user presses `RET`
+- **THEN** Claude Code receives the prompt and the session moves to TRABAJANDO
 
-#### Scenario: C-g envía Esc
-- **GIVEN** una sesión viva en TRABAJANDO cuyo buffer está seleccionado
-- **WHEN** el usuario pulsa `C-g`
-- **THEN** Claude Code recibe Esc e interrumpe el turno
+#### Scenario: C-g sends Esc
+- **GIVEN** a live session in TRABAJANDO whose buffer is selected
+- **WHEN** the user presses `C-g`
+- **THEN** Claude Code receives Esc and interrupts the turn
 
-### Requirement: Nombre del buffer de una sesión
-El buffer de una sesión SHALL llamarse `*claude-manager:<lugar>*`, donde `<lugar>` es el nombre del directorio de la sesión, precedido de `<host>:` si es remota. Si ya existe un buffer con ese nombre, el sistema SHALL distinguir el nuevo con un sufijo, sin preguntar al usuario. El nombre MUST NOT depender del directorio actual de Emacs, y MUST NOT ser uno que claude-code.el reconozca como buffer propio.
+### Requirement: Name of a session buffer
+The name of a session buffer SHALL be `*claude-manager:<place>*`, where `<place>` is the name of the session's directory, preceded by `<host>:` if it is remote. If a buffer with that name already exists, the system SHALL distinguish the new one with a suffix, without asking the user. The name MUST NOT depend on the current directory of Emacs, and MUST NOT be one that claude-code.el recognizes as its own buffer.
 
-#### Scenario: Sesión local
-- **WHEN** el usuario crea una sesión en `~/work/cv-maker`
-- **THEN** su buffer se llama `*claude-manager:cv-maker*`
+#### Scenario: Local session
+- **WHEN** the user creates a session in `~/work/cv-maker`
+- **THEN** its buffer is named `*claude-manager:cv-maker*`
 
-#### Scenario: Sesión remota
-- **WHEN** el usuario crea una sesión en `/ssh:mac:/Users/hector/work/synapse-platform`
-- **THEN** su buffer se llama `*claude-manager:mac:synapse-platform*`
+#### Scenario: Remote session
+- **WHEN** the user creates a session in `/ssh:mac:/Users/hector/work/synapse-platform`
+- **THEN** its buffer is named `*claude-manager:mac:synapse-platform*`
 
-#### Scenario: Dos sesiones en el mismo directorio
-- **GIVEN** una sesión viva en `~/work/cv-maker`
-- **WHEN** el usuario crea otra sesión en el mismo directorio
-- **THEN** el buffer nuevo tiene un nombre distinto que empieza por `*claude-manager:cv-maker`
-- **AND** el sistema no le pide al usuario ningún nombre
+#### Scenario: Two sessions in the same directory
+- **GIVEN** a live session in `~/work/cv-maker`
+- **WHEN** the user creates another session in the same directory
+- **THEN** the new buffer has a different name that starts with `*claude-manager:cv-maker`
+- **AND** the system does not ask the user for any name
 
-### Requirement: Terminal sin dependencia de claude-code.el
-El sistema SHALL crear, mostrar y terminar la terminal de cada sesión sin necesitar el paquete claude-code.el. Las sesiones creadas por claude-manager MUST NOT verse afectadas por la configuración ni por el estado de claude-code.el si el usuario lo tiene instalado.
+### Requirement: Terminal without dependency on claude-code.el
+The system SHALL create, show and end the terminal of each session without needing the claude-code.el package. Sessions created by claude-manager MUST NOT be affected by the configuration or state of claude-code.el if the user has it installed.
 
-#### Scenario: Emacs sin claude-code.el
-- **GIVEN** un Emacs con claude-manager y eat, sin claude-code.el instalado
-- **WHEN** el usuario crea, abre, termina y retoma una sesión
-- **THEN** todo funciona igual que con claude-code.el instalado
+#### Scenario: Emacs without claude-code.el
+- **GIVEN** an Emacs with claude-manager and eat, without claude-code.el installed
+- **WHEN** the user creates, opens, kills and resumes a session
+- **THEN** everything works the same as with claude-code.el installed
 
-#### Scenario: claude-code.el instalado y en uso
-- **GIVEN** claude-code.el instalado con `claude-code-optimize-window-resize` activa y una sesión de claude-code.el abierta
-- **WHEN** el usuario cambia solo el alto de la ventana de una sesión de claude-manager
-- **THEN** el proceso de esa sesión ve el nuevo número de filas
+#### Scenario: claude-code.el installed and in use
+- **GIVEN** claude-code.el installed with `claude-code-optimize-window-resize` enabled and a claude-code.el session open
+- **WHEN** the user changes only the height of the window of a claude-manager session
+- **THEN** the process of that session sees the new number of rows
 
-### Requirement: Historial completo de la terminal
-La terminal de una sesión SHALL conservar todo lo que Claude Code ha escrito desde que arrancó, sin descartar líneas antiguas, mientras el buffer exista.
+### Requirement: Complete terminal history
+The terminal of a session SHALL keep everything Claude Code has written since it started, without discarding old lines, as long as the buffer exists.
 
-#### Scenario: Conversación larga
-- **GIVEN** una sesión cuya salida supera varias veces el alto de la ventana
-- **WHEN** el usuario sube hasta el principio del buffer
-- **THEN** ve la primera salida de Claude Code de esa sesión
+#### Scenario: Long conversation
+- **GIVEN** a session whose output is several times the height of the window
+- **WHEN** the user scrolls up to the beginning of the buffer
+- **THEN** they see the first Claude Code output of that session

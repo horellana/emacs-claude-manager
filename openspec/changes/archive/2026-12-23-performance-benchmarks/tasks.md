@@ -1,21 +1,21 @@
 # Tasks
 
-## 1. Comprobar que es viable en GitHub
+## 1. Check that it is viable on GitHub
 
-- [x] 1.1 Confirmar con el autor si el parche puede publicarse en este repo, y anotar la respuesta en `design.md`. Si puede, añadirlo a `bench/` con su nota de origen; si no, ajustar la decisión 4 para usar Emacs PGTK sin parche.
-- [x] 1.2 En una rama de prueba, compilar ese Emacs en GitHub Actions, guardarlo en caché, restaurarlo y abrir con él una ventana de 3840x2128 en `sway` sin pantalla. Verificar con una captura, y anotar en `design.md` el tiempo de compilación, el de restauración y el tamaño de la caché. Si compilar pasa de 30 minutos, parar y proponer el plan B.
-- [x] 1.3 Con el banco mínimo, comparar `main` consigo mismo al menos 5 veces en CI. Anotar la dispersión de cada escenario y el margen elegido en `design.md`. Si el ruido no deja ver la pérdida de la agrupación, parar y revisar el diseño.
+- [x] 1.1 Confirm with the author whether the patch can be published in this repo, and note the answer in `design.md`. If it can, add it to `bench/` with its note of origin; if not, adjust decision 4 to use unpatched Emacs PGTK.
+- [x] 1.2 On a test branch, compile that Emacs in GitHub Actions, cache it, restore it and open with it a 3840x2128 window in a headless `sway`. Verify with a screenshot, and note in `design.md` the compile time, the restore time and the cache size. If compiling exceeds 30 minutes, stop and propose plan B.
+- [x] 1.3 With the minimal benchmark, compare `main` with itself at least 5 times in CI. Note the spread of each scenario and the chosen margin in `design.md`. If the noise does not let the loss of batching be seen, stop and review the design.
 
-## 2. El banco en el repo
+## 2. The benchmark in the repo
 
-- [x] 2.1 Añadir a `bench/` el programa falso, la carga del paquete desde un árbol dado y las mediciones de los escenarios (decisión 2). Verificar que cada escenario da CPU, lecturas y dibujos por segundo, y que al terminar no quedan procesos, también si se interrumpe.
-- [x] 2.2 Añadir la comparación alternada de dos árboles, con el descarte de rondas inválidas (decisiones 1 y 3). Verificar con tests, sin pantalla y con mediciones simuladas: la mediana y la dispersión, una ronda inválida que se repite, un banco roto que falla y un empeoramiento que se marca.
-- [x] 2.3 Añadir `bench/manifest.scm` y un objetivo del `Makefile` que compare el árbol actual con una referencia de git. Verificar en local que detecta la pérdida de la agrupación, con el intervalo por defecto puesto a `nil`, y que comparar un árbol consigo mismo no marca nada.
-- [x] 2.4 Añadir la búsqueda del commit con `git bisect run` (decisión 9), con un objetivo del `Makefile`, y la opción de `bench.py` para salir con error si hay regresión (decisión 7). Verificar con tests, en un repo temporal y con mediciones simuladas: encuentra el commit; ignora los que no tocan las fuentes; salta uno que no compila; usa el corte a la mitad; distingue culpable de sospechoso; y deja intactos el `HEAD` y los cambios de quien lo lanza. Verificar en local, con mediciones reales y una rama con la agrupación quitada en un commit intermedio, que señala ese commit.
-- [x] 2.5 Documentar en `README.md` cómo medir en local, cuánto tarda, cómo leer la tabla y cómo buscar una regresión. Verificar que los comandos documentados funcionan tal cual.
+- [x] 2.1 Add to `bench/` the fake program, the loading of the package from a given tree and the measurements of the scenarios (decision 2). Verify that each scenario gives CPU, reads and draws per second, and that no processes remain on finishing, also if it is interrupted.
+- [x] 2.2 Add the alternating comparison of two trees, with the discarding of invalid rounds (decisions 1 and 3). Verify with tests, without a screen and with simulated measurements: the median and the spread, an invalid round that is repeated, a broken benchmark that fails and a worsening that is flagged.
+- [x] 2.3 Add `bench/manifest.scm` and a `Makefile` target that compares the current tree with a git reference. Verify locally that it detects the loss of batching, with the default interval set to `nil`, and that comparing a tree with itself flags nothing.
+- [x] 2.4 Add the search for the commit with `git bisect run` (decision 9), with a `Makefile` target, and the `bench.py` option to exit with an error if there is a regression (decision 7). Verify with tests, in a temporary repo and with simulated measurements: it finds the commit; it ignores those that do not touch the sources; it skips one that does not compile; it uses the cutoff at half; it distinguishes culprit from suspect; and it leaves intact the `HEAD` and the changes of whoever launches it. Verify locally, with real measurements and a branch with batching removed in an intermediate commit, that it points at that commit.
+- [x] 2.5 Document in `README.md` how to measure locally, how long it takes, how to read the table and how to search for a regression. Verify that the documented commands work as written.
 
-## 3. Integración en CI
+## 3. CI integration
 
-- [x] 3.1 Añadir `.github/workflows/bench.yml` (decisión 7): cron semanal y ejecución manual con base opcional, caché de Emacs, comparación con la última base buena, benchmarks de eventos y búsqueda del commit si hay regresión. Verificar en una rama de prueba: publica la tabla; termina sin medir si no cambian las fuentes; una regresión provocada hace fallar el job y el resumen nombra el commit; y un banco roto se distingue de una regresión. Verificar que no corre en pull requests. La elección de la base a partir del historial se prueba aparte, porque el cron solo corre desde `main`.
-- [x] 3.2 Explicar en `README.md`, en "Integración continua", cuándo corre, qué hacer si falla, cómo fijar la primera base o aceptar un empeoramiento, y cómo lanzarlo a mano antes de un paso a producción.
-- [x] 3.3 Ejecutar `nice -n 20 make compile`, `lint` y `test` dentro de `guix shell --pure -m manifest.scm` y verificar que pasan y que `test (31.1)` no cambia.
+- [x] 3.1 Add `.github/workflows/bench.yml` (decision 7): weekly cron and manual run with optional base, Emacs cache, comparison with the last good base, event benchmarks and search for the commit if there is a regression. Verify on a test branch: it publishes the table; it ends without measuring if the sources do not change; a provoked regression makes the job fail and the summary names the commit; and a broken benchmark is told apart from a regression. Verify that it does not run on pull requests. The choice of the base from the history is tested separately, because the cron only runs from `main`.
+- [x] 3.2 Explain in `README.md`, under "Continuous integration", when it runs, what to do if it fails, how to set the first base or accept a worsening, and how to launch it by hand before a step to production.
+- [x] 3.3 Run `nice -n 20 make compile`, `lint` and `test` inside `guix shell --pure -m manifest.scm` and verify that they pass and that `test (31.1)` does not change.

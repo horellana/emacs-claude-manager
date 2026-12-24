@@ -1,5 +1,8 @@
 ;;; claude-manager-harness-test.el --- T2: the test environment guard  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Guard so that no test can touch the user's HOME or run the real `claude'.
 
 ;;; Code:

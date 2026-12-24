@@ -1,4 +1,4 @@
-;; Entorno de desarrollo y pruebas: guix shell --pure -m manifest.scm -- make test
+;; Development and test environment: guix shell --pure -m manifest.scm -- make test
 
 (use-modules (guix packages)
              (gnu packages emacs)

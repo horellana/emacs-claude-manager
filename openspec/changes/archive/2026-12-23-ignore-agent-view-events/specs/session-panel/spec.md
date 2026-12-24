@@ -2,26 +2,26 @@
 
 ## ADDED Requirements
 
-### Requirement: Los agentes de la vista de agentes no afectan a la fila
-Los eventos de un agente lanzado desde la vista de agentes de Claude Code, abierta en la terminal de una sesión, MUST NOT cambiar el estado, el título ni la conversación guardada de esa sesión, sea local o remota. La sesión SHALL seguir actualizando su fila cuando el usuario vuelve a ella. Si no se puede saber si un evento viene de uno de esos agentes, SHALL aplicarse.
+### Requirement: Agents from the agent view do not affect the row
+The events of an agent launched from the Claude Code agent view, opened in a session's terminal, MUST NOT change the state, the title or the saved conversation of that session, whether local or remote. The session SHALL keep updating its row when the user goes back to it. If it cannot be known whether an event comes from one of those agents, it SHALL be applied.
 
-#### Scenario: Lanzar un agente desde la vista
-- **GIVEN** una sesión viva cuyo usuario abrió la vista de agentes con `←`
-- **WHEN** el usuario lanza ahí un agente nuevo, y el agente trabaja y termina
-- **THEN** sus eventos no cambian el estado de la fila ni su conversación guardada
+#### Scenario: Launch an agent from the view
+- **GIVEN** a live session whose user opened the agent view with `←`
+- **WHEN** the user launches a new agent there, and the agent works and finishes
+- **THEN** its events do not change the state of the row or its saved conversation
 
-#### Scenario: Volver a la sesión tras lanzar un agente
-- **GIVEN** una sesión desde cuya vista de agentes se lanzó un agente
-- **WHEN** el usuario vuelve a la sesión, envía un mensaje y Claude Code termina de responder
-- **THEN** la fila pasa por TRABAJANDO y termina en TERMINÓ o ESPERA
-- **AND** la conversación guardada es la de la sesión y no la del agente
+#### Scenario: Go back to the session after launching an agent
+- **GIVEN** a session from whose agent view an agent was launched
+- **WHEN** the user goes back to the session, sends a message and Claude Code finishes responding
+- **THEN** the row goes through TRABAJANDO and ends in TERMINÓ or ESPERA
+- **AND** the saved conversation is that of the session and not that of the agent
 
-#### Scenario: Retomar tras lanzar un agente
-- **GIVEN** una sesión desde cuya vista de agentes se lanzó un agente y que después murió
-- **WHEN** el usuario la retoma
-- **THEN** se abre la conversación de la sesión y no la del agente
+#### Scenario: Resume after launching an agent
+- **GIVEN** a session from whose agent view an agent was launched and which later died
+- **WHEN** the user resumes it
+- **THEN** the conversation of the session opens and not that of the agent
 
-#### Scenario: Solo una de las señales indica un agente
-- **GIVEN** una sesión en segundo plano cuyos datos la señalan como agente en un campo pero no en el otro
-- **WHEN** Claude Code emite un evento
-- **THEN** el evento llega al panel
+#### Scenario: Only one of the signals indicates an agent
+- **GIVEN** a background session whose data marks it as an agent in one field but not in the other
+- **WHEN** Claude Code emits an event
+- **THEN** the event reaches the panel

@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-test.el --- Unit tests of claude-manager-remote.el  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T32-T37 (parse), T39 (quote), T40 (preflight output parser), T61 (password
 ;; handoff), T62 and T64 (remote settings JSON).  The integration cases of the
 ;; same module are in claude-manager-remote-preflight-test.el.
@@ -41,7 +44,7 @@
 ;;                   nil; only looked for when RESUME is non-nil.
 ;;     Otherwise the error names the host (and the missing program, the
 ;;     directory...).  Auth none gives exactly
-;;     "Claude Code no tiene la sesión iniciada en HOST".  Side effects on the
+;;     "Claude Code is not logged in on HOST".  Side effects on the
 ;;     remote: ~/.cache/claude-manager created 0700 (or chmod 0700), and
 ;;     `<ID>-*.sock' removed when no live process belongs to ID.
 ;;
@@ -133,6 +136,54 @@
     (ignore-errors (claude-manager-remote--parse "/sudo::/x"))
     (should (equal (process-list) procs))
     (should (null (tramp-list-connections)))))
+
+;;; Exact English wording of the refusals
+
+(ert-deftest claude-manager-remote-refused-paths-and-endpoints-say-why-in-english ()
+  "Multi-hop paths, other methods and unsafe host, user or port."
+  (dolist (case `((,(lambda () (claude-manager-remote--parse "/ssh:a|ssh:b:/x"))
+                   "Multi-hop paths are not supported: /ssh:a|ssh:b:/x")
+                  (,(lambda () (claude-manager-remote--parse "/scp:mac:/x"))
+                   "Unsupported remote method: scp (only ssh)")
+                  (,(lambda () (claude-manager-remote--check-endpoint nil "-bad" nil))
+                   "Invalid value for host: \"-bad\"")
+                  (,(lambda () (claude-manager-remote--check-endpoint "-x" "mac" nil))
+                   "Invalid value for user: \"-x\"")
+                  (,(lambda () (claude-manager-remote--check-endpoint nil "mac" "2x"))
+                   "Invalid value for port: \"2x\"")))
+    (pcase-let ((`(,thunk ,expected) case))
+      (ert-info (expected)
+        (should (equal expected
+                       (claude-manager-remote-test--user-error
+                        (funcall thunk))))))))
+
+(defconst claude-manager-remote-test--valid-preflight
+  '(("os" . "Linux") ("claude" . "/bin/claude") ("jq" . "/bin/jq")
+    ("timeout" . "/bin/timeout") ("nc" . "/bin/nc") ("ncunix" . "1")
+    ("dir" . "/h") ("home" . "/h") ("sockdir" . "ok") ("auth" . "ok"))
+  "A parsed preflight that is accepted.")
+
+(ert-deftest claude-manager-remote-preflight-refuses-a-bad-answer-of-the-host-in-english ()
+  "One key of a valid preflight is changed per row; nil removes it."
+  (should (equal "Linux"
+                 (plist-get (claude-manager-remote--preflight-plist
+                             "h" "/h" claude-manager-remote-test--valid-preflight
+                             nil "c1")
+                            :os)))
+  (dolist (case '(("os" nil "Invalid response from h")
+                  ("auth" "maybe" "Invalid response from h")
+                  ("sockdir" "bad"
+                   "The socket directory ~/.cache/claude-manager of h is not usable (does it belong to another user?)")))
+    (pcase-let ((`(,key ,value ,expected) case))
+      (ert-info ((format "%s=%s" key value))
+        (let ((alist (cl-remove key claude-manager-remote-test--valid-preflight
+                                :key #'car :test #'equal)))
+          (when value
+            (push (cons key value) alist))
+          (should (equal expected
+                         (claude-manager-remote-test--user-error
+                          (claude-manager-remote--preflight-plist
+                           "h" "/h" alist nil "c1")))))))))
 
 ;;; Quoting (3.2)
 
@@ -461,7 +512,10 @@ VAR must be bound by the caller; it is set to the messages, oldest first."
         (claude-manager-remote-test--with-messages msgs
           (setq result (claude-manager-remote-test--bg-id json)))
         (should-not result)
-        (should msgs)))))
+        (should msgs)
+        (when (equal raw "\"a;b\"")
+          (should (equal '("claude-manager: invalid background session id: \"a;b\"")
+                         msgs)))))))
 
 (ert-deftest claude-manager-remote-background-id-accepts-ids-of-up-to-64-safe-characters ()
   (dolist (id (list (make-string 64 ?a) "a" "7" "A_b-c" "ab_" "a-"

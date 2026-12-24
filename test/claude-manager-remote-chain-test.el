@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-chain-test.el --- The preflight follows continued conversations  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Tasks 6.3 and 6.4 of resume-background-session.
 ;;
 ;; T610-T632, the table of claude-manager-chain-test-helper.el, run the text of

@@ -2,21 +2,21 @@
 
 ## ADDED Requirements
 
-### Requirement: Posición del cursor con solo la fila
-Cuando Claude Code mueve el cursor indicando solo la fila, la terminal de la sesión SHALL llevarlo a la primera columna de esa fila, en sesiones locales y remotas y sin importar cómo llegue dividida la salida. El sistema MUST NOT cambiar el comportamiento de las terminales eat que no son sesiones de claude-manager.
+### Requirement: Cursor position with only the row
+When Claude Code moves the cursor giving only the row, the session terminal SHALL take it to the first column of that row, in local and remote sessions and regardless of how the output arrives split. The system MUST NOT change the behavior of eat terminals that are not claude-manager sessions.
 
-#### Scenario: Programa que mueve el cursor indicando solo la fila
-- **GIVEN** una sesión viva cuya terminal tiene al menos 50 filas
-- **WHEN** Claude Code mueve el cursor a la fila 50 sin indicar la columna y escribe un texto
-- **THEN** el texto aparece en la fila 50, desde la primera columna
-- **AND** las demás filas no cambian
+#### Scenario: Program that moves the cursor giving only the row
+- **GIVEN** a live session whose terminal has at least 50 rows
+- **WHEN** Claude Code moves the cursor to row 50 without giving the column and writes a text
+- **THEN** the text appears in row 50, from the first column
+- **AND** the other rows do not change
 
-#### Scenario: Secuencia dividida entre dos lecturas
-- **GIVEN** una sesión viva
-- **WHEN** la orden de mover el cursor llega a Emacs partida en dos trozos
-- **THEN** el texto aparece en la misma posición que si hubiera llegado entera
+#### Scenario: Sequence split between two reads
+- **GIVEN** a live session
+- **WHEN** the command to move the cursor reaches Emacs split into two chunks
+- **THEN** the text appears in the same position as if it had arrived whole
 
-#### Scenario: Otras terminales del usuario
-- **GIVEN** una terminal eat abierta por el usuario fuera de claude-manager
-- **WHEN** hay sesiones de claude-manager vivas
-- **THEN** esa terminal procesa su salida igual que sin claude-manager
+#### Scenario: Other terminals of the user
+- **GIVEN** an eat terminal opened by the user outside claude-manager
+- **WHEN** there are live claude-manager sessions
+- **THEN** that terminal processes its output the same as without claude-manager

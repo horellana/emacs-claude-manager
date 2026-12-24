@@ -1,5 +1,8 @@
 ;;; claude-manager-channel.el --- Private event channel  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; The channel is a Unix socket server inside Emacs (design D1, D4, D5).  Hook

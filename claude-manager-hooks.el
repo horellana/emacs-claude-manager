@@ -1,5 +1,8 @@
 ;;; claude-manager-hooks.el --- Per-session hook settings for claude  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Builds the JSON passed to `claude --settings': one command hook per event
@@ -31,11 +34,11 @@ It applies to local and remote sessions, and takes effect when a session is
 created or resumed.  nil sets nothing and leaves whatever you configured in
 Claude Code.  Any other value that is not a positive integer is treated as
 nil."
-  :type '(choice (restricted-sexp :tag "Líneas por muesca"
+  :type '(choice (restricted-sexp :tag "Lines per notch"
                                   :match-alternatives
                                   ((lambda (v) (and (integerp v) (> v 0))))
                                   :value 3)
-                 (const :tag "No fijar ninguna" nil))
+                 (const :tag "Do not set any" nil))
   :group 'claude-manager)
 
 (defvar claude-manager-hooks--nc-cache nil

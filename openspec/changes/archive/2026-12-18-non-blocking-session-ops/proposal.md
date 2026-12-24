@@ -2,33 +2,33 @@
 
 ## Why
 
-Crear, retomar y terminar sesiones congela Emacs mientras espera a ssh o a `claude`: hasta ~60-70 s al retomar una sesión remota (preflight, espera del periodo de gracia, verificación del llavero, parada en segundo plano y del huérfano) y ~20 s al retomar una local (`claude agents`, `claude stop` y su espera). Mientras tanto el usuario no puede editar, y `C-g` es la única salida. El paquete ya exige no bloquear al recibir eventos; las acciones del usuario siguen bloqueando.
+Creating, resuming and killing sessions freezes Emacs while it waits for ssh or `claude`: up to ~60-70 s when resuming a remote session (preflight, waiting for the grace period, keychain verification, stopping the background session and the orphan) and ~20 s when resuming a local one (`claude agents`, `claude stop` and its wait). Meanwhile the user cannot edit, and `C-g` is the only way out. The package already requires not blocking when receiving events; the user's actions still block.
 
 ## What Changes
 
-- Crear, retomar y terminar sesiones pasan a ser **operaciones asíncronas**: el comando vuelve al instante y el trabajo (ssh, `claude agents`, `claude stop`, esperas) continúa con procesos y timers.
-- La fila muestra la operación en curso (INICIANDO, RETOMANDO, DETENIENDO) sin cambiar el estado de la sesión. Al crear aparece una fila provisional que no se guarda en el registro hasta lanzar Claude Code.
-- Cuando la operación necesita una decisión del usuario a mitad de camino (detener una sesión en segundo plano, terminar un proceso huérfano, la contraseña del llavero), **se pausa** en CONFIRMAR: la fila sube con NECESITA-PERMISO y el usuario responde con `R` sobre la fila, que abre la pregunta en el minibuffer, o cancela con `k`. Ninguna pregunta aparece sola desde un callback. La pausa caduca.
-- Una sola operación por sesión: una segunda petición sobre la misma sesión se rechaza con un mensaje. `k` sobre una fila con una operación en curso la cancela y mata sus procesos.
-- Los errores que hoy son `user-error` a mitad de la operación (host que no responde, llavero, "no se pudo detener…") se informan con el **mismo texto** en el área de eco y en la fila. Los errores de validación previos (sesión desconocida, no está muerta, directorio inexistente) siguen siendo `user-error` inmediatos.
-- **BREAKING (API Lisp)**: `claude-manager-create`, `claude-manager-resume` y `claude-manager-kill` vuelven al instante y aceptan un CALLBACK opcional que recibe el resultado. Ya no devuelven la sesión lista ni señalan los errores tardíos.
-- Se eliminan las llamadas síncronas internas: `claude-manager-remote--run`, `claude-manager-core--run-claude` y los bucles con `sleep-for`.
-- Depende de `speed-up-ci-tests` (planificador inyectable de timers y tiempos en `defvar`), que se fusiona antes.
+- Creating, resuming and killing sessions become **asynchronous operations**: the command returns instantly and the work (ssh, `claude agents`, `claude stop`, waits) continues with processes and timers.
+- The row shows the operation in progress (INICIANDO (starting), RETOMANDO (resuming), DETENIENDO (stopping)) without changing the state of the session. When creating, a provisional row appears that is not saved in the registry until Claude Code is launched.
+- When the operation needs a decision from the user midway (stopping a background session, killing an orphan process, the keychain password), **it pauses** in CONFIRMAR (confirm): the row moves up with NECESITA-PERMISO and the user answers with `R` on the row, which opens the question in the minibuffer, or cancels with `k`. No question appears on its own from a callback. The pause expires.
+- One operation per session: a second request on the same session is rejected with a message. `k` on a row with an operation in progress cancels it and kills its processes.
+- Errors that today are a `user-error` midway through the operation (host not responding, keychain, "no se pudo detener…" (could not stop…)) are reported with the **same text** in the echo area and in the row. Prior validation errors (unknown session, not dead, nonexistent directory) are still an immediate `user-error`.
+- **BREAKING (Lisp API)**: `claude-manager-create`, `claude-manager-resume` and `claude-manager-kill` return instantly and accept an optional CALLBACK that receives the result. They no longer return the session ready, nor signal late errors.
+- The internal synchronous calls are removed: `claude-manager-remote--run`, `claude-manager-core--run-claude` and the loops with `sleep-for`.
+- Depends on `speed-up-ci-tests` (injectable timer scheduler and timings in `defvar`), which is merged first.
 
 ## Capabilities
 
 ### New Capabilities
 
-Ninguna.
+None.
 
 ### Modified Capabilities
 
-- `session-panel`: "Emacs no se bloquea" se amplía a las acciones del usuario. Se añaden la operación visible en la fila, la confirmación pausada, una operación por sesión con cancelación y el informe de errores tardíos. "Orden por atención" ordena las filas en CONFIRMAR con NECESITA-PERMISO.
-- `remote-sessions`: "Emacs no se bloquea con sesiones remotas" pasa a cubrir también crear, retomar, terminar y el desbloqueo del llavero.
+- `session-panel`: "Emacs does not block" is extended to the user's actions. The operation visible in the row, the paused confirmation, one operation per session with cancellation and the reporting of late errors are added. "Order by attention" sorts rows in CONFIRMAR with NECESITA-PERMISO.
+- `remote-sessions`: "Emacs does not block with remote sessions" now also covers creating, resuming, killing and unlocking the keychain.
 
 ## Impact
 
-- Código: `claude-manager-core.el` (crear, retomar, matar, llavero, paradas), `claude-manager-remote.el` (preflight y verificación de contraseña asíncronos, se elimina `--run`), `claude-manager-commands.el` (`R` y `k` sobre filas con operación), `claude-manager-panel.el` (indicador de operación y orden), `claude-manager-model.el` (operación transitoria por sesión).
-- Tests: las ~182 llamadas a `claude-manager-create` y `claude-manager-resume` en 5 archivos de test pasan a esperar el CALLBACK con la cola de timers falsa. Los tests de deadline de `--stop-local-background` y `--await-remote-end` se reescriben.
-- Docs: README (comportamiento de `R`, `k` y estados transitorios).
-- Sin dependencias nuevas. Sin cambios en el formato del registro.
+- Code: `claude-manager-core.el` (create, resume, kill, keychain, stops), `claude-manager-remote.el` (asynchronous preflight and password verification, `--run` is removed), `claude-manager-commands.el` (`R` and `k` on rows with an operation), `claude-manager-panel.el` (operation indicator and order), `claude-manager-model.el` (transient operation per session).
+- Tests: the ~182 calls to `claude-manager-create` and `claude-manager-resume` in 5 test files now wait for the CALLBACK with the fake timer queue. The deadline tests for `--stop-local-background` and `--await-remote-end` are rewritten.
+- Docs: README (behavior of `R`, `k` and transient states).
+- No new dependencies. No changes to the registry format.

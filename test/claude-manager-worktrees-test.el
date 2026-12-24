@@ -1,5 +1,8 @@
 ;;; claude-manager-worktrees-test.el --- Tests for the WT column logic  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T177-T181, T219, T220 (parsers), T185-T197, T221-T225 (cache, resolution
 ;; and scheduler), T203-T205 (failures) and T209-T211 (format) of the change
 ;; add-worktrees-column.  The runner is a fake (test/claude-manager-worktrees-

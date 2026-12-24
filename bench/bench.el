@@ -1,5 +1,8 @@
 ;;; bench.el --- The Emacs side of the benchmarks  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; bench.py starts `emacs -Q' with this file and the package of the tree in
@@ -77,7 +80,7 @@ terminal if VISIBLE, none otherwise."
   (with-current-buffer buffer
     (save-excursion
       (goto-char (point-max))
-      (if (re-search-backward "(fotograma \\([0-9]+\\))" nil t)
+      (if (re-search-backward "(frame \\([0-9]+\\))" nil t)
           (string-to-number (match-string 1))
         -1))))
 

@@ -1,5 +1,8 @@
 ;;; claude-manager-remote.el --- Claude sessions on hosts reached over ssh  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Everything specific to remote (ssh) sessions that is not the launch itself:
@@ -52,7 +55,7 @@ The remote host does not have the terminfo entry of the local terminal."
 (defun claude-manager-remote--check-word (what value regexp)
   "Signal a `user-error' unless string VALUE (a WHAT) matches REGEXP."
   (unless (and (stringp value) (string-match-p regexp value))
-    (user-error "Valor no válido para %s: %S" what value)))
+    (user-error "Invalid value for %s: %S" what value)))
 
 (defun claude-manager-remote--parse (path)
   "Return nil when PATH is local, else its parts as a plist.
@@ -63,9 +66,9 @@ other than ssh and for multi-hop paths.  Nothing is started or connected."
            (method (tramp-file-name-method vec))
            (hop (tramp-file-name-hop vec)))
       (when hop
-        (user-error "No se admiten rutas con varios saltos: %s" path))
+        (user-error "Multi-hop paths are not supported: %s" path))
       (unless (equal method "ssh")
-        (user-error "Método remoto no admitido: %s (solo ssh)" method))
+        (user-error "Unsupported remote method: %s (only ssh)" method))
       (let ((user (tramp-file-name-user vec))
             (host (tramp-file-name-host vec))
             (port (tramp-file-name-port vec)))
@@ -81,10 +84,10 @@ other than ssh and for multi-hop paths.  Nothing is started or connected."
   (claude-manager-remote--check-word "host" host
                                      "\\`[A-Za-z0-9][A-Za-z0-9._:%-]*\\'")
   (when user
-    (claude-manager-remote--check-word "usuario" user
+    (claude-manager-remote--check-word "user" user
                                        "\\`[A-Za-z0-9_][A-Za-z0-9._-]*\\'"))
   (when port
-    (claude-manager-remote--check-word "puerto" (format "%s" port)
+    (claude-manager-remote--check-word "port" (format "%s" port)
                                        "\\`[0-9]+\\'")))
 
 (defun claude-manager-remote--quote (string)
@@ -209,7 +212,7 @@ dropped; anything unreadable gives nil without signaling."
                        (string-match-p claude-manager-remote--background-id-regexp
                                        id))
                   (throw 'found id)
-                (message "claude-manager: id de segundo plano no válido: %S" id)
+                (message "claude-manager: invalid background session id: %S" id)
                 (throw 'found nil)))))))))
 
 (defun claude-manager-remote--background-in-chain (json chain)
@@ -378,9 +381,9 @@ signals a `user-error' before anything is started."
                   (progn
                     (cond
                      ((null exit)
-                      (user-error "%s no respondió en %d s" host timeout))
+                      (user-error "%s did not respond within %d s" host timeout))
                      ((/= exit 0)
-                      (user-error "No se pudo ejecutar ssh en %s: %s" host
+                      (user-error "Could not run ssh on %s: %s" host
                                   (string-trim stderr))))
                     (list (claude-manager-remote--preflight-plist
                            host dir (claude-manager-remote--parse-output stdout)
@@ -425,21 +428,21 @@ background session `:background' and `:background-claude-id' report."
                           (claude-manager-remote--background-in-chain
                            (funcall get "agents") (plist-get chain :chain)))))
     (unless (and os (string-match-p "\\`[A-Za-z0-9._-]+\\'" os) home)
-      (user-error "Respuesta no válida de %s" host))
+      (user-error "Invalid response from %s" host))
     (when missing
-      (user-error "Faltan programas en %s: %s" host
+      (user-error "Missing programs on %s: %s" host
                   (string-join missing ", ")))
     (unless (equal (funcall get "ncunix") "1")
-      (user-error "El nc de %s no admite sockets Unix (-U)" host))
+      (user-error "The nc of %s does not support Unix sockets (-U)" host))
     (unless real
-      (user-error "El directorio %s no existe en %s" dir host))
+      (user-error "Directory %s does not exist on %s" dir host))
     (unless (equal (funcall get "sockdir") "ok")
-      (user-error "El directorio de sockets ~/.cache/claude-manager de %s no es utilizable (¿es de otro usuario?)"
+      (user-error "The socket directory ~/.cache/claude-manager of %s is not usable (does it belong to another user?)"
                   host))
     (when (equal auth "none")
-      (user-error "Claude Code no tiene la sesión iniciada en %s" host))
+      (user-error "Claude Code is not logged in on %s" host))
     (unless (member auth '("ok" "locked"))
-      (user-error "Respuesta no válida de %s" host))
+      (user-error "Invalid response from %s" host))
     (list :os os
           :claude (funcall get "claude") :jq (funcall get "jq")
           :timeout (funcall get "timeout")

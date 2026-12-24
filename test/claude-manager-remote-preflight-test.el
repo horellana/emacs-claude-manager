@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-preflight-test.el --- Integration tests of claude-manager-remote.el  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T38 (quote round trip), T41-T60 (preflight and password verification),
 ;; T13-T20 of resume-background-session (:background of the preflight),
 ;; T63 (remote hook command), T65-T70 (asynchronous title read), all against
@@ -345,7 +348,7 @@ Return the plist it gives; signal a `user-error' with its text if it fails."
   (claude-manager-remote-test-with
     :env (list claude-manager-remote-preflight-test--no-auth)
     (should (equal (claude-manager-remote-preflight-test--error)
-                   "Claude Code no tiene la sesión iniciada en testhost"))))
+                   "Claude Code is not logged in on testhost"))))
 
 (ert-deftest claude-manager-remote-preflight-decides-auth-by-logged-in-not-by-exit-code ()
   :tags '(:integration)
@@ -357,7 +360,7 @@ Return the plist it gives; signal a `user-error' with its text if it fails."
     :env (list claude-manager-remote-preflight-test--no-auth
                "SSH_STUB_AUTH_EXIT=0")
     (should (equal (claude-manager-remote-preflight-test--error)
-                   "Claude Code no tiene la sesión iniciada en testhost"))))
+                   "Claude Code is not logged in on testhost"))))
 
 (ert-deftest claude-manager-remote-preflight-unlocks-the-open-keychain-on-darwin-before-checking-auth ()
   :tags '(:integration)
@@ -1055,7 +1058,7 @@ Either may be nil.  The body is attachment lines, generated here."
         (should (null calls))
         (should (process-live-p proc))
         (claude-manager-test-advance-clock 0.2)
-        (should (equal '((nil "testhost no respondió en 3 s")) calls))
+        (should (equal '((nil "testhost did not respond within 3 s")) calls))
         (should (claude-manager-test-wait-until
                  (lambda () (not (claude-manager-remote-test-process-alive-p pid)))
                  2))

@@ -1,5 +1,8 @@
 ;;; claude-manager-registry.el --- Persistent session registry  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Saves and loads the persistent fields of the sessions in a versioned .eld

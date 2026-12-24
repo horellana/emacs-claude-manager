@@ -1,5 +1,8 @@
 ;;; claude-manager-bg-ids-test.el --- Per-process background session ids  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; speed-up-ci-tests, D5: the conversation id and short id that the code looks
 ;; up in the process table (`pgrep -f') must differ between test processes
 ;; running in parallel.

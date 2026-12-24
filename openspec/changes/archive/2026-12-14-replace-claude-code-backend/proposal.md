@@ -2,31 +2,31 @@
 
 ## Why
 
-Las sesiones corren en una terminal eat que se crea a través de claude-code.el. claude-code.el trae activa `claude-code-optimize-window-resize`: cuando cambia solo el alto de la ventana, eat redimensiona su terminal pero el proceso no se entera. En una sesión remota en `mac` se midió que eat dibuja 57 filas mientras `claude` cree tener 60. Por eso la línea de estado bajo el input no se ve y el input salta en cada redibujado.
+Sessions run in an eat terminal that is created through claude-code.el. claude-code.el has `claude-code-optimize-window-resize` enabled: when only the height of the window changes, eat resizes its terminal but the process does not find out. In a remote session on `mac` it was measured that eat draws 57 rows while `claude` believes it has 60. That is why the status line below the input is not visible and the input jumps on every redraw.
 
-Además, el backend depende de funciones internas de claude-code.el (`claude-code--start`, `claude-code--kill-buffer`, `claude-code--prompt-for-instance-name`) y de un commit fijado de ese paquete. En la exploración, eat sin claude-code.el mantuvo sincronizados el tamaño de la terminal y el del proceso, en local y a través de `ssh -tt`.
+In addition, the backend depends on claude-code.el internal functions (`claude-code--start`, `claude-code--kill-buffer`, `claude-code--prompt-for-instance-name`) and on a pinned commit of that package. In the exploration, eat without claude-code.el kept the terminal size and the process size in sync, locally and through `ssh -tt`.
 
 ## What Changes
 
-- Nuevo backend de terminal propio sobre la API pública de eat (`eat-make`, `eat-kill-process`, `eat-term-size`), que implementa el contrato `claude-manager-host-*` actual y pasa su test de contrato.
-- El backend nuevo pasa a ser el predeterminado. Se elimina `claude-manager-host-claude-code.el` y sus tests. **BREAKING**: claude-manager deja de depender de claude-code.el. Sus comandos (enviar región, su menú, sus atajos) y su cara `claude-code-repl-face` ya no aplican en los buffers de las sesiones.
-- La terminal de cada sesión tiene siempre el tamaño de la ventana que la muestra, también al cambiar solo el alto, en sesiones locales y remotas.
-- En el buffer de una sesión, `S-RET` inserta un salto de línea en el input de Claude y `C-g` le envía Esc.
-- El buffer de una sesión se nombra `*claude-manager:<host>:<directorio>*` (sin host si es local), en vez de `*claude:~/:<id>*`. El prefijo deja de ser `*claude:` porque claude-code.el trata como suyo cualquier buffer con ese prefijo.
-- Historial de la terminal sin límite y `TERM=xterm-256color` en las sesiones locales, como hasta ahora.
-- Se quita la dependencia fijada de claude-code.el de `manifest.scm` y de la documentación.
+- New own terminal backend on eat's public API (`eat-make`, `eat-kill-process`, `eat-term-size`), which implements the current `claude-manager-host-*` contract and passes its contract test.
+- The new backend becomes the default. `claude-manager-host-claude-code.el` and its tests are removed. **BREAKING**: claude-manager stops depending on claude-code.el. Its commands (send region, its menu, its shortcuts) and its face `claude-code-repl-face` no longer apply in session buffers.
+- Each session's terminal always has the size of the window that shows it, also when only the height changes, in local and remote sessions.
+- In a session buffer, `S-RET` inserts a newline in Claude's input and `C-g` sends it Esc.
+- A session's buffer is named `*claude-manager:<host>:<directory>*` (without host if local), instead of `*claude:~/:<id>*`. The prefix is no longer `*claude:` because claude-code.el treats any buffer with that prefix as its own.
+- Unlimited terminal history and `TERM=xterm-256color` in local sessions, as until now.
+- The pinned claude-code.el dependency is removed from `manifest.scm` and from the documentation.
 
 ## Capabilities
 
 ### New Capabilities
-- `session-terminal`: la terminal donde corre cada sesión dentro de Emacs: su tamaño respecto a la ventana, las teclas propias y el nombre de su buffer.
+- `session-terminal`: the terminal where each session runs inside Emacs: its size relative to the window, its own keys and the name of its buffer.
 
 ### Modified Capabilities
 
 ## Impact
 
-- Código: nuevo `claude-manager-host-eat.el`; se elimina `claude-manager-host-claude-code.el`. `claude-manager.el` y la elección del backend predeterminado cambian. `core` cambia en cómo construye el backend: le pasa la etiqueta del buffer y su respaldo es el backend de eat (D4). `remote`, `panel` y el registro no cambian, y el contrato `host-*` se mantiene.
-- Tests: el backend nuevo pasa `claude-manager-host-contract-define`; se eliminan los tests del backend de claude-code.el; los tests de pipeline y de sesiones remotas que usan el backend real pasan a usar el nuevo.
-- Dependencias: `manifest.scm` deja de incluir `emacs-claude-code-pinned`; `eat` pasa a ser dependencia directa. El paquete Guix del usuario debe quitar `emacs-claude-code-pinned`.
-- Registro: sin cambios de formato. Las sesiones muertas se retoman con el backend nuevo; las vivas al actualizar siguen con el código anterior hasta reiniciar Emacs.
-- Documentación: README (requisitos, instalación, limitaciones conocidas).
+- Code: new `claude-manager-host-eat.el`; `claude-manager-host-claude-code.el` is removed. `claude-manager.el` and the choice of default backend change. `core` changes in how it builds the backend: it passes it the buffer label and its fallback is the eat backend (D4). `remote`, `panel` and the registry do not change, and the `host-*` contract stays.
+- Tests: the new backend passes `claude-manager-host-contract-define`; the tests of the claude-code.el backend are removed; the pipeline and remote session tests that use the real backend switch to the new one.
+- Dependencies: `manifest.scm` no longer includes `emacs-claude-code-pinned`; `eat` becomes a direct dependency. The user's Guix package must remove `emacs-claude-code-pinned`.
+- Registry: no format changes. Dead sessions are resumed with the new backend; those alive at upgrade time keep the previous code until Emacs is restarted.
+- Documentation: README (requirements, installation, known limitations).

@@ -2,101 +2,101 @@
 
 ## ADDED Requirements
 
-### Requirement: Retomar una sesión que sigue en segundo plano
-Si la conversación de una sesión local MUERTA está en una sesión en segundo plano de Claude Code en esta máquina, el sistema MUST NOT lanzar Claude Code sobre ella sin antes detenerla. Según la opción `claude-manager-resume-stop-running`, SHALL ofrecer detenerla (`ask`), detenerla sin preguntar (`t`) o no detenerla (`nil`).
+### Requirement: Resume a session that is still in the background
+If the conversation of a local MUERTA session is in a Claude Code background session on this machine, the system MUST NOT launch Claude Code on it without first stopping it. According to the option `claude-manager-resume-stop-running`, it SHALL offer to stop it (`ask`), stop it without asking (`t`) or not stop it (`nil`).
 
-#### Scenario: La conversación está en segundo plano
-- **GIVEN** una sesión local MUERTA cuya conversación está en una sesión en segundo plano de Claude Code con id corto `51fa75a2`
-- **WHEN** el usuario la retoma desde el panel
-- **THEN** el sistema pregunta si detener la sesión en segundo plano `51fa75a2` para retomarla aquí
+#### Scenario: The conversation is in the background
+- **GIVEN** a local MUERTA session whose conversation is in a Claude Code background session with short id `51fa75a2`
+- **WHEN** the user resumes it from the panel
+- **THEN** the system asks whether to stop the background session `51fa75a2` in order to resume it here
 
-#### Scenario: El usuario rechaza detenerla
-- **GIVEN** una sesión local MUERTA cuya conversación está en una sesión en segundo plano con id corto `51fa75a2`
-- **WHEN** el usuario la retoma y responde que no
-- **THEN** el sistema muestra un mensaje que dice que la conversación sigue en segundo plano y que se abre con `claude attach 51fa75a2`
-- **AND** no se lanza Claude Code, la sesión en segundo plano sigue en marcha y la sesión sigue MUERTA
+#### Scenario: The user declines to stop it
+- **GIVEN** a local MUERTA session whose conversation is in a background session with short id `51fa75a2`
+- **WHEN** the user resumes it and answers no
+- **THEN** the system shows a message saying that the conversation is still in the background and that it is opened with `claude attach 51fa75a2`
+- **AND** Claude Code is not launched, the background session keeps running and the session is still MUERTA
 
-#### Scenario: El usuario acepta detenerla
-- **GIVEN** una sesión local MUERTA cuya conversación está en una sesión en segundo plano
-- **WHEN** el usuario la retoma y responde que sí
-- **THEN** la sesión en segundo plano se detiene antes de lanzar Claude Code
-- **AND** se abre una terminal con la misma conversación, la fila conserva su nombre y sus tags y pasa a ESPERA
+#### Scenario: The user agrees to stop it
+- **GIVEN** a local MUERTA session whose conversation is in a background session
+- **WHEN** the user resumes it and answers yes
+- **THEN** the background session stops before Claude Code is launched
+- **AND** a terminal opens with the same conversation, the row keeps its name and tags and moves to ESPERA
 
-#### Scenario: Detenerla sin preguntar
-- **GIVEN** la opción `claude-manager-resume-stop-running` vale `t` y una sesión local MUERTA cuya conversación está en una sesión en segundo plano
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada, la sesión en segundo plano se detiene y después se abre una terminal con la misma conversación
+#### Scenario: Stop it without asking
+- **GIVEN** the option `claude-manager-resume-stop-running` is `t` and a local MUERTA session whose conversation is in a background session
+- **WHEN** the user resumes it
+- **THEN** nothing is asked, the background session stops and then a terminal opens with the same conversation
 
-#### Scenario: No detenerla nunca
-- **GIVEN** la opción `claude-manager-resume-stop-running` vale `nil` y una sesión local MUERTA cuya conversación está en una sesión en segundo plano con id corto `51fa75a2`
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y el sistema muestra el mensaje que dice que la conversación sigue en segundo plano y que se abre con `claude attach 51fa75a2`
-- **AND** no se lanza Claude Code, la sesión en segundo plano sigue en marcha y la sesión sigue MUERTA
+#### Scenario: Never stop it
+- **GIVEN** the option `claude-manager-resume-stop-running` is `nil` and a local MUERTA session whose conversation is in a background session with short id `51fa75a2`
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and the system shows the message saying that the conversation is still in the background and that it is opened with `claude attach 51fa75a2`
+- **AND** Claude Code is not launched, the background session keeps running and the session is still MUERTA
 
-#### Scenario: No se detiene a tiempo
-- **GIVEN** una sesión local MUERTA cuya conversación está en una sesión en segundo plano que no se detiene en 10 segundos
-- **WHEN** el usuario la retoma y acepta detenerla
-- **THEN** el sistema muestra un mensaje que dice que no pudo detenerla
-- **AND** no se lanza Claude Code y la sesión sigue MUERTA
+#### Scenario: It does not stop in time
+- **GIVEN** a local MUERTA session whose conversation is in a background session that does not stop within 10 seconds
+- **WHEN** the user resumes it and agrees to stop it
+- **THEN** the system shows a message saying that it could not stop it
+- **AND** Claude Code is not launched and the session is still MUERTA
 
-#### Scenario: Sin sesión en segundo plano de esa conversación
-- **GIVEN** una sesión local MUERTA y ninguna sesión en segundo plano de su conversación, o un `claude` que no informa de ellas
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y la sesión se retoma como siempre
+#### Scenario: No background session of that conversation
+- **GIVEN** a local MUERTA session and no background session of its conversation, or a `claude` that does not report them
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and the session is resumed as always
 
-### Requirement: Retomar la continuación de una conversación local
-Si Claude Code continuó la conversación de una sesión local MUERTA en otra conversación, como hace `/background`, el sistema SHALL tratar esa continuación como la conversación de la sesión: comprueba si sigue en segundo plano y es la que se retoma. Si la continuación no tiene ningún turno, SHALL retomarse la conversación anterior.
+### Requirement: Resume the continuation of a local conversation
+If Claude Code continued the conversation of a local MUERTA session in another conversation, as `/background` does, the system SHALL treat that continuation as the session's conversation: it checks whether it is still in the background, and it is the one that is resumed. If the continuation has no turns, the previous conversation SHALL be resumed.
 
-#### Scenario: La continuación sigue en segundo plano
-- **GIVEN** una sesión local que el usuario pasó a segundo plano con `/background`, cuya continuación sigue en marcha con id corto `e39f6161`
-- **WHEN** el usuario la retoma
-- **THEN** el sistema pregunta si detener la sesión en segundo plano `e39f6161` para retomarla aquí
+#### Scenario: The continuation is still in the background
+- **GIVEN** a local session that the user moved to the background with `/background`, whose continuation is still running with short id `e39f6161`
+- **WHEN** the user resumes it
+- **THEN** the system asks whether to stop the background session `e39f6161` in order to resume it here
 
-#### Scenario: Retomar con lo hecho en segundo plano
-- **GIVEN** una sesión local pasada a segundo plano con `/background`, en cuya continuación hubo al menos un turno
-- **WHEN** el usuario la retoma y acepta detener la sesión en segundo plano
-- **THEN** se abre una terminal con la conversación entera, incluido lo hecho en segundo plano
-- **AND** la fila conserva su nombre y sus tags, y las siguientes veces que se retome parte de esa conversación
+#### Scenario: Resume with what was done in the background
+- **GIVEN** a local session moved to the background with `/background`, whose continuation had at least one turn
+- **WHEN** the user resumes it and agrees to stop the background session
+- **THEN** a terminal opens with the whole conversation, including what was done in the background
+- **AND** the row keeps its name and tags, and later resumes start from that conversation
 
-#### Scenario: La continuación ya terminó
-- **GIVEN** una sesión local MUERTA cuya continuación tiene turnos y ya no está en segundo plano
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y se abre una terminal con la continuación
+#### Scenario: The continuation already ended
+- **GIVEN** a local MUERTA session whose continuation has turns and is no longer in the background
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and a terminal opens with the continuation
 
-#### Scenario: La continuación no tiene turnos
-- **GIVEN** una sesión local pasada a segundo plano con `/background`, sin ningún turno en la continuación
-- **WHEN** el usuario la retoma y acepta detener la sesión en segundo plano
-- **THEN** la sesión en segundo plano se detiene y se abre una terminal con la conversación anterior
+#### Scenario: The continuation has no turns
+- **GIVEN** a local session moved to the background with `/background`, with no turns in the continuation
+- **WHEN** the user resumes it and agrees to stop the background session
+- **THEN** the background session stops and a terminal opens with the previous conversation
 
-#### Scenario: Primer turno mientras la pregunta está abierta
-- **GIVEN** la pregunta para detener una continuación que no tenía turnos al empezar a retomar
-- **WHEN** la continuación completa su primer turno y después el usuario responde que sí
-- **THEN** se abre una terminal con la continuación, incluido ese turno
+#### Scenario: First turn while the question is open
+- **GIVEN** the question to stop a continuation that had no turns when the resume began
+- **WHEN** the continuation completes its first turn and then the user answers yes
+- **THEN** a terminal opens with the continuation, including that turn
 
-#### Scenario: El usuario siguió en la conversación anterior
-- **GIVEN** una sesión local MUERTA cuya conversación tiene turnos posteriores a su paso a segundo plano
-- **WHEN** el usuario la retoma
-- **THEN** se retoma esa conversación y no la continuación
+#### Scenario: The user continued in the previous conversation
+- **GIVEN** a local MUERTA session whose conversation has turns later than its move to the background
+- **WHEN** the user resumes it
+- **THEN** that conversation is resumed and not the continuation
 
-#### Scenario: El usuario rechaza detener la continuación
-- **GIVEN** una sesión local MUERTA cuya continuación sigue en segundo plano
-- **WHEN** el usuario la retoma y responde que no
-- **THEN** no se lanza Claude Code, la continuación sigue en marcha y la sesión sigue MUERTA
-- **AND** si la vuelve a retomar, el sistema pregunta otra vez
+#### Scenario: The user declines to stop the continuation
+- **GIVEN** a local MUERTA session whose continuation is still in the background
+- **WHEN** the user resumes it and answers no
+- **THEN** Claude Code is not launched, the continuation keeps running and the session is still MUERTA
+- **AND** if they resume it again, the system asks again
 
-#### Scenario: Transcript ilegible
-- **GIVEN** una sesión local MUERTA cuyo transcript no existe o no se puede leer
-- **WHEN** el usuario la retoma
-- **THEN** se retoma la conversación guardada, sin error por esa causa
+#### Scenario: Unreadable transcript
+- **GIVEN** a local MUERTA session whose transcript does not exist or cannot be read
+- **WHEN** the user resumes it
+- **THEN** the saved conversation is resumed, with no error for that reason
 
-### Requirement: Opción para detener la conversación activa al retomar
-El usuario SHALL poder elegir con la opción personalizable `claude-manager-resume-stop-running` qué ocurre al retomar una sesión MUERTA cuya conversación sigue en marcha: `ask` pregunta antes de detenerla, `t` la detiene sin preguntar y `nil` no la detiene nunca. El valor por defecto MUST ser `ask`.
+### Requirement: Option to stop the active conversation when resuming
+The user SHALL be able to choose with the customizable option `claude-manager-resume-stop-running` what happens when resuming a MUERTA session whose conversation is still running: `ask` asks before stopping it, `t` stops it without asking and `nil` never stops it. The default value MUST be `ask`.
 
-#### Scenario: Valor por defecto
-- **GIVEN** que el usuario no ha cambiado la opción `claude-manager-resume-stop-running`
-- **WHEN** retoma una sesión MUERTA cuya conversación sigue en una sesión en segundo plano
-- **THEN** el sistema pregunta antes de detenerla
+#### Scenario: Default value
+- **GIVEN** that the user has not changed the option `claude-manager-resume-stop-running`
+- **WHEN** they resume a MUERTA session whose conversation is still in a background session
+- **THEN** the system asks before stopping it
 
-#### Scenario: Cambiar la opción con customize
-- **WHEN** el usuario abre `customize-option` sobre `claude-manager-resume-stop-running`
-- **THEN** puede elegir entre preguntar, detener sin preguntar y no detener nunca, dentro del grupo `claude-manager`
+#### Scenario: Change the option with customize
+- **WHEN** the user opens `customize-option` on `claude-manager-resume-stop-running`
+- **THEN** they can choose between asking, stopping without asking and never stopping, inside the `claude-manager` group

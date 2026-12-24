@@ -2,30 +2,30 @@
 
 ## Why
 
-En las sesiones a pantalla completa, Claude Code captura el ratón y avanza una sola línea por cada muesca de la rueda. Cada muesca obliga a Emacs PGTK a repintar la ventana entera, así que recorrer una conversación cuesta un repintado por línea y se siente lento.
+In full-screen sessions, Claude Code captures the mouse and advances a single line for each notch of the wheel. Each notch forces Emacs PGTK to repaint the whole window, so going through a conversation costs one repaint per line and feels slow.
 
-Avanzar más líneas por muesca apenas cambia el coste. En un banco aislado (Emacs 31.1 PGTK, 3840×2160, 30 muescas a 30 Hz, dos ejecuciones por caso), enviar tres eventos de rueda por muesca, que mueve el triple de líneas, usó 1775-1850 ms de CPU de Emacs, frente a 1796-1841 ms con uno.
+Advancing more lines per notch barely changes the cost. In an isolated benchmark (Emacs 31.1 PGTK, 3840×2160, 30 notches at 30 Hz, two runs per case), sending three wheel events per notch, which moves three times as many lines, used 1775-1850 ms of Emacs CPU, compared with 1796-1841 ms with one.
 
 ## What Changes
 
-- Nueva opción de usuario `claude-manager-scroll-speed`: líneas que avanza Claude Code por cada muesca de la rueda, en sesiones locales y remotas.
-- Su valor por defecto es 3. Las sesiones nuevas y retomadas avanzan 3 líneas por muesca en vez de 1.
-- Con `nil`, claude-manager no fija nada y vale lo que el usuario tenga configurado en Claude Code.
+- New user option `claude-manager-scroll-speed`: lines that Claude Code advances for each notch of the wheel, in local and remote sessions.
+- Its default value is 3. New and resumed sessions advance 3 lines per notch instead of 1.
+- With `nil`, claude-manager sets nothing and whatever the user has configured in Claude Code applies.
 
-Fuera de alcance:
-- Agrupar las lecturas de la terminal o los eventos de rueda.
-- Reducir el coste de cada repintado, que es de Emacs PGTK.
+Out of scope:
+- Batching the terminal reads or the wheel events.
+- Reducing the cost of each repaint, which belongs to Emacs PGTK.
 
 ## Capabilities
 
 ### New Capabilities
 
 ### Modified Capabilities
-- `session-terminal`: nuevo requisito "Velocidad de la rueda".
+- `session-terminal`: new requirement "Wheel speed".
 
 ## Impact
 
-- Código: `claude-manager-hooks.el`, que genera el JSON de `--settings` de todas las sesiones.
-- Tests: `test/claude-manager-hooks-test.el` y los de sesión remota que correspondan.
-- Docs: la opción en `README.md`.
-- No se modifica `~/.claude/settings.json`, ni local ni remoto.
+- Code: `claude-manager-hooks.el`, which generates the `--settings` JSON of all sessions.
+- Tests: `test/claude-manager-hooks-test.el` and the corresponding remote session ones.
+- Docs: the option in `README.md`.
+- `~/.claude/settings.json` is not modified, neither local nor remote.

@@ -17,9 +17,9 @@ defaults:
     shell: bash
 
 jobs:
-  # Decide qué corre según los archivos del PR (skip-tests-on-spec-only).
-  # En pull_request el checkout es el commit de merge: su primer padre es la
-  # punta de la base, así que HEAD^1..HEAD es justo lo que el PR cambia.
+  # Decides what runs from the files of the PR (skip-tests-on-spec-only).
+  # On pull_request the checkout is the merge commit: its first parent is the
+  # tip of the base, so HEAD^1..HEAD is exactly what the PR changes.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -41,14 +41,14 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
           else
-            : > "$RUNNER_TEMP/changed.txt"   # sin lista: corre todo
+            : > "$RUNNER_TEMP/changed.txt"   # no list: everything runs
           fi
           echo "Changed files:"; cat "$RUNNER_TEMP/changed.txt"
           .github/scripts/ci-changes < "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
 
-  # El job siempre corre para que el check obligatorio `test (31.1)` reporte;
-  # si el PR solo toca openspec/, se saltan los pasos y termina en verde.
-  # (Un job de matriz saltado con `if:` reporta un nombre sin expandir.)
+  # The job always runs so that the required check `test (31.1)` reports;
+  # if the PR only touches openspec/, the steps are skipped and it ends green.
+  # (A matrix job skipped with `if:` reports an unexpanded name.)
   test:
     name: test (${{ matrix.emacs }})
     needs: changes

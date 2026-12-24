@@ -1,4 +1,6 @@
-"""Utilidades comunes de los tests del banco."""
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Shared helpers of the benchmark tests."""
 import hashlib
 import io
 import os
@@ -11,19 +13,19 @@ import tempfile
 BENCH_DIR = pathlib.Path(__file__).resolve().parent
 ROOT = BENCH_DIR.parent
 
-# Los repos temporales no leen la configuración del usuario ni firman nada.
+# Temporary repos neither read the user's configuration nor sign anything.
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": "/dev/null",
     "GIT_CONFIG_SYSTEM": "/dev/null",
-    "GIT_AUTHOR_NAME": "banco",
-    "GIT_AUTHOR_EMAIL": "banco@example.invalid",
-    "GIT_COMMITTER_NAME": "banco",
-    "GIT_COMMITTER_EMAIL": "banco@example.invalid",
+    "GIT_AUTHOR_NAME": "bench",
+    "GIT_AUTHOR_EMAIL": "bench@example.invalid",
+    "GIT_COMMITTER_NAME": "bench",
+    "GIT_COMMITTER_EMAIL": "bench@example.invalid",
 }
 
 
 def git(repo, *args):
-    """La salida de `git ARGS' en REPO."""
+    """The output of `git ARGS' in REPO."""
     return subprocess.run(
         ["git", "-C", str(repo), *args], check=True, capture_output=True,
         text=True, timeout=30, env={**os.environ, **GIT_ENV}).stdout
@@ -35,18 +37,18 @@ def write_files(directory, files):
 
 
 def make_repo(directory, files):
-    """Crea en DIRECTORY un repo con FILES ya en un commit y lo devuelve."""
+    """Create in DIRECTORY a repo with FILES committed, and return it."""
     directory = pathlib.Path(directory)
     directory.mkdir()
     write_files(directory, files)
     git(directory, "init", "-q")
     git(directory, "add", "-A")
-    git(directory, "commit", "-qm", "inicial")
+    git(directory, "commit", "-qm", "initial")
     return directory
 
 
 def tree_fingerprint(directory):
-    """Una huella del contenido de todos los archivos de DIRECTORY."""
+    """A fingerprint of the contents of every file in DIRECTORY."""
     directory = pathlib.Path(directory)
     digest = hashlib.sha256()
     for path in sorted(directory.rglob("*")):
@@ -57,7 +59,7 @@ def tree_fingerprint(directory):
 
 
 def commit_fingerprint(repo, commit):
-    """La huella del árbol del commit COMMIT de REPO."""
+    """The fingerprint of the tree of commit COMMIT of REPO."""
     archive = subprocess.run(
         ["git", "-C", str(repo), "archive", "--format=tar", commit],
         check=True, capture_output=True, timeout=30,
@@ -69,7 +71,7 @@ def commit_fingerprint(repo, commit):
 
 
 def table(text):
-    """La tabla Markdown de TEXT como (cabecera, filas), listas de celdas."""
+    """The Markdown table of TEXT as (header, rows), lists of cells."""
     lines = [line.strip() for line in text.splitlines()
              if line.strip().startswith("|")]
     cells = [[c.strip() for c in line.strip("|").split("|")] for line in lines]
@@ -79,16 +81,16 @@ def table(text):
 
 
 def rows_by_scenario(text):
-    """Las filas de la tabla de TEXT, por el nombre de la primera celda."""
+    """The rows of the table of TEXT, by the name in the first cell."""
     return {row[0].strip("*` "): row for row in table(text)[1]}
 
 
 def column(header, word):
-    """El índice de la única columna cuya cabecera contiene WORD."""
+    """The index of the only column whose header contains WORD."""
     found = [i for i, cell in enumerate(header) if word in cell.lower()]
     if len(found) != 1:
         raise AssertionError(
-            f"se esperaba una columna con «{word}» en la cabecera: {header}")
+            f"expected one column with '{word}' in the header: {header}")
     return found[0]
 
 

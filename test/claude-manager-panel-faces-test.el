@@ -1,5 +1,8 @@
 ;;; claude-manager-panel-faces-test.el --- Tests for the panel faces  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Tests of the change add-panel-faces (T1-T34).  They look at the `face' and
 ;; `help-echo' text properties of the cells, never at colors, so they do not
 ;; depend on the theme.  Text properties are ignored by `equal', so every check
@@ -565,22 +568,22 @@ a plist is wrapped.  With OBJECT, read it (a buffer) instead of STRING."
     (dolist (tip (claude-manager-panel-faces-test--help-echoes cell))
       (should (stringp tip))
       (should (string-search "62" tip))
-      (should (string-search "contexto" (downcase tip))))))
+      (should (string-search "context" (downcase tip))))))
 
 (ert-deftest claude-manager-panel-faces-wt-failed-tooltip-says-the-last-computation-failed ()
   "T28."
   (let ((cell (claude-manager-worktrees-format-cell 2 640000 nil t)))
     (dolist (tip (claude-manager-panel-faces-test--help-echoes cell))
       (should (stringp tip))
-      (should (string-search "fall" (downcase tip)))
-      (should (string-search "últim" (downcase tip))))))
+      (should (string-search "failed" (downcase tip)))
+      (should (string-search "last" (downcase tip))))))
 
 (ert-deftest claude-manager-panel-faces-wt-inside-tooltip-says-the-session-is-inside-a-worktree ()
   "T29."
   (let ((cell (claude-manager-worktrees-format-cell 2 640000 t)))
     (dolist (tip (claude-manager-panel-faces-test--help-echoes cell))
       (should (stringp tip))
-      (should (string-search "dentro" (downcase tip))))))
+      (should (string-search "inside" (downcase tip))))))
 
 (ert-deftest claude-manager-panel-faces-every-state-cell-has-a-tooltip ()
   "T30."
@@ -593,6 +596,63 @@ a plist is wrapped.  With OBJECT, read it (a buffer) instead of STRING."
           (should (stringp tip))
           (should (> (length tip) 0)))))))
 
+;;; Exact English wording of the tooltips
+
+(ert-deftest claude-manager-panel-faces-state-tooltips-say-what-each-state-and-step-means-in-english ()
+  "The `help-echo' of the State cell, for each state, a lost connection and each step."
+  (dolist (case '((needs-permission nil nil "Waiting for your permission to use a tool")
+                  (done nil nil "Finished its turn and waits for your next instruction")
+                  (working nil nil "Working")
+                  (idle nil nil "Idle, with no turn in progress")
+                  (dead nil nil "The session ended")
+                  (dead nil (:lost-connection t :dir "/ssh:build:/x")
+                        "The session ended because the connection to the host was lost")
+                  (dead starting nil "Starting the session")
+                  (dead resuming nil "Resuming the session")
+                  (idle stopping nil "Stopping what is still active of the conversation")
+                  (dead confirm nil "Waiting for your answer: press R to answer or k to cancel")))
+    (pcase-let ((`(,state ,step ,args ,expected) case))
+      (ert-info ((format "state %s step %s args %S" state step args))
+        (unwind-protect
+            (progn
+              (claude-manager-operation-set-step "s1" step)
+              (let ((cell (nth 0 (apply #'claude-manager-panel-faces-test--render
+                                        state 5 :name "n" args))))
+                (dolist (tip (claude-manager-panel-faces-test--help-echoes cell))
+                  (should (equal expected tip)))))
+          (claude-manager-operation-set-step "s1" nil))))))
+
+(ert-deftest claude-manager-panel-faces-context-tooltip-is-in-english-with-and-without-data ()
+  "The `help-echo' of the Ctx cell."
+  (dolist (case '((62 "Context used: 62%")
+                  (nil "Context used: no data yet")))
+    (pcase-let ((`(,context ,expected) case))
+      (ert-info ((format "context %S" context))
+        (let ((cell (nth 6 (claude-manager-panel-faces-test--render
+                            'working 5 :name "n" :context context))))
+          (dolist (tip (claude-manager-panel-faces-test--help-echoes cell))
+            (should (equal expected tip))))))))
+
+(ert-deftest claude-manager-panel-faces-wt-tooltips-say-what-the-cell-shows-in-english ()
+  "The `help-echo' of the WT cell; the arguments are those of `format-cell'."
+  (dolist (case '(((2 640000)
+                   "Claude worktrees: count and size on disk")
+                  ((2 640000 t)
+                   "Claude worktrees: count and size on disk; the session is inside a worktree")
+                  ((2 640000 nil t)
+                   "Claude worktrees: count and size on disk; the last computation failed, showing the last value")
+                  ((2 640000 t t)
+                   "Claude worktrees: count and size on disk; the session is inside a worktree; the last computation failed, showing the last value")
+                  ((nil nil nil nil t)
+                   "Computing the Claude worktrees")
+                  ((nil nil nil t)
+                   "The last worktrees computation failed")))
+    (pcase-let ((`(,args ,expected) case))
+      (ert-info ((format "args %S" args))
+        (let ((cell (apply #'claude-manager-worktrees-format-cell args)))
+          (dolist (tip (claude-manager-panel-faces-test--help-echoes cell))
+            (should (equal expected tip))))))))
+
 ;;; Text unchanged (T31)
 
 (ert-deftest claude-manager-panel-faces-text-of-the-cells-is-unchanged ()
@@ -600,11 +660,11 @@ a plist is wrapped.  With OBJECT, read it (a buffer) instead of STRING."
   (let ((cells (claude-manager-panel-faces-test--render
                 'needs-permission 10 :name "Fix parser" :tags '("aoc")
                 :tool "Bash" :subagents '("a") :context 92)))
-    (should (equal '("PERMISO" "Fix parser" "aoc" "10s" "Bash" "1" "92%" "" "local")
+    (should (equal '("PERMISSION" "Fix parser" "aoc" "10s" "Bash" "1" "92%" "" "local")
                    (mapcar #'substring-no-properties cells))))
   (let ((cells (claude-manager-panel-faces-test--render
                 'dead 5 :name "n" :lost-connection t :dir "/ssh:build:/x")))
-    (should (equal "MUERTA (conexión)" (substring-no-properties (nth 0 cells))))
+    (should (equal "DEAD (connection)" (substring-no-properties (nth 0 cells))))
     (should (equal "build" (substring-no-properties (nth 8 cells))))))
 
 ;;; Buffer (T32)
@@ -618,7 +678,7 @@ a plist is wrapped.  With OBJECT, read it (a buffer) instead of STRING."
     (with-current-buffer (claude-manager-panel-buffer)
       (let (state name ctx)
         (goto-char (point-min))
-        (search-forward "PERMISO")
+        (search-forward "PERMISSION")
         (setq state (match-beginning 0))
         (goto-char (point-min))
         (search-forward "nnnnn")

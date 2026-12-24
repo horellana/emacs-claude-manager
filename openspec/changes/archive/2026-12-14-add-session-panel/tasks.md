@@ -1,56 +1,56 @@
 # Tasks
 
-## 1. Spikes (resolver riesgos antes de construir)
+## 1. Spikes (resolve risks before building)
 
-- [x] 1.1 S1: capturar los payloads JSON reales de los eventos de hook con `claude` 2.1.346 y guardarlos anonimizados en `test/fixtures/hooks/`. Resultado: 10 fixtures; `PermissionRequest` (inmediato) e `Interrupt` (rechazo y Esc) incorporados a D4; `notification_type: "permission_prompt"` distingue el permiso. No se capturó `idle_prompt` (no cambia el estado). Verificación: fixtures en el repo y D4 reescrito con la tabla verificada.
-- [x] 1.2 S2: confirmar si `--settings <json>` con hooks se suma a las otras fuentes o las reemplaza. Resultado: **se suma** (probado con un settings de proyecto como sustituto, sin tocar el global; coincide con la documentación). Verificación: resultado registrado en D3.
-- [x] 1.3 S3: medir cuándo aparece `ai-title` en el transcript. Resultado: presente al `Stop` del primer turno; no cambió en el segundo (2 sesiones). Verificación: observación registrada en D6 con versión y fecha.
+- [x] 1.1 S1: capture the real JSON payloads of the hook events with `claude` 2.1.346 and save them anonymized in `test/fixtures/hooks/`. Result: 10 fixtures; `PermissionRequest` (immediate) and `Interrupt` (rejection and Esc) added to D4; `notification_type: "permission_prompt"` distinguishes the permission. `idle_prompt` was not captured (it does not change the state). Verification: fixtures in the repo and D4 rewritten with the verified table.
+- [x] 1.2 S2: confirm whether `--settings <json>` with hooks adds to the other sources or replaces them. Result: **it adds** (tested with a project settings file as a substitute, without touching the global one; matches the documentation). Verification: result recorded in D3.
+- [x] 1.3 S3: measure when `ai-title` appears in the transcript. Result: present at the `Stop` of the first turn; did not change in the second (2 sessions). Verification: observation recorded in D6 with version and date.
 
-## 2. Esqueleto y entorno
+## 2. Skeleton and environment
 
-- [x] 2.1 Crear la estructura del paquete (`claude-manager.el` con cabecera de paquete, `test/`, `Makefile` o `Eldev` con objetivos `test`, `lint` y `compile`) y un `manifest.scm` de Guix con Emacs, `claude-code.el`, `eat` y `transient`. Verificación: `make test` corre (0 tests) y `make compile` no da warnings.
-- [x] 2.2 Walking skeleton: comando que lanza una sesión vía `claude-code.el` con `--session-id` y `--settings` (hook `Stop` → script `claude-manager-hook` → `emacsclient --no-wait --eval`) y muestra el evento con `message`. Verificación: prueba manual documentada en `README.md` (lanzar, enviar "hola", ver el mensaje); `~/.claude/settings.json` sin cambios, comprobado con `sha256sum` antes y después; confirmar que `--no-wait` no hace esperar a Claude.
+- [x] 2.1 Create the package structure (`claude-manager.el` with package header, `test/`, `Makefile` or `Eldev` with `test`, `lint` and `compile` targets) and a Guix `manifest.scm` with Emacs, `claude-code.el`, `eat` and `transient`. Verification: `make test` runs (0 tests) and `make compile` gives no warnings.
+- [x] 2.2 Walking skeleton: command that launches a session via `claude-code.el` with `--session-id` and `--settings` (`Stop` hook → `claude-manager-hook` script → `emacsclient --no-wait --eval`) and shows the event with `message`. Verification: manual test documented in `README.md` (launch, send "hola", see the message); `~/.claude/settings.json` unchanged, checked with `sha256sum` before and after; confirm that `--no-wait` does not make Claude wait.
 
-## 3. Modelo de sesión y máquina de estados
+## 3. Session model and state machine
 
-- [x] 3.1 Modelo de sesión en memoria (id, dir, nombre manual, tags, estado, marca de tiempo del cambio de estado) y función pura de transición `(estado, evento) -> estado` según D4. Verificación: tests ERT con una tabla que cubre cada escenario de "Estado observable de cada sesión", incluidos eventos inesperados en cada estado.
-- [x] 3.2 Validación del payload de hooks en la frontera (D5): campos requeridos, `session_id` registrado; los demás se descartan. Verificación: tests ERT con los fixtures de 1.1 y con payloads malformados (JSON inválido, campos ausentes, id desconocido) que se descartan sin errores.
-- [x] 3.3 Orden por atención y desempate por antigüedad. Verificación: tests ERT de los escenarios de "Orden por atención".
+- [x] 3.1 In-memory session model (id, dir, manual name, tags, state, timestamp of the state change) and pure transition function `(state, event) -> state` according to D4. Verification: ERT tests with a table that covers every scenario of "Observable state of each session", including unexpected events in each state.
+- [x] 3.2 Validation of the hook payload at the boundary (D5): required fields, registered `session_id`; the rest are discarded. Verification: ERT tests with the fixtures of 1.1 and with malformed payloads (invalid JSON, missing fields, unknown id) that are discarded without errors.
+- [x] 3.3 Order by attention and tie-break by age. Verification: ERT tests of the scenarios of "Order by attention".
 
-## 4. Hospedaje y canal de eventos
+## 4. Hosting and event channel
 
-- [x] 4.1 Interfaz de hospedaje (D1: `start`, `buffer`, `live-p`, `kill`, `on-exit`) y backend falso que reproduce eventos de fixtures. Verificación: suite de contrato ERT que pasa contra el backend falso (`kill` idempotente, `on-exit` llamado exactamente una vez, `buffer` nil tras morir).
-- [x] 4.2 Script `claude-manager-hook` y generación del JSON de `--settings` con los eventos de D4. Verificación: test que pasa cada fixture por el script hacia un servidor de Emacs de prueba y comprueba que llega; con el servidor apagado el script sale con código 0, sin salida, en menos de 1 s.
-- [x] 4.3 Backend `claude-code.el` (único archivo que nombra sus símbolos): `start` con `--session-id`/`--resume`, `--settings` y `--name`. Verificación: la suite de contrato de 4.1 pasa contra este backend con `claude-code-program` apuntando a un `claude` falso; un test comprueba que ningún otro archivo del paquete menciona `claude-code-`.
-- [x] 4.4 Handler diferido (D5): actualizar estado y coalescer el redibujado en un timer. Verificación: test que envía 100 eventos seguidos y comprueba un solo redibujado agendado; medir el tiempo del handler y registrar el p99 (objetivo < 50 ms) con máquina y versión de Emacs.
-- [x] 4.5 Transición de TERMINÓ a ESPERA al hacer visible el buffer (D4). Verificación: test ERT que muestra el buffer en una ventana y comprueba el cambio de estado.
-- [x] 4.6 Aviso si el servidor de Emacs no está activo al crear la primera sesión. Verificación: test con el servidor apagado que comprueba el aviso.
+- [x] 4.1 Hosting interface (D1: `start`, `buffer`, `live-p`, `kill`, `on-exit`) and fake backend that replays events from fixtures. Verification: ERT contract suite that passes against the fake backend (`kill` idempotent, `on-exit` called exactly once, `buffer` nil after dying).
+- [x] 4.2 `claude-manager-hook` script and generation of the `--settings` JSON with the D4 events. Verification: test that passes each fixture through the script to a test Emacs server and checks that it arrives; with the server off the script exits with code 0, no output, in less than 1 s.
+- [x] 4.3 `claude-code.el` backend (the only file that names its symbols): `start` with `--session-id`/`--resume`, `--settings` and `--name`. Verification: the contract suite of 4.1 passes against this backend with `claude-code-program` pointing to a fake `claude`; a test checks that no other file of the package mentions `claude-code-`.
+- [x] 4.4 Deferred handler (D5): update state and coalesce the redraw in a timer. Verification: test that sends 100 consecutive events and checks a single scheduled redraw; measure the handler time and record the p99 (target < 50 ms) with machine and Emacs version.
+- [x] 4.5 Transition from TERMINÓ to ESPERA when the buffer becomes visible (D4). Verification: ERT test that shows the buffer in a window and checks the state change.
+- [x] 4.6 Warning if the Emacs server is not active when creating the first session. Verification: test with the server off that checks the warning.
 
-## 5. Nombre y tags
+## 5. Name and tags
 
-- [x] 5.1 Tags automáticos con `project.el` (D7). Verificación: tests ERT de raíz, subcarpeta y sin proyecto, usando directorios temporales con `.git`.
-- [x] 5.2 Nombre efectivo con prioridad manual > `ai-title` > directorio, y lectura perezosa del final del transcript (D6). Verificación: tests ERT con transcripts de fixture (con título, sin título, JSON roto, archivo ausente, título cambiado) y un test de que el nombre manual nunca se sobrescribe.
+- [x] 5.1 Automatic tags with `project.el` (D7). Verification: ERT tests of root, subfolder and no project, using temporary directories with `.git`.
+- [x] 5.2 Effective name with priority manual > `ai-title` > directory, and lazy read of the end of the transcript (D6). Verification: ERT tests with fixture transcripts (with title, without title, broken JSON, missing file, changed title) and a test that the manual name is never overwritten.
 
-## 6. Persistencia
+## 6. Persistence
 
-- [x] 6.1 Registro `.eld` versionado con escritura atómica y política de compatibilidad (D8). Verificación: tests ERT de ida y vuelta, de que las claves desconocidas se preservan, de que una versión desconocida o un archivo corrupto no se sobrescribe, y de que un proceso interrumpido entre la escritura y el `rename` deja intacto el archivo previo.
-- [x] 6.2 Al arrancar, cargar el registro y marcar como MUERTA toda sesión sin proceso vivo. Verificación: test ERT del escenario "Reiniciar Emacs".
+- [x] 6.1 Versioned `.eld` registry with atomic write and compatibility policy (D8). Verification: ERT tests of round trip, that unknown keys are preserved, that an unknown version or a corrupt file is not overwritten, and that a process interrupted between the write and the `rename` leaves the previous file intact.
+- [x] 6.2 On startup, load the registry and mark as MUERTA every session without a live process. Verification: ERT test of the "Restart Emacs" scenario.
 
 ## 7. Panel
 
-- [x] 7.1 Modo del panel con `tabulated-list-mode`: columnas de estado, nombre, tags y tiempo; orden por atención; cursor conservado por id al redibujar. Verificación: tests ERT que renderizan un conjunto de sesiones y comprueban el orden de filas y que el cursor sigue a la sesión cuando cambia de posición.
-- [x] 7.2 Comandos y teclas (`RET`, `c`, `r`, `t`, `k`, `x`, `R`, `g`, `n`/`p`) con confirmación en `k` y `x`. Verificación: tests ERT por comando, incluido cancelar la confirmación.
-- [x] 7.3 Menú `transient` en `?` con todos los comandos. Verificación: test que comprueba que cada comando de 7.2 aparece en el menú.
-- [x] 7.4 Timer de 1 s para la columna de tiempo, activo solo con el panel visible. Verificación: test ERT que comprueba que el timer se cancela al ocultar el panel.
-- [x] 7.5 Documentar instalación (Guix y `package-vc`), requisito del servidor de Emacs, teclas y limitaciones (solo sesiones lanzadas desde Emacs, `ai-title` como mejor esfuerzo) en `README.md`. Verificación: seguir el README en un Emacs limpio (`emacs -Q` más el manifest) y llegar al panel con una sesión viva.
+- [x] 7.1 Panel mode with `tabulated-list-mode`: state, name, tags and time columns; order by attention; cursor kept by id on redraw. Verification: ERT tests that render a set of sessions and check the row order and that the cursor follows the session when it changes position.
+- [x] 7.2 Commands and keys (`RET`, `c`, `r`, `t`, `k`, `x`, `R`, `g`, `n`/`p`) with confirmation on `k` and `x`. Verification: ERT tests per command, including cancelling the confirmation.
+- [x] 7.3 `transient` menu on `?` with all the commands. Verification: test that checks that every command of 7.2 appears in the menu.
+- [x] 7.4 1 s timer for the time column, active only with the panel visible. Verification: ERT test that checks that the timer is cancelled when the panel is hidden.
+- [x] 7.5 Document installation (Guix and `package-vc`), Emacs server requirement, keys and limitations (only sessions launched from Emacs, `ai-title` as best effort) in `README.md`. Verification: follow the README in a clean Emacs (`emacs -Q` plus the manifest) and reach the panel with a live session.
 
-## 8. Verificación integral
+## 8. Full verification
 
-- [x] 8.1 Prueba manual con `claude` real y la suscripción: tres sesiones en dos proyectos; forzar un pedido de permiso, terminar un turno, matar un proceso, reiniciar Emacs y retomar. Comprobar cada escenario del spec y registrar el resultado (pasa/falla por escenario) en el PR. Verificación: checklist completo en la descripción del PR y `~/.claude/settings.json` sin cambios (`sha256sum`).
-- [x] 8.2 Prueba de no bloqueo con cuatro sesiones trabajando a la vez mientras se edita otro buffer; registrar el p99 del handler medido en 4.2 bajo esa carga. Verificación: números registrados con máquina, versión de Emacs y método.
-  - Resultado (2026-12-14, AMD Ryzen 7 PRO 4750U, 16 hilos, Linux 7.3.6, GNU Emacs 31.1 del manifest, commit c349bf2): dos corridas de 30 s; ~3500 eventos cada una. Handler `claude-manager-hook-receive`: p50 0,030/0,031 ms, p99 0,217/0,219 ms, máx 0,603/0,501 ms. Timer de "tecleo" de 10 ms en otro buffer: p50 10,0 ms, p99 10,8/10,6 ms, máx 34,6/29,4 ms.
-  - Método: variante de T115 en `emacs --batch` (sin redisplay). Cuatro sesiones con el backend de prueba; un `sh` dispara en paralelo, cada ~20 ms, el `bin/claude-manager-hook` real (vía `emacsclient`) por sesión con los fixtures UserPromptSubmit, PreToolUse, PostToolUse y Stop. Duración de cada llamada medida con un advice `:around`. La edición se simula con un timer de 10 ms que inserta en otro buffer; se mide el intervalo real entre disparos. No se usó `claude` real.
+- [x] 8.1 Manual test with real `claude` and the subscription: three sessions in two projects; force a permission request, finish a turn, kill a process, restart Emacs and resume. Check every scenario of the spec and record the result (pass/fail per scenario) in the PR. Verification: complete checklist in the PR description and `~/.claude/settings.json` unchanged (`sha256sum`).
+- [x] 8.2 Non-blocking test with four sessions working at once while another buffer is edited; record the p99 of the handler measured in 4.2 under that load. Verification: numbers recorded with machine, Emacs version and method.
+  - Result (2026-12-14, AMD Ryzen 7 PRO 4750U, 16 threads, Linux 7.3.6, GNU Emacs 31.1 from the manifest, commit c349bf2): two 30 s runs; ~3500 events each. `claude-manager-hook-receive` handler: p50 0.030/0.031 ms, p99 0.217/0.219 ms, max 0.603/0.501 ms. 10 ms "typing" timer in another buffer: p50 10.0 ms, p99 10.8/10.6 ms, max 34.6/29.4 ms.
+  - Method: variant of T115 in `emacs --batch` (without redisplay). Four sessions with the test backend; an `sh` fires in parallel, every ~20 ms, the real `bin/claude-manager-hook` (via `emacsclient`) per session with the UserPromptSubmit, PreToolUse, PostToolUse and Stop fixtures. Duration of each call measured with an `:around` advice. Editing is simulated with a 10 ms timer that inserts into another buffer; the real interval between firings is measured. Real `claude` was not used.
 
 ## Workflow follow-up
 
-- Archivar el cambio (`openspec archive add-session-panel`) cuando el revisor apruebe y se cumplan los requisitos de revisión del proyecto.
+- Archive the change (`openspec archive add-session-panel`) when the reviewer approves and the project's review requirements are met.

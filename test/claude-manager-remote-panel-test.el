@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-panel-test.el --- Remote entries in the panel  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T75, T76 (task 6.2): a registry with remote (TRAMP) entries opens in the
 ;; panel as dead rows without any network access.
 
@@ -25,7 +28,7 @@
           :title "Titulo" :tags '("otro") :created 1700000001.0 :state 'idle))))
 
 (ert-deftest claude-manager-remote-panel-startup-lists-remote-entries-as-dead-rows-without-tramp ()
-  "T75: with tramp-mode off, startup and the panel show MUERTA rows, named api."
+  "T75: with tramp-mode off, startup and the panel show DEAD rows, named api."
   :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-remote-panel-test--save-remote-entries)
@@ -35,9 +38,9 @@
       (claude-manager-core-test-flush)
       (let ((r1 (claude-manager-core-test-row "r1"))
             (r2 (claude-manager-core-test-row "r2")))
-        (should (equal "MUERTA" (nth 0 r1)))
+        (should (equal "DEAD" (nth 0 r1)))
         (should (equal "api" (nth 1 r1)))
-        (should (equal "MUERTA" (nth 0 r2)))
+        (should (equal "DEAD" (nth 0 r2)))
         (should (equal "Titulo" (nth 1 r2)))
         (should (equal "mac" (nth 8 r1)))
         (should (equal "mac" (nth 8 r2)))))))
@@ -57,7 +60,7 @@ fast, the stub is never called and no TRAMP connection exists."
           (claude-manager)
           (claude-manager-core-test-flush))
         (should (< (- (float-time) start) 0.2))
-        (should (equal "MUERTA" (nth 0 (claude-manager-core-test-row "r1"))))
+        (should (equal "DEAD" (nth 0 (claude-manager-core-test-row "r1"))))
         (should (equal "api" (nth 1 (claude-manager-core-test-row "r1"))))
         (should (equal "mac" (nth 8 (claude-manager-core-test-row "r1"))))
         (should (equal "mac" (nth 8 (claude-manager-core-test-row "r2"))))

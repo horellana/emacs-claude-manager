@@ -1,29 +1,29 @@
 ## MODIFIED Requirements
 
-### Requirement: Emacs no se bloquea con sesiones remotas
-Recibir eventos de sesiones remotas, leer su título, calcular sus worktrees y redibujar el panel MUST NOT hacer I/O síncrona con el host remoto.
+### Requirement: Emacs does not block with remote sessions
+Receiving events from remote sessions, reading their title, computing their worktrees and redrawing the panel MUST NOT do synchronous I/O with the remote host.
 
-#### Scenario: Host lento durante la lectura del título
-- **GIVEN** una sesión remota cuyo host tarda varios segundos en responder
-- **WHEN** Claude Code termina un turno y se lee su título
-- **THEN** el usuario puede seguir editando en otro buffer sin pausas perceptibles
+#### Scenario: Slow host while reading the title
+- **GIVEN** a remote session whose host takes several seconds to respond
+- **WHEN** Claude Code finishes a turn and its title is read
+- **THEN** the user can keep editing in another buffer without perceptible pauses
 
-#### Scenario: Host lento durante el cálculo de worktrees
-- **GIVEN** una sesión remota cuyo host tarda varios segundos en responder
-- **WHEN** se calculan los worktrees de su repo
-- **THEN** el usuario puede seguir editando en otro buffer sin pausas perceptibles
+#### Scenario: Slow host while computing worktrees
+- **GIVEN** a remote session whose host takes several seconds to respond
+- **WHEN** the worktrees of its repo are computed
+- **THEN** the user can keep editing in another buffer without perceptible pauses
 
 ## ADDED Requirements
 
-### Requirement: Worktrees de sesiones remotas
-Los worktrees de una sesión remota SHALL calcularse en su host remoto, por SSH y sin abrir una conexión TRAMP, con las mismas reglas que los de una sesión local. El resultado MUST ser el mismo en hosts con herramientas GNU y en hosts BSD o macOS.
+### Requirement: Worktrees of remote sessions
+The worktrees of a remote session SHALL be computed on its remote host, over SSH and without opening a TRAMP connection, with the same rules as those of a local session. The result MUST be the same on hosts with GNU tools and on BSD or macOS hosts.
 
-#### Scenario: Sesión en un host macOS
-- **GIVEN** una sesión remota en un host macOS cuyo repo tiene dos worktrees en `.claude/worktrees/`
-- **WHEN** se calculan sus worktrees
-- **THEN** la fila muestra `2` seguido del tamaño total, sin abrir una conexión TRAMP
+#### Scenario: Session on a macOS host
+- **GIVEN** a remote session on a macOS host whose repo has two worktrees in `.claude/worktrees/`
+- **WHEN** its worktrees are computed
+- **THEN** the row shows `2` followed by the total size, without opening a TRAMP connection
 
-#### Scenario: Host inalcanzable
-- **GIVEN** una sesión remota cuya fila muestra `1 80M` y cuyo host deja de responder
-- **WHEN** se recalculan sus worktrees
-- **THEN** la fila muestra `1 80M?` en un máximo de 30 segundos
+#### Scenario: Unreachable host
+- **GIVEN** a remote session whose row shows `1 80M` and whose host stops responding
+- **WHEN** its worktrees are recomputed
+- **THEN** the row shows `1 80M?` within at most 30 seconds

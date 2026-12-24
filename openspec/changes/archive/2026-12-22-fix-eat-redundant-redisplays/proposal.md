@@ -2,28 +2,28 @@
 
 ## Why
 
-Con sesiones de Claude Code activas, Emacs gasta mucha CPU aunque en pantalla solo cambie el spinner. En Emacs PGTK cada redisplay repinta la ventana entera, y la terminal de cada sesión provoca tres redisplays por cada salida de Claude Code: uno es necesario y los otros dos no muestran nada nuevo. Las sesiones cuyo buffer no se ve cuestan casi lo mismo.
+With active Claude Code sessions, Emacs uses a lot of CPU even though only the spinner changes on screen. In PGTK Emacs every redisplay repaints the whole window, and each session's terminal causes three redisplays for every Claude Code output: one is necessary and the other two show nothing new. Sessions whose buffer is not visible cost almost the same.
 
-En una reproducción aislada (Emacs 31.1 PGTK con `-Q`, ventana de 3490×1931, 4 actualizaciones por segundo, 6 s por caso, tres casos en paralelo), quitar los dos redisplays sobrantes bajó la CPU de 72 % a 31 % con la sesión visible, y de 59 % a 23 % con la sesión oculta.
+In an isolated reproduction (Emacs 31.1 PGTK with `-Q`, 3490×1931 window, 4 updates per second, 6 s per case, three cases in parallel), removing the two extra redisplays lowered CPU from 72 % to 31 % with the session visible, and from 59 % to 23 % with the session hidden.
 
 ## What Changes
 
-- Cada salida de Claude Code se dibuja al leerla, sin un segundo redisplay posterior.
-- La terminal de una sesión deja de programar tras cada salida la corrección de anotaciones de prompt de shell, que las sesiones ya tienen desactivadas.
-- Solo afecta a los buffers de sesión de claude-manager. Las demás terminales eat del usuario no cambian.
+- Each Claude Code output is drawn when it is read, without a second redisplay later.
+- A session's terminal stops scheduling, after each output, the correction of shell prompt annotations, which sessions already have disabled.
+- It affects only claude-manager session buffers. The user's other eat terminals do not change.
 
-Fuera de alcance: el coste de repintar la ventana completa en PGTK y el coste de cada paso de scroll, que este change no reduce.
+Out of scope: the cost of repainting the whole window in PGTK and the cost of each scroll step, which this change does not reduce.
 
 ## Capabilities
 
 ### New Capabilities
 
 ### Modified Capabilities
-- `session-terminal`: nuevo requisito "Sin trabajo de dibujo sobrante".
+- `session-terminal`: new requirement "No leftover drawing work".
 
 ## Impact
 
-- Código: `claude-manager-host-eat.el`.
+- Code: `claude-manager-host-eat.el`.
 - Tests: `test/claude-manager-host-eat-test.el`.
-- Docs: ninguna; no hay opciones ni teclas nuevas.
-- El change `fix-eat-row-only-cursor`, ya fusionado en `dev`, toca los mismos archivos; este change está hecho sobre él.
+- Docs: none; there are no new options or keys.
+- The `fix-eat-row-only-cursor` change, already merged into `dev`, touches the same files; this change is built on top of it.

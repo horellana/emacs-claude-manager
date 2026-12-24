@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Stand-in for `claude` when driven through the terminal backend.  Unlike
 # fake-claude it receives no record directory: the real argv is exactly what
 # the backend passes.  It records cwd, $TERM and argv (one base64 line per

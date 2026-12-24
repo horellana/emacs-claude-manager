@@ -1,42 +1,45 @@
 #!/usr/bin/env bash
-# Uso: check-skips OUTPUT_FILE ALLOWLIST_FILE
-# Falla si la salida de ERT no tiene resumen o si algún test saltado
-# (líneas "  SKIPPED  <nombre>") no está en la lista de permitidos, o si un
-# nombre aparece en más de una línea de progreso (test duplicado).
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Usage: check-skips OUTPUT_FILE ALLOWLIST_FILE
+# Fails if the ERT output has no summary, if some skipped test
+# (lines "  SKIPPED  <name>") is not in the allowlist, or if a name appears on
+# more than one progress line (duplicate test).
 set -u
 
 if [ "$#" -ne 2 ]; then
-  echo "uso: check-skips OUTPUT_FILE ALLOWLIST_FILE" >&2
+  echo "usage: check-skips OUTPUT_FILE ALLOWLIST_FILE" >&2
   exit 2
 fi
 output=$1
 allow=$2
 for f in "$output" "$allow"; do
   if [ ! -f "$f" ] || [ ! -r "$f" ]; then
-    echo "check-skips: no se puede leer $f" >&2
+    echo "check-skips: cannot read $f" >&2
     exit 2
   fi
 done
 
 if ! grep -q '^Ran [0-9][0-9]* tests' "$output"; then
-  echo "check-skips: la salida no contiene el resumen 'Ran N tests'" >&2
+  echo "check-skips: the output does not contain the summary 'Ran N tests'" >&2
   exit 1
 fi
 
-# Lista de permitidos sin comentarios ni líneas en blanco.
+# Allowlist without comments or blank lines.
 allowed=$(grep -v -e '^#' -e '^$' "$allow"; true)
 
 status=0
 while IFS= read -r name || [ -n "$name" ]; do
   if ! printf '%s\n' "$allowed" | grep -qxF -- "$name"; then
-    echo "check-skips: test saltado que no está permitido: $name" >&2
+    echo "check-skips: skipped test that is not allowed: $name" >&2
     status=1
   fi
 done < <(sed -n 's/^  SKIPPED  \(.*\)$/\1/p' "$output")
 
-# Un test con línea de progreso en dos bloques corrió dos veces.
+# A test with a progress line in two blocks ran twice.
 while IFS= read -r name; do
-  echo "check-skips: test duplicado en la salida: $name" >&2
+  echo "check-skips: duplicate test in the output: $name" >&2
   status=1
 done < <(sed -n 's/^ *\(passed\|skipped\|FAILED\) *[0-9][0-9]*\/[0-9][0-9]* *\([^ ]*\).*$/\2/p' "$output" | sort | uniq -d)
 exit "$status"

@@ -1,21 +1,21 @@
 # CLAUDE.md
 
-Paquete de Emacs que lista y administra sesiones de Claude Code lanzadas desde Emacs (sobre `claude-code.el`), ordenadas por cuánto necesitan la atención del usuario.
+Emacs package that lists and manages Claude Code sessions launched from Emacs (in its own `eat` terminal), sorted by how much they need the user's attention.
 
-## Ramas
+## Branches
 
 - Integration branch: dev
 - Production branch: main
 
-## Planificación
+## Planning
 
-- El trabajo se planifica con OpenSpec (`openspec/`). Antes de implementar, revisar el cambio activo en `openspec/changes/`.
-- Los artefactos de OpenSpec se escriben en español. Los títulos y descripciones de PR, en inglés.
+- Work is planned with OpenSpec (`openspec/`). Before implementing, check the active change in `openspec/changes/`.
+- Everything in the repository is written in English: OpenSpec artifacts, documentation, code comments, commits, and PR titles and descriptions. Do not add new Spanish text; the archived changes keep the old Spanish UI labels as quotes.
 
-## Restricciones del proyecto
+## Project constraints
 
-- No modificar nunca la configuración global de Claude Code (`~/.claude/settings.json`). Los hooks se inyectan por sesión con `claude --settings`.
-- Solo se gestionan sesiones lanzadas desde Emacs. Las sesiones de tmux u otras terminales quedan fuera de alcance.
-- `claude` debe ejecutarse sin modificar, con la autenticación del usuario (suscripción). No usar el Agent SDK ni claves de API.
-- Recibir eventos de hooks nunca debe bloquear Emacs: el handler solo actualiza el estado y difiere el trabajo con timers.
-- La entrada `ai-title` del transcript es un formato interno de Claude Code: leerla solo como mejor esfuerzo y con un valor de respaldo.
+- Never modify the global Claude Code configuration (`~/.claude/settings.json`). Hooks are injected per session with `claude --settings`.
+- Only sessions launched from Emacs are managed. Sessions in tmux or other terminals are out of scope.
+- `claude` must run unmodified, with the user's authentication (subscription). Do not use the Agent SDK or API keys.
+- Receiving hook events must never block Emacs: the handler only updates the state and defers the work with timers.
+- The transcript's `ai-title` entry is an internal Claude Code format: read it only as best effort and with a fallback value.

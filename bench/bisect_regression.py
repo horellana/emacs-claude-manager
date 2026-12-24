@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Busca el commit que introdujo una regresión, con `git bisect run'.
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Find the commit that introduced a regression, with `git bisect run'.
 
-Uso: bisect_regression.py BUENO MALO [--rounds N] [--result JSON]
-                                     [--bench PROGRAMA]
+Usage: bisect_regression.py GOOD BAD [--rounds N] [--result JSON]
+                                     [--bench PROGRAM]
 
-Se lanza desde el repo en el que se busca, que no se modifica: la búsqueda corre
-en un clon temporal y sin extraer los archivos.  Solo prueba los commits que
-tocan las fuentes del paquete, y el banco es siempre el que está junto a este
-script, no el del commit probado.  El veredicto va en Markdown a la salida
-estándar y el progreso a la de error.
+Run it from the repo to search, which is not modified: the search runs in a
+temporary clone and without checking out the files.  It only tries the commits
+that touch the sources of the package, and the benchmark is always the one next
+to this script, not that of the commit tried.  The verdict goes in Markdown to
+standard output and the progress to standard error.
 
-Sale con 0 si llegó a un veredicto, 1 si no pudo buscar, 2 si los argumentos no
-valen y 128 más la señal si se interrumpe.
+Exits with 0 if it reached a verdict, 1 if it could not search, 2 if the
+arguments are not valid and 128 plus the signal if interrupted.
 """
 import argparse
 import contextlib
@@ -29,23 +31,23 @@ import traceback
 import bench
 
 SCRIPT = pathlib.Path(__file__).resolve()
-# Las fuentes del paquete; `*.el' a secas incluiría también las de `test/'.
+# The sources of the package; a bare `*.el' would also include those of `test/'.
 SOURCES = ":(glob)*.el"
-# Lo que `git bisect run' entiende del programa de cada paso: cualquier otro
-# código menor que 128 sería "malo".
+# What `git bisect run' understands from the program of each step: any other
+# code below 128 would be "bad".
 GOOD_STEP, BAD_STEP, SKIP_STEP, ABORT_STEP = 0, 1, 125, 128
-# Los códigos de `git bisect run' que no son un fallo.
+# The codes of `git bisect run' that are not a failure.
 FOUND, ONLY_SKIPPED, NOTHING_TESTABLE = 0, 2, 4
-# Segundos para que el banco cierre Emacs y weston antes de matarlo.
+# Seconds for the benchmark to close Emacs and weston before killing it.
 CLEANUP_SECONDS = 30
 
 
 class BadArguments(Exception):
-    """Con estos argumentos no se puede buscar."""
+    """No search is possible with these arguments."""
 
 
 def time_limit(rounds):
-    """Los segundos que puede tardar una comparación de ROUNDS rondas."""
+    """The seconds that a comparison of ROUNDS rounds may take."""
     return 600 + 300 * rounds
 
 
@@ -53,10 +55,10 @@ def short(commit):
     return commit[:10]
 
 
-# Procesos
+# Processes
 
 def stop(process, group):
-    """Termina PROCESS, y con GROUP todo su grupo, dándole tiempo de limpiar."""
+    """End PROCESS, and with GROUP its whole group, giving it time to clean up."""
     def send(signum):
         with contextlib.suppress(ProcessLookupError):
             if group:
@@ -83,9 +85,9 @@ def stop(process, group):
 
 
 def run(command, cwd, seconds, group):
-    """El código de salida de COMMAND, con toda su salida en la de error.
+    """The exit code of COMMAND, with all its output on standard error.
 
-    GROUP lo pone en un grupo propio, para terminarlo junto con sus hijos.
+    GROUP puts it in a group of its own, to end it along with its children.
     """
     process = subprocess.Popen(
         command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=sys.stderr,
@@ -96,106 +98,108 @@ def run(command, cwd, seconds, group):
         stop(process, group)
 
 
-# Comparaciones
+# Comparisons
 
 def read_rows(path):
-    """Las filas del resultado de `bench.py --json' que hay en PATH."""
+    """The rows of the result of `bench.py --json' in PATH."""
     rows = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))["rows"]
     if not rows or not all(
             row["scenario"] in bench.SCENARIOS
             and math.isfinite(row["diff"]) and row["margin"] > 0
             and isinstance(row["worse"], bool) for row in rows):
-        raise ValueError("no tiene filas válidas")
+        raise ValueError("it has no valid rows")
     return rows
 
 
 def compare(state, base, new, scenario=None, group=True):
-    """Las filas de la comparación de BASE con NEW según STATE.
+    """The rows of the comparison of BASE with NEW according to STATE.
 
-    Solo de SCENARIO si se da.  Lanza `BenchBroken' si el banco no las da.
+    Only of SCENARIO if given.  Raise `BenchBroken' if the benchmark gives none.
     """
-    result = pathlib.Path(state["directory"], "medicion.json")
+    result = pathlib.Path(state["directory"], "measurement.json")
     result.unlink(missing_ok=True)
     command = [sys.executable, "-B", state["bench"], base, new,
                "--rounds", str(state["rounds"]), "--json", str(result)]
     if scenario:
         command += ["--scenario", scenario]
-    bench.log(f"comparando {short(base)} con {short(new)}")
+    bench.log(f"comparing {short(base)} with {short(new)}")
     try:
         code = run(command, state["clone"], time_limit(state["rounds"]), group)
         if code == bench.UNMEASURABLE:
-            raise bench.Unmeasurable(f"el banco no puede medir {short(new)}")
+            raise bench.Unmeasurable(
+                f"the benchmark cannot measure {short(new)}")
         if code:
-            raise bench.BenchBroken(f"el banco salió con código {code}")
+            raise bench.BenchBroken(f"the benchmark exited with code {code}")
         return read_rows(result)
     except (subprocess.TimeoutExpired, OSError, ValueError, KeyError,
             TypeError) as error:
-        raise bench.BenchBroken(f"el banco no dio un resultado: "
+        raise bench.BenchBroken(f"the benchmark gave no result: "
                                 f"{error}") from error
 
 
 def loss(state, base, new, group=True):
-    """Cuánto pierde NEW frente a BASE en el escenario que se busca."""
+    """How much NEW loses against BASE in the scenario searched for."""
     scenario = state["scenario"]
     for row in compare(state, base, new, scenario, group):
         if row["scenario"] == scenario:
             return row["diff"]
-    raise bench.BenchBroken(f"el resultado no tiene el escenario {scenario}")
+    raise bench.BenchBroken(
+        f"the result does not have the scenario {scenario}")
 
 
-# Cada paso de `git bisect run'
+# Each step of `git bisect run'
 
 def judge(state):
-    """El código del paso para el commit que git pide probar."""
+    """The step code for the commit that git asks to try."""
     clone = state["clone"]
     commit = bench.git(clone, "rev-parse", "BISECT_HEAD").decode().strip()
     base = bench.git(clone, "merge-base", state["good"], commit)
     try:
         diff = loss(state, base.decode().strip(), commit, group=False)
     except bench.BenchBroken as error:
-        bench.log(f"no se pudo medir {short(commit)}: {error}")
-        # Si esto, que ya se midió, tampoco sale, la culpa no es del commit.
+        bench.log(f"could not measure {short(commit)}: {error}")
+        # If this, already measured, fails too, the commit is not to blame.
         loss(state, state["good"], state["bad"], group=False)
-        bench.log(f"se salta {short(commit)}")
+        bench.log(f"skipping {short(commit)}")
         return SKIP_STEP
     bad = diff >= state["cut"]
-    bench.log(f"{short(commit)}: {diff:+.1f}, {'malo' if bad else 'bueno'}")
+    bench.log(f"{short(commit)}: {diff:+.1f}, {'bad' if bad else 'good'}")
     return BAD_STEP if bad else GOOD_STEP
 
 
 def step(path):
-    """Un paso de la búsqueda, con el estado guardado en PATH."""
+    """One step of the search, with the state saved in PATH."""
     try:
         return judge(json.loads(pathlib.Path(path).read_text()))
     except BaseException as error:
         broken = isinstance(error, bench.BenchBroken)
         if not broken:
             traceback.print_exc()
-        # El motivo queda para el proceso que lanzó la búsqueda.
-        name = "banco-roto" if broken else "error"
+        # The reason is left for the process that launched the search.
+        name = "broken-benchmark" if broken else "error"
         pathlib.Path(path).with_name(name).write_text(str(error))
         return ABORT_STEP
 
 
-# La búsqueda
+# The search
 
 def describe(clone, commit):
-    """COMMIT como un elemento de una lista, con su asunto."""
+    """COMMIT as a list item, with its subject."""
     subject = bench.git(clone, "log", "-1", "--format=%s", commit)
     return f"- `{short(commit)}` {subject.decode(errors='replace').strip()}"
 
 
 def candidates(clone, bad, *good):
-    """Los commits de BAD que no están en GOOD y tocan las fuentes."""
+    """The commits of BAD that are not in GOOD and touch the sources."""
     return bench.git(clone, "rev-list", bad, "--not", *good, "--",
                      SOURCES).decode().split()
 
 
 def confirm(state, commit, summary):
-    """El veredicto sobre COMMIT, comparado con cada uno de sus padres.
+    """The verdict on COMMIT, compared with each of its parents.
 
-    Frente a un solo padre, una unión carga con todo lo que trae la otra rama:
-    solo es culpable si llega al corte frente a todos.
+    Against a single parent, a merge carries all that the other branch brings:
+    it is only the culprit if it reaches the cut against all of them.
     """
     clone = state["clone"]
     unit = bench.SCENARIOS[state["scenario"]].unit
@@ -206,44 +210,44 @@ def confirm(state, commit, summary):
         try:
             diff = loss(state, parent, commit)
         except bench.BenchBroken as error:
-            bench.log(f"no se pudo comprobar {short(commit)}: {error}")
+            bench.log(f"could not check {short(commit)}: {error}")
             confirmed = False
-            checks.append("No se pudo comprobar frente a su padre "
+            checks.append("Could not check against its parent "
                           f"`{short(parent)}`.")
         else:
             confirmed = confirmed and diff >= state["cut"]
-            checks.append(f"Frente a su padre `{short(parent)}`: "
+            checks.append(f"Against its parent `{short(parent)}`: "
                           f"{diff:+.1f} {unit}.")
-    title = "culpable" if confirmed else "sospechoso"
+    title = "Culprit" if confirmed else "Suspect"
     return "\n\n".join([
-        f"## Commit {title}", describe(clone, commit), summary,
+        f"## {title} commit", describe(clone, commit), summary,
         "\n".join(f"- {check}" for check in checks)
-        or "No tiene padres con los que comprobarlo."])
+        or "It has no parents to check against."])
 
 
 def bisect(state, summary):
-    """El veredicto de buscar entre los commits bueno y malo de STATE."""
+    """The verdict of searching between the good and bad commits of STATE."""
     clone, good, bad = state["clone"], state["good"], state["bad"]
     inconclusive = (
-        f"## Resultado no concluyente\n\n{summary}\n\nNingún commit de los que "
-        "cambian las fuentes llega a perder la mitad. Puede ser ruido.")
+        f"## Inconclusive result\n\n{summary}\n\nNone of the commits that "
+        "change the sources gets to lose half. It may be noise.")
     commits = candidates(clone, bad, good)
     if not commits:
         return inconclusive
-    # Si solo queda el propio MALO, ya medido, git no tiene nada que probar.
+    # If only BAD itself is left, already measured, git has nothing to try.
     if commits == [bad]:
         return confirm(state, bad, summary)
 
-    path = pathlib.Path(state["directory"], "estado.json")
+    path = pathlib.Path(state["directory"], "state.json")
     path.write_text(json.dumps(state))
     bench.git(clone, "bisect", "start", "--no-checkout", bad, good, "--",
               SOURCES)
-    # Con commits saltados puede llegar a probarlos todos, y cada paso mide
-    # como mucho dos veces.
+    # With skipped commits it may end up trying them all, and each step
+    # measures twice at most.
     code = run(["git", "bisect", "run", sys.executable, "-B", str(SCRIPT),
                 "--step", str(path)], clone,
                2 * len(commits) * time_limit(state["rounds"]), group=True)
-    for name, kind in (("banco-roto", bench.BenchBroken),
+    for name, kind in (("broken-benchmark", bench.BenchBroken),
                        ("error", RuntimeError)):
         if path.with_name(name).exists():
             raise kind(path.with_name(name).read_text())
@@ -254,54 +258,55 @@ def bisect(state, summary):
         left = candidates(clone, "refs/bisect/bad",
                           "--glob=refs/bisect/good-*")
         return "\n".join(
-            ["## Sin un único commit: quedan estos candidatos", "",
+            ["## No single commit: these candidates are left", "",
              *(describe(clone, commit) for commit in left), "", summary, "",
-             "Alguno de ellos no se puede medir."])
+             "Some of them cannot be measured."])
     if code == NOTHING_TESTABLE:
         return inconclusive
-    raise RuntimeError(f"git bisect run salió con código {code}")
+    raise RuntimeError(f"git bisect run exited with code {code}")
 
 
 def resolve(repo, ref):
-    """El SHA del commit REF de REPO."""
+    """The SHA of commit REF of REPO."""
     try:
         return bench.git(repo, "rev-parse", "--verify", "--end-of-options",
                          f"{ref}^{{commit}}").decode().strip()
     except bench.BenchBroken as error:
-        raise BadArguments(f"la referencia {ref} no existe: {error}") from error
+        raise BadArguments(
+            f"the reference {ref} does not exist: {error}") from error
 
 
 def search(args, directory):
-    """El veredicto de la búsqueda que piden ARGS, trabajando en DIRECTORY."""
+    """The verdict of the search that ARGS ask for, working in DIRECTORY."""
     repo = os.getcwd()
     good, bad = resolve(repo, args.good), resolve(repo, args.bad)
     try:
         bench.git(repo, "merge-base", "--is-ancestor", good, bad)
     except bench.BenchBroken as error:
         raise BadArguments(
-            f"{args.good} no es un antepasado de {args.bad}") from error
+            f"{args.good} is not an ancestor of {args.bad}") from error
     rows = None
     if args.result:
         try:
             rows = read_rows(args.result)
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise BadArguments(
-                f"no se puede usar {args.result}: {error}") from error
+                f"cannot use {args.result}: {error}") from error
 
-    between = f"entre `{short(good)}` y `{short(bad)}`"
+    between = f"between `{short(good)}` and `{short(bad)}`"
     if not bench.git(repo, "diff", "--name-only", good, bad, "--",
                      ":(top,glob)*.el"):
-        return (f"## Sin cambios en las fuentes\n\nLas fuentes del paquete no "
-                f"cambian {between}; no se ha medido nada.")
+        return (f"## No changes in the sources\n\nThe sources of the package "
+                f"do not change {between}; nothing was measured.")
 
     common = bench.git(repo, "rev-parse", "--path-format=absolute",
                        "--git-common-dir").decode().strip()
-    # Con GIT_DIR y compañía, las órdenes del clon irían al repo del usuario.
+    # With GIT_DIR and friends, the clone's commands would go to the user's repo.
     for name in bench.git(repo, "rev-parse", "--local-env-vars").split():
         os.environ.pop(os.fsdecode(name), None)
-    # --shared trae todos los objetos, también los que solo alcanza el HEAD
-    # suelto de un worktree.
-    clone = directory / "clon"
+    # --shared brings all the objects, also those that only the detached HEAD
+    # of a worktree reaches.
+    clone = directory / "clone"
     bench.git(directory, "clone", "-q", "--shared", "--no-checkout", common,
               str(clone))
     bench.git(clone, "update-ref", "--no-deref", "HEAD", bad)
@@ -312,41 +317,41 @@ def search(args, directory):
     rows = rows or compare(state, good, bad)
     worst = max(rows, key=lambda row: row["diff"] / row["margin"])
     if not worst["worse"]:
-        return f"## No hay regresión\n\nNingún escenario empeora {between}."
+        return f"## No regression\n\nNo scenario gets worse {between}."
     state["scenario"] = worst["scenario"]
     state["cut"] = worst["diff"] / 2
     unit = bench.SCENARIOS[worst["scenario"]].unit
-    summary = (f"Escenario `{worst['scenario']}`: {worst['diff']:+.1f} {unit} "
-               f"{between}. Un commit cuenta como malo si pierde al menos "
+    summary = (f"Scenario `{worst['scenario']}`: {worst['diff']:+.1f} {unit} "
+               f"{between}. A commit counts as bad if it loses at least "
                f"{state['cut']:.1f} {unit}.")
     return bisect(state, summary)
 
 
-# Programa
+# Program
 
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(
-        description="Busca el commit que introdujo una regresión.")
-    parser.add_argument("good", help="el último commit sin la regresión")
-    parser.add_argument("bad", help="un commit posterior que la tiene")
+        description="Find the commit that introduced a regression.")
+    parser.add_argument("good", help="the last commit without the regression")
+    parser.add_argument("bad", help="a later commit that has it")
     parser.add_argument("--rounds", type=bench.positive(int), default=6,
-                        help="rondas de cada comparación "
-                             "(por defecto %(default)s)")
+                        help="rounds of each comparison "
+                             "(default: %(default)s)")
     parser.add_argument("--result", metavar="JSON",
-                        help="el `--json' de comparar BUENO con MALO, para no "
-                             "repetirlo")
+                        help="the `--json' of comparing GOOD with BAD, to "
+                             "avoid repeating it")
     parser.add_argument("--bench", default=str(SCRIPT.parent / "bench.py"),
-                        help="el banco (por defecto %(default)s)")
+                        help="the benchmark (default: %(default)s)")
     return parser.parse_args(argv)
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    # Antes de argparse, que sale con 2: para git eso sería "malo".
+    # Before argparse, which exits with 2: for git that would be "bad".
     if argv[:1] == ["--step"]:
         return step(argv[1])
     args = parse_arguments(argv)
-    # El banco corre en el clon: una ruta relativa dejaría de valer.
+    # The benchmark runs in the clone: a relative path would stop working.
     if os.sep in os.environ.get("EMACS", ""):
         os.environ["EMACS"] = os.path.abspath(os.environ["EMACS"])
     try:
@@ -354,24 +359,25 @@ def main(argv=None):
              tempfile.TemporaryDirectory(prefix="cmbb-") as directory:
             print(search(args, pathlib.Path(directory)), flush=True)
     except bench.Interrupted as interruption:
-        bench.log("interrumpido")
+        bench.log("interrupted")
         return 128 + interruption.args[0]
     except BadArguments as error:
         bench.log(str(error))
         return 2
     except Exception as error:
-        title = "Búsqueda abortada"
+        title = "Search aborted"
         if isinstance(error, bench.Unmeasurable):
-            # Los demás tampoco se podrían medir: no se busca.
-            title += ": la versión nueva no se puede medir, posible regresión"
+            # The others could not be measured either: no search.
+            title += (": the new version cannot be measured, possible "
+                      "regression")
             bench.log(str(error))
         elif isinstance(error, bench.BenchBroken):
-            title += ": banco roto"
-            bench.log(f"banco roto: {error}")
+            title += ": broken benchmark"
+            bench.log(f"broken benchmark: {error}")
         else:
             traceback.print_exc()
-        print(f"## {title}\n\nNo se señala ningún commit. El detalle está en "
-              "el registro.", flush=True)
+        print(f"## {title}\n\nNo commit is singled out. The details are in "
+              "the log.", flush=True)
         return 1
     return 0
 

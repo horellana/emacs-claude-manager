@@ -1,5 +1,8 @@
 ;;; claude-manager-test-helper.el --- Shared test helpers  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Wire format of the private event channel (design D2), used here only to
 ;; build test input:
 ;;

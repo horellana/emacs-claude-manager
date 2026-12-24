@@ -1,4 +1,6 @@
-"""Tests del banco sin pantalla ni Emacs: cálculo, rondas, tabla y árboles.
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Benchmark tests without a screen or Emacs: maths, rounds, table and trees.
 
     python3 -m unittest discover -s bench -p test_bench.py
 """
@@ -23,12 +25,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from bench_testlib import (BENCH_DIR, GIT_ENV, ROOT, column, git, make_repo,
                            numbers, rows_by_scenario, table, write_files)
 
-CPU_SCENARIOS = ("visible", "4, 1 visible", "oculta 5000", "quieto")
-ECHO_SCENARIOS = ("eco reposo", "eco seguido")
+CPU_SCENARIOS = ("visible", "4, 1 visible", "hidden 5000", "still")
+ECHO_SCENARIOS = ("echo idle", "echo typing")
 
 
 def load_bench():
-    """Carga bench/bench.py por su ruta: `bench' es también esta carpeta."""
+    """Load bench/bench.py by path: `bench' is also this folder."""
     spec = importlib.util.spec_from_file_location("bench_cli",
                                                   BENCH_DIR / "bench.py")
     module = importlib.util.module_from_spec(spec)
@@ -46,18 +48,18 @@ class BenchCase(unittest.TestCase):
         try:
             self.bench = load_bench()
         except FileNotFoundError:
-            self.fail("no existe bench/bench.py")
+            self.fail("there is no bench/bench.py")
 
-    # Mediciones simuladas
+    # Simulated measurements
 
     def sample(self, value, scenario="visible", reads=20, draws=5):
-        """La medición de un escenario; el eco solo tiene valor."""
+        """The measurement of a scenario; an echo only has a value."""
         if scenario in ECHO_SCENARIOS:
             return {"value": value}
         return {"value": value, "reads": reads, "draws": draws}
 
     def rounds(self, scenario, pairs):
-        """Rondas de SCENARIO a partir de PAIRS de (base, nuevo)."""
+        """Rounds of SCENARIO built from PAIRS of (base, new)."""
         return [{"base": {scenario: self.sample(b, scenario)},
                  "new": {scenario: self.sample(n, scenario)}}
                 for b, n in pairs]
@@ -112,8 +114,8 @@ class WorseMarkTest(BenchCase):
         self.assertFalse(field(row, "worse"))
 
     def test_each_scenario_is_judged_against_its_own_margin(self):
-        for strict, lax in (("visible", "quieto"),
-                            ("eco reposo", "eco seguido")):
+        for strict, lax in (("visible", "still"),
+                            ("echo idle", "echo typing")):
             with self.subTest(strict=strict, lax=lax):
                 rounds = [{
                     "base": {s: self.sample(10, s) for s in (strict, lax)},
@@ -142,17 +144,17 @@ class ScenariosTest(BenchCase):
                 self.assertIn(scenario.unit, ("%", "ms"))
 
     def test_cpu_scenarios_open_the_terminals_of_the_design(self):
-        # nombre: (terminales, visible, líneas de historial, fotogramas/s)
+        # name: (terminals, visible, history lines, frames/s)
         expected = {"visible": (1, True, 0, 20),
                     "4, 1 visible": (4, True, 0, 20),
-                    "oculta 5000": (1, False, 5000, 20)}
+                    "hidden 5000": (1, False, 5000, 20)}
         for name, shape in expected.items():
             with self.subTest(name):
                 s = self.bench.SCENARIOS[name]
                 self.assertEqual(shape, (s.terminals, s.visible, s.history,
                                          s.hz))
                 self.assertEqual(0, s.keys)
-        quiet = self.bench.SCENARIOS["quieto"]
+        quiet = self.bench.SCENARIOS["still"]
         self.assertEqual((0, 0), (quiet.hz, quiet.keys))
 
     def test_echo_scenarios_type_in_a_visible_terminal_resting_or_not(self):
@@ -161,17 +163,17 @@ class ScenariosTest(BenchCase):
                 s = self.bench.SCENARIOS[name]
                 self.assertEqual((1, True), (s.terminals, s.visible))
                 self.assertGreater(s.keys, 0)
-        # Una sesión vuelve al reposo 1 s después de una tecla.
-        self.assertGreater(self.bench.SCENARIOS["eco reposo"].gap, 1.0)
-        self.assertLess(self.bench.SCENARIOS["eco seguido"].gap, 1.0)
+        # A session goes back to idle 1 s after a key.
+        self.assertGreater(self.bench.SCENARIOS["echo idle"].gap, 1.0)
+        self.assertLess(self.bench.SCENARIOS["echo typing"].gap, 1.0)
 
 
 class Measure:
-    """Medición simulada.
+    """Simulated measurement.
 
-    Cada llamada da el siguiente paso de SCRIPT, una excepción que lanzar o
-    None; agotado el guion, todas miden bien.  El valor de cada medición es el
-    número de la llamada, para saber cuál se usó.
+    Each call takes the next step of SCRIPT, an exception to raise or None;
+    once the script runs out, all of them measure well.  The value of each
+    measurement is the number of the call, to know which one was used.
     """
 
     def __init__(self, script=()):
@@ -187,7 +189,7 @@ class Measure:
 
 
 class RoundsTest(BenchCase):
-    def invalid(self, reason="visible: ritmo lento"):
+    def invalid(self, reason="visible: slow rate"):
         return self.bench.InvalidRound(reason)
 
     def test_rounds_alternate_which_tree_goes_first(self):
@@ -196,14 +198,14 @@ class RoundsTest(BenchCase):
         self.assertEqual(["base", "new", "new", "base",
                           "base", "new", "new", "base"], measure.calls)
         self.assertEqual(4, len(result))
-        # Cada medición queda bajo su árbol, sea cual sea el orden.
+        # Each measurement stays under its tree, whatever the order.
         self.assertEqual(
             [(1, 2), (4, 3), (5, 6), (8, 7)],
             [(r["base"]["visible"]["value"], r["new"]["visible"]["value"])
              for r in result])
 
     def test_invalid_second_measurement_repeats_the_whole_pair(self):
-        # La segunda ronda va new, base: falla base, su segundo árbol.
+        # The second round goes new, base: base, its second tree, fails.
         measure = Measure([None, None, None, self.invalid()])
         result = self.bench.run_rounds(measure, 2, 3)
         self.assertEqual(["base", "new", "new", "base", "new", "base"],
@@ -236,7 +238,7 @@ class RoundsTest(BenchCase):
         self.assertEqual(4, len(measure.calls))
 
     def test_limit_counts_the_invalid_rounds_of_the_whole_run(self):
-        # Una o dos inválidas por ronda, nunca cuatro seguidas.
+        # One or two invalid ones per round, never four in a row.
         measure = Measure([self.invalid(), None, None,
                            self.invalid(), None, None,
                            self.invalid(), self.invalid()])
@@ -245,24 +247,24 @@ class RoundsTest(BenchCase):
         self.assertEqual(8, len(measure.calls))
 
     def test_limit_message_says_how_many_where_and_why(self):
-        # Base falla una vez y después new siempre: con un fallo en la base,
-        # el tope agotado sigue siendo un banco roto.
+        # Base fails once and then new always: with a failure in the base, the
+        # exhausted limit is still a broken benchmark.
         script = [self.invalid()]
         for _ in range(6):
-            failure = self.invalid("quieto: el programa fue demasiado lento")
-            # La ronda 0 va base, new en todos los intentos.
+            failure = self.invalid("still: the program was too slow")
+            # Round 0 goes base, new in every attempt.
             script += [None, failure]
         measure = Measure(script)
         with self.assertRaises(self.bench.BenchBroken) as broken:
             self.bench.run_rounds(measure, 1, 6)
         message = str(broken.exception)
         self.assertRegex(message, r"\b7\b")
-        self.assertRegex(message, r"\b(new|nuevo)\b")
-        self.assertIn("quieto", message)
-        self.assertIn("el programa fue demasiado lento", message)
+        self.assertRegex(message, r"\bnew\b")
+        self.assertIn("still", message)
+        self.assertIn("the program was too slow", message)
 
     def test_broken_bench_stops_at_the_first_attempt(self):
-        measure = Measure([self.bench.BenchBroken("el compositor no arranca")])
+        measure = Measure([self.bench.BenchBroken("the compositor does not start")])
         with self.assertRaises(self.bench.BenchBroken):
             self.bench.run_rounds(measure, 3, 5)
         self.assertEqual(["base"], measure.calls)
@@ -273,7 +275,7 @@ class ValidityTest(BenchCase):
         try:
             check(*args)
         except self.bench.InvalidRound as error:
-            self.fail(f"{args} debía ser válido: {error}")
+            self.fail(f"{args} should have been valid: {error}")
 
     def assertInvalid(self, check, *args):
         with self.assertRaises(self.bench.InvalidRound, msg=str(args)):
@@ -296,7 +298,7 @@ class ValidityTest(BenchCase):
         self.assertInvalid(self.bench.check_frames, 0, [0], [5], 3.0)
 
     def test_terminal_showing_a_recent_frame_is_valid(self):
-        # 0,2 s de agrupación a 20 Hz son cuatro fotogramas.
+        # 0.2 s of grouping at 20 Hz are four frames.
         self.assertValid(self.bench.check_shown, 20,
                          [200, 200], [200, 196])
 
@@ -335,16 +337,16 @@ class ValidityTest(BenchCase):
 
 
 class TempDirCase(BenchCase):
-    """Directorio temporal y git aislado de la configuración del usuario."""
+    """Temporary directory and git isolated from the user's configuration."""
 
     def setUp(self):
         super().setUp()
         directory = tempfile.TemporaryDirectory(prefix="cmbu-")
         self.addCleanup(directory.cleanup)
         self.tmp = pathlib.Path(directory.name)
-        # Sin Emacs: con una medición inyectada no hace falta ninguno.
+        # No Emacs: with an injected measurement none is needed.
         env = mock.patch.dict(os.environ, {**GIT_ENV,
-                                           "EMACS": "/no/hay/emacs"})
+                                           "EMACS": "/there/is/no/emacs"})
         env.start()
         self.addCleanup(env.stop)
 
@@ -352,25 +354,25 @@ class TempDirCase(BenchCase):
 class MainCase(TempDirCase):
     def setUp(self):
         super().setUp()
-        repo = make_repo(self.tmp / "repo", {"paquete.el": ";; v1\n"})
+        repo = make_repo(self.tmp / "repo", {"package.el": ";; v1\n"})
         previous = os.getcwd()
         os.chdir(repo)
         self.addCleanup(os.chdir, previous)
 
     def main(self, *argv, measure, refs=("HEAD", ".")):
-        """Ejecuta `main' y devuelve (código, stdout, stderr)."""
+        """Run `main' and return (code, stdout, stderr)."""
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
                 code = self.bench.main([*refs, *argv], measure=measure)
-            except SystemExit as stop:  # así salen los errores de argparse
+            except SystemExit as stop:  # this is how argparse errors exit
                 code = stop.code
         return code, out.getvalue(), err.getvalue()
 
     def fake(self, base, new):
-        """Medición de todos los escenarios que anota sus llamadas.
+        """Measurement of every scenario that records its calls.
 
-        BASE y NEW son el valor de cada árbol, o un dict por escenario.
+        BASE and NEW are the value of each tree, or a dict per scenario.
         """
         calls = []
 
@@ -394,47 +396,47 @@ class ExitCodeTest(MainCase):
                                    measure=self.fake(1, new))
         self.assertEqual(0, code, err)
         marked = [name for name, row in rows_by_scenario(out).items()
-                  if "empeora" in " ".join(row)]
+                  if "worse" in " ".join(row)]
         self.assertEqual(["visible"], marked)
-        self.assertNotIn("banco roto", out + err)
+        self.assertNotIn("broken benchmark", out + err)
 
     def test_run_without_regressions_marks_nothing(self):
         code, out, err = self.main("--rounds", "2", measure=self.fake(7, 7))
         self.assertEqual(0, code, err)
         self.assertTrue(rows_by_scenario(out))
-        self.assertNotIn("empeora", out + err)
+        self.assertNotIn("worse", out + err)
 
     def test_too_many_invalid_rounds_exit_as_a_broken_bench_without_table(self):
         def measure(tree):
-            raise self.bench.InvalidRound("visible: ritmo lento")
+            raise self.bench.InvalidRound("visible: slow rate")
 
         code, out, err = self.main("--max-invalid", "2", measure=measure)
         self.assertNotIn(code, (0, None))
-        self.assertIn("banco roto", err)
+        self.assertIn("broken benchmark", err)
         self.assertEqual(([], []), table(out))
-        self.assertNotIn("empeora", out + err)
+        self.assertNotIn("worse", out + err)
 
     def test_broken_bench_is_reported_after_a_single_attempt(self):
-        measure = Measure([self.bench.BenchBroken("el compositor no arranca")])
+        measure = Measure([self.bench.BenchBroken("the compositor does not start")])
         code, out, err = self.main(measure=measure)
         self.assertNotIn(code, (0, None))
-        self.assertIn("banco roto", err)
-        self.assertIn("el compositor no arranca", err)
+        self.assertIn("broken benchmark", err)
+        self.assertIn("the compositor does not start", err)
         self.assertEqual(1, len(measure.calls))
 
     def test_unexpected_error_is_reported_as_a_broken_bench(self):
         code, out, err = self.main(
-            measure=Measure([RuntimeError("se llenó el disco")]))
+            measure=Measure([RuntimeError("the disk filled up")]))
         self.assertNotIn(code, (0, None))
-        self.assertIn("banco roto", err)
-        self.assertIn("se llenó el disco", err)
+        self.assertIn("broken benchmark", err)
+        self.assertIn("the disk filled up", err)
 
 
 class FailOnRegressionTest(MainCase):
     def test_exit_code_three_only_for_a_regression_with_the_same_table(self):
-        for name, base, new, expected in (("empeora", 10, 1000, 3),
-                                          ("igual", 10, 10, 0),
-                                          ("mejora mucho", 1000, 10, 0)):
+        for name, base, new, expected in (("worse", 10, 1000, 3),
+                                          ("same", 10, 10, 0),
+                                          ("much better", 1000, 10, 0)):
             with self.subTest(name):
                 code, plain, err = self.main("--rounds", "2",
                                              measure=self.fake(base, new))
@@ -449,14 +451,14 @@ class FailOnRegressionTest(MainCase):
             self):
         code, out, err = self.main(
             "--fail-on-regression",
-            measure=Measure([self.bench.BenchBroken("el compositor murió")]))
+            measure=Measure([self.bench.BenchBroken("the compositor died")]))
         self.assertEqual(1, code, err)
-        self.assertIn("banco roto", err)
+        self.assertIn("broken benchmark", err)
 
 
 class JsonResultTest(MainCase):
     def measure(self):
-        """Tres rondas en las que solo `visible' sube: 2, 3 y 7."""
+        """Three rounds in which only `visible' goes up: 2, 3 and 7."""
         news = iter((12, 13, 17))
 
         def measure(tree):
@@ -471,7 +473,7 @@ class JsonResultTest(MainCase):
         return measure
 
     def test_json_file_has_one_row_per_scenario_with_the_measured_values(self):
-        path = self.tmp / "resultado.json"
+        path = self.tmp / "result.json"
         code, plain, err = self.main("--rounds", "3", measure=self.measure())
         self.assertEqual(0, code, err)
         code, out, err = self.main("--rounds", "3", "--json", str(path),
@@ -490,8 +492,8 @@ class JsonResultTest(MainCase):
                                  (row["unit"], row["margin"]))
         expected = {
             "visible": (10, 13, 3, 2, 7, 41, 27, True),
-            "quieto": (10, 10, 0, 0, 0, 41, 27, False),
-            "eco reposo": (10, 10, 0, 0, 0, None, None, False),
+            "still": (10, 10, 0, 0, 0, 41, 27, False),
+            "echo idle": (10, 10, 0, 0, 0, None, None, False),
         }
         for name, values in expected.items():
             with self.subTest(name):
@@ -501,15 +503,15 @@ class JsonResultTest(MainCase):
                                 "draws", "worse")))
 
     def test_broken_bench_leaves_no_json_file_not_even_an_older_one(self):
-        for name, old in (("sin archivo previo", None),
-                          ("con un resultado anterior", '{"rows": []}')):
+        for name, old in (("no previous file", None),
+                          ("with an earlier result", '{"rows": []}')):
             with self.subTest(name):
                 path = self.tmp / f"{name}.json"
                 if old:
                     path.write_text(old, encoding="utf-8")
-                # La primera ronda mide bien; el banco se rompe después.
+                # The first round measures well; the benchmark breaks later.
                 measure = Measure([None, None,
-                                   self.bench.BenchBroken("weston murió")])
+                                   self.bench.BenchBroken("weston died")])
                 code, out, err = self.main("--rounds", "3", "--json",
                                            str(path), measure=measure)
                 self.assertEqual(1, code, err)
@@ -518,10 +520,10 @@ class JsonResultTest(MainCase):
 
 class UnmeasurableTreeTest(MainCase):
     def failing(self, trees):
-        """Mide bien salvo que sus primeras llamadas sigan TREES.
+        """Measure well unless its first calls follow TREES.
 
-        TREES dice, por orden, qué árbol falla en cada intento; el último se
-        repite siempre.  Las llamadas quedan en `calls'.
+        TREES says, in order, which tree fails in each attempt; the last one
+        repeats forever.  The calls are left in `calls'.
         """
         pending = list(trees)
         self.calls = []
@@ -531,19 +533,19 @@ class UnmeasurableTreeTest(MainCase):
             if tree == pending[0]:
                 if len(pending) > 1:
                     pending.pop(0)
-                raise self.bench.InvalidRound("visible: ritmo lento")
+                raise self.bench.InvalidRound("visible: slow rate")
             return {"visible": self.sample(10)}
 
         return measure
 
     def run_to_the_limit(self, trees, *options):
-        path = self.tmp / "resultado.json"
+        path = self.tmp / "result.json"
         path.write_text('{"rows": []}', encoding="utf-8")
         code, out, err = self.main(
             "--rounds", "3", "--max-invalid", "2", "--json", str(path),
             *options, measure=self.failing(trees))
         self.assertEqual(([], []), table(out))
-        self.assertFalse(path.exists(), "quedó un resultado")
+        self.assertFalse(path.exists(), "a result was left behind")
         return code, (out + err).lower(), err.lower()
 
     def test_only_the_new_tree_failing_is_a_possible_regression(self):
@@ -551,33 +553,33 @@ class UnmeasurableTreeTest(MainCase):
             with self.subTest(options=options):
                 code, output, err = self.run_to_the_limit(["new"], *options)
                 self.assertEqual(4, code, err)
-                self.assertIn("posible regresión", err)
-                self.assertNotIn("banco roto", output)
+                self.assertIn("possible regression", err)
+                self.assertNotIn("broken benchmark", output)
 
     def test_any_invalid_round_in_the_base_is_still_a_broken_bench(self):
         for name, trees in (
-                ("todas en la base", ["base"]),
-                ("la primera en la base", ["base", "new"]),
-                ("la última en la base", ["new", "new", "base"])):
+                ("all in the base", ["base"]),
+                ("the first in the base", ["base", "new"]),
+                ("the last in the base", ["new", "new", "base"])):
             for options in ((), ("--fail-on-regression",)):
                 with self.subTest(name, options=options):
                     code, output, err = self.run_to_the_limit(trees, *options)
                     self.assertEqual(1, code, err)
-                    self.assertIn("banco roto", err)
-                    self.assertNotIn("posible regresión", output)
+                    self.assertIn("broken benchmark", err)
+                    self.assertNotIn("possible regression", output)
 
     def test_both_trees_failing_from_an_odd_round_is_a_broken_bench(self):
-        # La segunda ronda empieza por el nuevo: los reintentos no llegan a
-        # la base aunque también falle.
+        # The second round starts with the new one: the retries do not reach
+        # the base even though it fails too.
         measure = Measure([None, None,
-                           *(self.bench.InvalidRound("visible: ritmo lento")
+                           *(self.bench.InvalidRound("visible: slow rate")
                              for _ in range(10))])
         code, out, err = self.main("--rounds", "3", "--max-invalid", "2",
                                    measure=measure)
         self.assertEqual(1, code, err)
         self.assertEqual(([], []), table(out))
-        self.assertIn("banco roto", err)
-        self.assertNotIn("posible regresión", (out + err).lower())
+        self.assertIn("broken benchmark", err)
+        self.assertNotIn("possible regression", (out + err).lower())
 
     def test_base_is_measured_once_more_before_blaming_the_new_tree(self):
         code, output, err = self.run_to_the_limit(["new"])
@@ -589,9 +591,9 @@ class UnmeasurableTreeTest(MainCase):
 
         def measure(tree):
             calls.append(tree)
-            # El árbol nuevo solo mide bien la primera vez.
+            # The new tree only measures well the first time.
             if tree == "new" and next(news, True):
-                raise self.bench.InvalidRound("visible: ritmo lento")
+                raise self.bench.InvalidRound("visible: slow rate")
             return {"visible": self.sample(10)}
 
         calls = []
@@ -606,7 +608,7 @@ class UnmeasurableTreeTest(MainCase):
         self.assertEqual(["base", "base", "new", "base", "new"], self.calls)
 
 
-# Sustitutos de weston, Emacs y emacsclient para ejecutar bench.py entero.
+# Stubs of weston, Emacs and emacsclient to run the whole of bench.py.
 
 MARK = "CMB_TEST_MARK"
 
@@ -617,7 +619,7 @@ while True:
     time.sleep(1)
 """
 
-# Lo común de emacs y emacsclient: el estado vive junto al socket del servidor.
+# Shared by emacs and emacsclient: the state lives next to the server socket.
 STUB_COMMON = """
 import json, os, pathlib, re, sys, time
 
@@ -634,7 +636,7 @@ def load(path):
     return json.loads(path.read_text()) if path.exists() else None
 
 def save(path, value):
-    temporary = path.with_suffix(".nuevo")
+    temporary = path.with_suffix(".new")
     temporary.write_text(json.dumps(value))
     temporary.replace(path)
 """
@@ -645,15 +647,15 @@ if "--batch" in sys.argv:
 socket = pathlib.Path(os.environ["BENCH_SOCKET"])
 socket.touch()
 while True:
-    if run := load(socket.parent / "terminales.json"):
+    if run := load(socket.parent / "terminals.json"):
         write_counters(run)
     time.sleep(0.02)
 """
 
-# Cada eco llega ECHO_DELAY segundos después de su tecla.
+# Each echo arrives ECHO_DELAY seconds after its key.
 STUB_CLIENT = r"""
 directory = pathlib.Path(sys.argv[sys.argv.index("-s") + 1]).parent
-terminals, echo = directory / "terminales.json", directory / "eco.json"
+terminals, echo = directory / "terminals.json", directory / "echo.json"
 form = sys.argv[-1]
 function = form[1:-1].split()[0]
 result = True
@@ -683,13 +685,13 @@ elif function == "bench-echo-results":
               if time.time() >= typed["start"] + typed["gap"] * (i + 1)
               + ECHO_DELAY]
 else:
-    sys.exit(f"el sustituto no conoce {function}")
+    sys.exit(f"the stub does not know {function}")
 print(json.dumps(json.dumps(result)))
 """
 
 
 def marked_processes(mark):
-    """Los PID vivos que heredaron la marca MARK; nunca los de otros."""
+    """The live PIDs that inherited the mark MARK; never those of others."""
     needle = f"{MARK}={mark}".encode()
     found = []
     for entry in os.listdir("/proc"):
@@ -702,13 +704,13 @@ def marked_processes(mark):
 
 
 class StubbedRunTest(unittest.TestCase):
-    """bench.py como proceso, sin Emacs ni pantalla reales."""
+    """bench.py as a process, without a real Emacs or screen."""
 
     def start(self, *args, echo_delay=0.0, hangup=signal.SIG_DFL):
         directory = tempfile.TemporaryDirectory(prefix="cmbu-")
         self.addCleanup(directory.cleanup)
         scratch = pathlib.Path(directory.name)
-        self.started = scratch / "midiendo"
+        self.started = scratch / "measuring"
         self.tmpdir = scratch / "t"
         self.tmpdir.mkdir()
         (scratch / "bin").mkdir()
@@ -725,7 +727,7 @@ class StubbedRunTest(unittest.TestCase):
         script("weston", STUB_WESTON)
         script("emacsclient", STUB_COMMON + constants + STUB_CLIENT)
         emacs = script("emacs", STUB_COMMON + STUB_EMACS)
-        tree = make_repo(scratch / "arbol", {"paquete.el": "(provide 'p)\n"})
+        tree = make_repo(scratch / "tree", {"package.el": "(provide 'p)\n"})
         self.mark = uuid.uuid4().hex
         env = {**os.environ, **GIT_ENV, MARK: self.mark, "EMACS": str(emacs),
                "PATH": f"{scratch / 'bin'}:{os.environ['PATH']}",
@@ -750,31 +752,31 @@ class StubbedRunTest(unittest.TestCase):
         try:
             out, err = process.communicate(timeout=30)
         except subprocess.TimeoutExpired:
-            self.fail("bench.py no termina")
+            self.fail("bench.py does not finish")
         return process.returncode, out, err
 
     def wait_until_measuring(self, process):
         end = time.monotonic() + 20
         while not self.started.exists():
             if process.poll() is not None:
-                self.fail("terminó antes de medir:\n"
+                self.fail("ended before measuring:\n"
                           + process.communicate()[1][-3000:])
-            self.assertLess(time.monotonic(), end, "no llegó a medir")
+            self.assertLess(time.monotonic(), end, "never got to measure")
             time.sleep(0.02)
 
     def test_echo_arriving_after_several_seconds_is_measured_as_slow(self):
-        process = self.start("--scenario", "eco seguido", echo_delay=4.0)
+        process = self.start("--scenario", "echo typing", echo_delay=4.0)
 
         code, out, err = self.finish(process)
 
         self.assertEqual(0, code, err[-3000:])
         header = table(out)[0]
-        row = rows_by_scenario(out)["eco seguido"]
-        for tree in ("base", "nuevo"):
+        row = rows_by_scenario(out)["echo typing"]
+        for tree in ("base", "new"):
             self.assertEqual([4000], numbers(row[column(header, tree)]))
 
     def test_hangup_stops_the_measurement_and_cleans_up(self):
-        process = self.start("--scenario", "quieto", "--seconds", "20")
+        process = self.start("--scenario", "still", "--seconds", "20")
         self.wait_until_measuring(process)
 
         process.send_signal(signal.SIGHUP)
@@ -784,11 +786,11 @@ class StubbedRunTest(unittest.TestCase):
         end = time.monotonic() + 5
         while marked_processes(self.mark) and time.monotonic() < end:
             time.sleep(0.05)
-        self.assertEqual([], marked_processes(self.mark), "quedan procesos")
+        self.assertEqual([], marked_processes(self.mark), "processes remain")
         self.assertEqual([], sorted(p.name for p in self.tmpdir.iterdir()))
 
     def test_hangup_already_ignored_does_not_stop_the_run(self):
-        process = self.start("--scenario", "quieto", "--seconds", "1",
+        process = self.start("--scenario", "still", "--seconds", "1",
                              hangup=signal.SIG_IGN)
         self.wait_until_measuring(process)
 
@@ -796,19 +798,19 @@ class StubbedRunTest(unittest.TestCase):
         code, out, err = self.finish(process)
 
         self.assertEqual(0, code, err[-3000:])
-        self.assertEqual(["quieto"], list(rows_by_scenario(out)))
+        self.assertEqual(["still"], list(rows_by_scenario(out)))
 
 
 class TableTest(MainCase):
     def rows(self):
-        """La tabla de tres rondas: visible sube, quieto baja."""
+        """The table of three rounds: visible goes up, still goes down."""
         rounds = []
         for new in (13, 15, 19):
             base, after = {}, {}
             for name in self.bench.SCENARIOS:
                 base[name] = self.sample(10, name, reads=88, draws=77)
                 after[name] = self.sample(new, name, reads=41, draws=27)
-            after["quieto"] = self.sample(20 - new, "quieto",
+            after["still"] = self.sample(20 - new, "still",
                                           reads=41, draws=27)
             rounds.append({"base": base, "new": after})
         margins = dict.fromkeys(self.bench.SCENARIOS, 1000.0)
@@ -830,7 +832,7 @@ class TableTest(MainCase):
         text = self.rows()
         header, row = table(text)[0], rows_by_scenario(text)["visible"]
         self.assertEqual([10], numbers(row[column(header, "base")]))
-        self.assertEqual([15], numbers(row[column(header, "nuevo")]))
+        self.assertEqual([15], numbers(row[column(header, "new")]))
         joined = " ".join(row[1:])
         self.assertRegex(joined, r"\+5(?![\d])")
         self.assertIn(3, numbers(joined))
@@ -838,35 +840,35 @@ class TableTest(MainCase):
         self.assertIn("%", joined)
 
     def test_improvement_is_shown_with_a_minus_sign(self):
-        row = rows_by_scenario(self.rows())["quieto"]
+        row = rows_by_scenario(self.rows())["still"]
         self.assertRegex(" ".join(row[1:]), r"-5(?![\d])")
 
     def test_cpu_row_shows_the_reads_and_draws_of_the_new_tree(self):
         text = self.rows()
         header, row = table(text)[0], rows_by_scenario(text)["visible"]
-        self.assertEqual([41], numbers(row[column(header, "lecturas")]))
-        self.assertEqual([27], numbers(row[column(header, "dibujos")]))
+        self.assertEqual([41], numbers(row[column(header, "reads")]))
+        self.assertEqual([27], numbers(row[column(header, "draws")]))
 
     def test_echo_row_has_milliseconds_and_no_reads_or_draws(self):
         text = self.rows()
-        header, row = table(text)[0], rows_by_scenario(text)["eco reposo"]
+        header, row = table(text)[0], rows_by_scenario(text)["echo idle"]
         self.assertIn("ms", " ".join(row[1:]))
-        self.assertEqual([], numbers(row[column(header, "lecturas")]))
-        self.assertEqual([], numbers(row[column(header, "dibujos")]))
+        self.assertEqual([], numbers(row[column(header, "reads")]))
+        self.assertEqual([], numbers(row[column(header, "draws")]))
 
 
 class ArgumentsTest(MainCase):
     def test_unknown_scenario_is_rejected_listing_the_valid_ones(self):
         measure = self.fake(1, 1)
-        code, out, err = self.main("--scenario", "inventado", measure=measure)
+        code, out, err = self.main("--scenario", "made-up", measure=measure)
         self.assertNotIn(code, (0, None))
-        self.assertIn("inventado", err)
+        self.assertIn("made-up", err)
         for name in self.bench.SCENARIOS:
             self.assertIn(name, err)
         self.assertEqual([], measure.calls)
 
     def test_round_count_that_is_not_a_positive_integer_is_rejected(self):
-        for rounds in ("0", "-2", "muchas"):
+        for rounds in ("0", "-2", "many"):
             with self.subTest(rounds=rounds):
                 measure = self.fake(1, 1)
                 code, out, err = self.main(f"--rounds={rounds}",
@@ -878,9 +880,9 @@ class ArgumentsTest(MainCase):
     def test_only_the_chosen_scenarios_are_shown(self):
         code, out, err = self.main(
             "--rounds", "1", "--scenario", "visible",
-            "--scenario", "eco reposo", measure=self.fake(1, 1))
+            "--scenario", "echo idle", measure=self.fake(1, 1))
         self.assertEqual(0, code, err)
-        self.assertEqual({"visible", "eco reposo"}, set(rows_by_scenario(out)))
+        self.assertEqual({"visible", "echo idle"}, set(rows_by_scenario(out)))
 
 
 class TreesTest(TempDirCase):
@@ -888,7 +890,7 @@ class TreesTest(TempDirCase):
         super().setUp()
         self.repo = make_repo(self.tmp / "repo", {
             "a.el": ";; a v1\n", "b.el": ";; b v1\n", "c.el": ";; c v1\n"})
-        self.dest = self.tmp / "copia"
+        self.dest = self.tmp / "copy"
 
     def text(self, name):
         return (self.dest / name).read_text(encoding="utf-8")
@@ -900,29 +902,29 @@ class TreesTest(TempDirCase):
                 git(self.repo, "worktree", "list"))
 
     def test_git_reference_gives_its_content_and_leaves_the_repo_alone(self):
-        write_files(self.repo, {"a.el": ";; a sucio\n", "nuevo.el": ";; n\n"})
+        write_files(self.repo, {"a.el": ";; a dirty\n", "new.el": ";; n\n"})
         (self.repo / "b.el").unlink()
-        write_files(self.repo, {"c.el": ";; c preparado\n"})
+        write_files(self.repo, {"c.el": ";; c staged\n"})
         git(self.repo, "add", "c.el")
         before = self.state()
         self.bench.export_ref(self.repo, "HEAD", self.dest)
         self.assertEqual(";; a v1\n", self.text("a.el"))
         self.assertEqual(";; b v1\n", self.text("b.el"))
         self.assertEqual(";; c v1\n", self.text("c.el"))
-        self.assertFalse((self.dest / "nuevo.el").exists())
+        self.assertFalse((self.dest / "new.el").exists())
         self.assertEqual(before, self.state())
 
     def test_current_tree_includes_uncommitted_and_untracked_sources(self):
-        write_files(self.repo, {"a.el": ";; a sin preparar\n",
-                                "b.el": ";; b preparado\n",
-                                "nuevo.el": ";; sin seguimiento\n",
-                                "otro.el": ";; nuevo preparado\n"})
-        git(self.repo, "add", "b.el", "otro.el")
+        write_files(self.repo, {"a.el": ";; a unstaged\n",
+                                "b.el": ";; b staged\n",
+                                "new.el": ";; untracked\n",
+                                "other.el": ";; new staged\n"})
+        git(self.repo, "add", "b.el", "other.el")
         self.bench.copy_worktree(self.repo, self.dest)
-        self.assertEqual(";; a sin preparar\n", self.text("a.el"))
-        self.assertEqual(";; b preparado\n", self.text("b.el"))
-        self.assertEqual(";; sin seguimiento\n", self.text("nuevo.el"))
-        self.assertEqual(";; nuevo preparado\n", self.text("otro.el"))
+        self.assertEqual(";; a unstaged\n", self.text("a.el"))
+        self.assertEqual(";; b staged\n", self.text("b.el"))
+        self.assertEqual(";; untracked\n", self.text("new.el"))
+        self.assertEqual(";; new staged\n", self.text("other.el"))
 
     def test_current_tree_leaves_out_deleted_sources(self):
         (self.repo / "a.el").unlink()
@@ -933,11 +935,11 @@ class TreesTest(TempDirCase):
         self.assertFalse((self.dest / "b.el").exists())
 
     def test_current_tree_leaves_out_compiled_files(self):
-        for name, ignore in (("sin-gitignore", None), ("ignorados", "*.elc\n")):
+        for name, ignore in (("no-gitignore", None), ("ignored", "*.elc\n")):
             with self.subTest(name):
                 if ignore:
                     write_files(self.repo, {".gitignore": ignore})
-                write_files(self.repo, {"a.elc": "compilado viejo"})
+                write_files(self.repo, {"a.elc": "old compiled file"})
                 dest = self.tmp / name
                 self.bench.copy_worktree(self.repo, dest)
                 self.assertTrue((dest / "a.el").exists())
@@ -948,14 +950,14 @@ class MissingRefTest(MainCase):
     def test_unknown_git_reference_is_named_and_nothing_is_measured(self):
         measure = self.fake(1, 1)
         code, out, err = self.main(measure=measure,
-                                   refs=("no-existe-esta-ref", "."))
+                                   refs=("no-such-ref", "."))
         self.assertNotIn(code, (0, None))
-        self.assertIn("no-existe-esta-ref", err)
+        self.assertIn("no-such-ref", err)
         self.assertEqual([], measure.calls)
 
 
 class RepositoryTest(unittest.TestCase):
-    """El Makefile y el .gitignore del repo; no necesitan bench.py."""
+    """The Makefile and .gitignore of the repo; they do not need bench.py."""
 
     def dry_run(self, *args):
         env = {k: v for k, v in os.environ.items()
@@ -968,23 +970,23 @@ class RepositoryTest(unittest.TestCase):
         return result.stdout
 
     def test_bench_target_compares_against_the_reference_with_that_emacs(self):
-        out = self.dry_run("bench", "REF=ref-de-prueba",
-                           "EMACS=/opt/emacs-de-prueba")
+        out = self.dry_run("bench", "REF=test-ref",
+                           "EMACS=/opt/test-emacs")
         self.assertIn("bench.py", out)
-        self.assertIn("ref-de-prueba", out)
-        self.assertIn("/opt/emacs-de-prueba", out)
+        self.assertIn("test-ref", out)
+        self.assertIn("/opt/test-emacs", out)
 
     def test_bisect_target_passes_both_commits_the_emacs_and_the_options(self):
-        out = self.dry_run("bench-bisect", "GOOD=ref-buena",
-                           "EMACS=/opt/emacs-de-prueba",
+        out = self.dry_run("bench-bisect", "GOOD=good-ref",
+                           "EMACS=/opt/test-emacs",
                            "BENCH_ARGS=--rounds 2")
         self.assertRegex(
-            out, r"bisect_regression\.py['\"]? +['\"]?ref-buena['\"]? "
+            out, r"bisect_regression\.py['\"]? +['\"]?good-ref['\"]? "
                  r"+['\"]?HEAD\b")
-        self.assertIn("/opt/emacs-de-prueba", out)
+        self.assertIn("/opt/test-emacs", out)
         self.assertIn("--rounds 2", out)
-        out = self.dry_run("bench-bisect", "GOOD=ref-buena", "BAD=ref-mala")
-        self.assertRegex(out, r"ref-buena['\"]? +['\"]?ref-mala")
+        out = self.dry_run("bench-bisect", "GOOD=good-ref", "BAD=bad-ref")
+        self.assertRegex(out, r"good-ref['\"]? +['\"]?bad-ref")
 
     def test_bisect_target_without_the_good_commit_fails_showing_its_usage(
             self):
@@ -993,12 +995,12 @@ class RepositoryTest(unittest.TestCase):
                             "BAD", "BENCH_ARGS")}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         result = subprocess.run(
-            ["make", "-C", str(ROOT), "bench-bisect", "EMACS=/no/hay/emacs"],
+            ["make", "-C", str(ROOT), "bench-bisect", "EMACS=/there/is/no/emacs"],
             capture_output=True, text=True, timeout=30, env=env)
         output = result.stdout + result.stderr
         self.assertNotEqual(0, result.returncode, output)
         self.assertIn("GOOD=", output)
-        self.assertRegex(output, r"(?i)\buso\b")
+        self.assertRegex(output, r"(?i)\busage\b")
 
     def test_bench_test_target_runs_the_search_tests_and_not_the_integration(
             self):
@@ -1017,7 +1019,7 @@ class RepositoryTest(unittest.TestCase):
             ["git", "-C", str(ROOT), "-c", "core.excludesFile=/dev/null",
              "check-ignore", "-q", "bench/__pycache__/x.pyc"], timeout=30)
         self.assertEqual(0, result.returncode,
-                         "git no ignora bench/__pycache__")
+                         "git does not ignore bench/__pycache__")
 
 
 if __name__ == "__main__":

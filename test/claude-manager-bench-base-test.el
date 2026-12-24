@@ -1,5 +1,8 @@
 ;;; claude-manager-bench-base-test.el --- Tests for .github/scripts/bench-base  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; performance-benchmarks, decision 7: the weekly benchmark compares HEAD with
 ;; the commit of the last successful run on `main', unless a manual run names
 ;; the base.  These tests run the real script, `.github/scripts/bench-base HEAD
@@ -186,7 +189,7 @@ Return (:code N :out STRING :err STRING)."
 (defun claude-manager-bench-base--should-ask-for-a-manual-run (result head)
   "Assert RESULT failed telling to run by hand on `main' with HEAD as base."
   (claude-manager-bench-base--should-fail
-   result "sin base previa" "manual" "main" head))
+   result "no previous base" "by hand" "main" head))
 
 (ert-deftest claude-manager-bench-base-an-empty-history-is-an-error-that-asks-for-a-manual-run ()
   "T33: nothing to compare with must not end well and become the base."
@@ -340,9 +343,9 @@ Return (:code N :out STRING :err STRING)."
     (dolist (input '("" "[{\"databaseId\":1," "HTTP 502: Bad Gateway\n"))
       (ert-info ((format "%S" input) :prefix "stdin: ")
         (let ((result (claude-manager-bench-base--run input "HEAD")))
-          (claude-manager-bench-base--should-fail result "ilegible")
+          (claude-manager-bench-base--should-fail result "unreadable")
           (let ((case-fold-search t))
-            (should-not (string-match-p "sin base previa"
+            (should-not (string-match-p "no previous base"
                                         (plist-get result :err)))))))))
 
 ;;; T38: an empty manual base

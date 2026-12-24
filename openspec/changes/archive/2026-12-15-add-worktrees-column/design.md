@@ -2,149 +2,149 @@
 
 ## Context
 
-- Las columnas actuales se alimentan de dos fuentes:
-  - eventos de hooks: Herr. y Sub;
-  - lecturas de mejor esfuerzo disparadas por `Stop`: Ctx, que en remoto se lee por ssh sin TRAMP.
-- El estado en memoria de cada sesión vive en el struct `claude-manager-session` (`tool`, `subagents`, `context`), en `claude-manager-model.el`.
-- `claude-manager-remote--run` (`claude-manager-remote.el`) ejecuta un comando por ssh (`BatchMode=yes`, `ConnectTimeout`), pero **espera de forma síncrona** con un bucle `accept-process-output`, de hasta 10 s.
-  - Lo usan el preflight, `--verify-password` y `claude-manager-core--end-orphan`, los tres dentro de comandos interactivos.
-  - No sirve para trabajo disparado por eventos.
-- `claude-manager-remote--login-command` envuelve un script `sh` para ejecutarlo con el PATH de login del host remoto.
-- Claude Code (2.1.347) crea sus worktrees en `<repo>/.claude/worktrees/`.
+- The current columns are fed by two sources:
+  - hook events: Herr. and Sub;
+  - best-effort reads triggered by `Stop`: Ctx, which remotely is read over ssh without TRAMP.
+- The in-memory state of each session lives in the `claude-manager-session` struct (`tool`, `subagents`, `context`), in `claude-manager-model.el`.
+- `claude-manager-remote--run` (`claude-manager-remote.el`) runs a command over ssh (`BatchMode=yes`, `ConnectTimeout`), but **waits synchronously** with an `accept-process-output` loop, up to 10 s.
+  - It is used by the preflight, `--verify-password` and `claude-manager-core--end-orphan`, all three inside interactive commands.
+  - It is no good for event-triggered work.
+- `claude-manager-remote--login-command` wraps an `sh` script to run it with the remote host's login PATH.
+- Claude Code (2.1.347) creates its worktrees in `<repo>/.claude/worktrees/`.
 
-Las reglas de qué se cuenta y cuándo están en `specs/session-panel/spec.md` y `specs/remote-sessions/spec.md`.
+The rules for what is counted and when are in `specs/session-panel/spec.md` and `specs/remote-sessions/spec.md`.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Un único camino de ejecución asíncrono, el mismo para local y remoto, para el cálculo de worktrees.
-- El handler de eventos solo marca repos y programa trabajo. Ningún `du` ni ssh corre dentro del handler.
-- Un núcleo asíncrono de ssh sobre el que se reimplementa el `--run` síncrono, sin cambiar su contrato.
+- A single asynchronous execution path, the same for local and remote, for the worktrees computation.
+- The event handler only marks repos and schedules work. No `du` or ssh runs inside the handler.
+- An asynchronous ssh core on which the synchronous `--run` is reimplemented, without changing its contract.
 
 **Non-Goals:**
-- Migrar el preflight, `end-orphan` y la verificación de la contraseña a callbacks. Irá en otro change.
-- Persistir el valor de `WT` entre reinicios de Emacs. Es estado en memoria, igual que Ctx.
-- Vigilar el sistema de archivos (inotify o fswatch).
+- Migrating the preflight, `end-orphan` and the password verification to callbacks. It will go in another change.
+- Persisting the `WT` value across Emacs restarts. It is in-memory state, like Ctx.
+- Watching the file system (inotify or fswatch).
 
 ## Decisions
 
-### D1. Pull con un script, no hooks `WorktreeCreate`/`WorktreeRemove`
-En Claude Code, `WorktreeCreate` y `WorktreeRemove` **reemplazan** la creación y el borrado de worktrees: el hook debe crear el worktree e imprimir su ruta. Inyectarlos por `--settings` nos haría responsables de `git worktree add` en cada sesión, lo que rompe "`claude` sin modificar".
+### D1. Pull with a script, not `WorktreeCreate`/`WorktreeRemove` hooks
+In Claude Code, `WorktreeCreate` and `WorktreeRemove` **replace** the creation and deletion of worktrees: the hook must create the worktree and print its path. Injecting them through `--settings` would make us responsible for `git worktree add` in every session, which breaks "`claude` unmodified".
 
-**Alternativas descartadas:**
-- **Leer `tool_response` de `PostToolUse` para `EnterWorktree` o `Agent`.** Es un formato interno, exige ampliar el filtro jq del hook y no sobrevive a `--resume` ni a los borrados hechos fuera de Claude.
-- **Elegido: consultar git.** Se pregunta a git por los worktrees existentes cada vez que hace falta.
+**Rejected alternatives:**
+- **Reading `tool_response` of `PostToolUse` for `EnterWorktree` or `Agent`.** It is an internal format, requires extending the hook's jq filter and does not survive `--resume` or deletions done outside Claude.
+- **Chosen: query git.** git is asked for the existing worktrees every time it is needed.
 
-### D2. Un script POSIX `sh` idéntico en local y en remoto
-Una constante con un script que recibe `dir` y escribe líneas con prefijo:
+### D2. A POSIX `sh` script identical locally and remotely
+A constant with a script that receives `dir` and writes prefixed lines:
 
 ```
 cd "$dir" 2>/dev/null || exit 3
 command -v git >/dev/null 2>&1 || exit 4
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo NOREPO; exit 0; }
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 5
-# repo principal = directorio padre de $common cuando termina en /.git
-git worktree list --porcelain  -> se filtran en sh los bloques cuya ruta empieza por
-                                  "$top/.claude/worktrees/" y que no tienen linea "prunable"
-du -sk -- w1 w2 ...            -> UNA invocacion (los hardlinks entre worktrees cuentan una vez)
-salida:
-COMMON <ruta absoluta del git-common-dir>
-WT <kb> <ruta>              (una por worktree)
-INSIDE <ruta del worktree que contiene $dir, si lo hay>
-NOREPO                      (el dir no esta en un repo git: celda vacia, no es un fallo)
+# main repo = parent directory of $common when it ends in /.git
+git worktree list --porcelain  -> blocks are filtered in sh whose path starts with
+                                  "$top/.claude/worktrees/" and that have no "prunable" line
+du -sk -- w1 w2 ...            -> ONE invocation (hardlinks between worktrees count once)
+output:
+COMMON <absolute path of git-common-dir>
+WT <kb> <path>              (one per worktree)
+INSIDE <path of the worktree that contains $dir, if any>
+NOREPO                      (dir is not in a git repo: empty cell, not a failure)
 ```
 
-Con el argumento `resolve`, el script solo escribe `COMMON` (o `NOREPO`) y no ejecuta `du`. Ver D4.
+With the `resolve` argument, the script only writes `COMMON` (or `NOREPO`) and does not run `du`. See D4.
 
-- En local se ejecuta con `sh -c`. En remoto se envuelve con `claude-manager-remote--login-command` y se lanza por ssh.
-- `du -sk` y `git worktree list --porcelain` dan la misma salida en GNU y en BSD/macOS. No se usan `-b`, `--apparent-size`, `-h` ni `realpath`.
-- La marca `*` no sale de `INSIDE`, porque el cálculo se lanza una sola vez por repo desde el directorio de una sola sesión. Se obtiene comparando el directorio de cada sesión con las rutas `WT` contadas: el directorio es igual a una de ellas o está dentro. En local se compara tras `file-truename`. `INSIDE` queda como dato de diagnóstico.
+- Locally it runs with `sh -c`. Remotely it is wrapped with `claude-manager-remote--login-command` and launched over ssh.
+- `du -sk` and `git worktree list --porcelain` give the same output on GNU and on BSD/macOS. `-b`, `--apparent-size`, `-h` and `realpath` are not used.
+- The `*` mark does not come from `INSIDE`, because the computation is launched only once per repo from the directory of a single session. It is obtained by comparing each session's directory with the counted `WT` paths: the directory equals one of them or is inside it. Locally they are compared after `file-truename`. `INSIDE` remains as diagnostic data.
 
-**Alternativa descartada:** listar `.claude/worktrees/` con `ls`. Contaría directorios huérfanos que git ya no reconoce y no detectaría los prunable.
+**Rejected alternative:** listing `.claude/worktrees/` with `ls`. It would count orphan directories that git no longer recognizes and would not detect the prunable ones.
 
-**Pendiente de verificar en las pruebas:** el formato `du -sk` de una sola invocación en macOS. Si BSD `du` devuelve las rutas con otra normalización, se emparejan por orden y no por nombre.
+**Pending verification in tests:** the format of a single-invocation `du -sk` on macOS. If BSD `du` returns the paths with a different normalization, they are matched by order and not by name.
 
-**Requisito de versión:** `--path-format=absolute` exige git ≥ 2.31. Si `rev-parse` falla, el script termina con código 5, que se muestra como `?`. No se intenta una alternativa para gits antiguos.
+**Version requirement:** `--path-format=absolute` requires git ≥ 2.31. If `rev-parse` fails, the script ends with code 5, which is shown as `?`. No alternative is attempted for old gits.
 
-### D3. Núcleo asíncrono `claude-manager-remote--run-async`
+### D3. Asynchronous core `claude-manager-remote--run-async`
 `(claude-manager-remote--run-async REMOTE COMMAND INPUT TIMEOUT CALLBACK)`:
-- Hace `make-process` con un sentinel y un timer de timeout.
-- Llama a `CALLBACK` exactamente una vez, con `(EXIT STDOUT STDERR)`. `EXIT` es nil si hubo timeout, y en ese caso se mata el proceso.
-- Con `REMOTE` nil ejecuta `COMMAND` localmente con `sh -c`, así local y remoto comparten el mismo código.
-- Devuelve el proceso, para poder cancelarlo.
+- Does `make-process` with a sentinel and a timeout timer.
+- Calls `CALLBACK` exactly once, with `(EXIT STDOUT STDERR)`. `EXIT` is nil if there was a timeout, and in that case the process is killed.
+- With `REMOTE` nil it runs `COMMAND` locally with `sh -c`, so local and remote share the same code.
+- Returns the process, so it can be cancelled.
 
-`claude-manager-remote--run` pasa a ser un envoltorio que llama a `--run-async` y espera con `accept-process-output` hasta que el callback se ejecute. Conserva su firma, su valor de retorno y el uso de `claude-manager-remote--preflight-timeout`, que `--end-orphan` rebinde a 15 s. Los tests existentes del preflight, `end-orphan` y la contraseña protegen ese contrato sin modificarlos.
+`claude-manager-remote--run` becomes a wrapper that calls `--run-async` and waits with `accept-process-output` until the callback runs. It keeps its signature, its return value and the use of `claude-manager-remote--preflight-timeout`, which `--end-orphan` rebinds to 15 s. The existing preflight, `end-orphan` and password tests protect that contract without modifying them.
 
-**Alternativas descartadas:**
-- **Una función asíncrona aparte, dejando `--run` como está.** Habría dos implementaciones de ssh que mantener.
-- **Migrar ya a los llamadores.** Fuera de alcance, ver Non-Goals.
+**Rejected alternatives:**
+- **A separate asynchronous function, leaving `--run` as it is.** There would be two ssh implementations to maintain.
+- **Migrating the callers now.** Out of scope, see Non-Goals.
 
-### D4. Caché y clave del repo
-- **Clave de host:** `local`, o `(user host port)` del plist remoto.
-- **Clave de repo:** `(host . git-common-dir)`, que se conoce tras el primer cálculo, por la línea `COMMON`.
-- **Tablas en memoria:**
-  - `dir-key`: `(host . dir de sesión)` → clave de repo;
-  - `repo-state`: clave de repo → `(:count :kb :inside-paths :failed :running :dirty :last-run)`.
-- **Mientras no se conoce la clave de repo** de un directorio, primero se resuelve con una llamada barata (el script con `resolve`, sin `du`), y solo después se programa el cálculo bajo la clave de repo. Así nunca hay dos cálculos simultáneos del mismo repo, ni siquiera la primera vez. Costo: un proceso, o un ssh, extra la primera vez por directorio.
-  - La resolución por `(host . dir)` tampoco se duplica: los eventos que llegan mientras se resuelve solo marcan el directorio como pendiente.
-  - Si la resolución falla, la celda muestra `?`. Con `NOREPO`, el directorio queda resuelto como "sin repo", la celda queda vacía y no se vuelve a calcular hasta un `g`.
-- **La fila consulta** su clave de repo. La marca `*` sale de comparar el directorio de la sesión con las rutas `WT` contadas (ver D2), no de `inside-paths`.
+### D4. Cache and repo key
+- **Host key:** `local`, or `(user host port)` from the remote plist.
+- **Repo key:** `(host . git-common-dir)`, which is known after the first computation, from the `COMMON` line.
+- **In-memory tables:**
+  - `dir-key`: `(host . session dir)` → repo key;
+  - `repo-state`: repo key → `(:count :kb :inside-paths :failed :running :dirty :last-run)`.
+- **While the repo key** of a directory is not known, it is first resolved with a cheap call (the script with `resolve`, without `du`), and only then is the computation scheduled under the repo key. That way there are never two simultaneous computations of the same repo, not even the first time. Cost: one extra process, or ssh, the first time per directory.
+  - Resolution by `(host . dir)` is not duplicated either: events that arrive while resolving only mark the directory as pending.
+  - If resolution fails, the cell shows `?`. With `NOREPO`, the directory is resolved as "no repo", the cell stays empty and it is not computed again until a `g`.
+- **The row looks up** its repo key. The `*` mark comes from comparing the session's directory with the counted `WT` paths (see D2), not from `inside-paths`.
 
-### D5. Disparo, intervalo y concurrencia
+### D5. Trigger, interval and concurrency
 ```
-evento Stop/SubagentStop/SessionEnd de la sesion S (repo R)
-  -> mark-dirty R                 (O(1), en el handler)
-  -> run-at-time 0 -> scheduler   (diferido; el handler retorna)
+Stop/SubagentStop/SessionEnd event of session S (repo R)
+  -> mark-dirty R                 (O(1), in the handler)
+  -> run-at-time 0 -> scheduler   (deferred; the handler returns)
 
 scheduler(R):
-  running?          -> dirty=t, salir (se relanza al terminar)
-  now-last < 60 s   -> timer unico para last+60, salir
-  si no             -> running=t, dirty=nil, last=now, --run-async ... 30 s
+  running?          -> dirty=t, exit (relaunched when it ends)
+  now-last < 60 s   -> single timer for last+60, exit
+  otherwise         -> running=t, dirty=nil, last=now, --run-async ... 30 s
 
 callback(R):
-  ok     -> actualizar count/kb/inside, failed=nil
-  error  -> failed=t (conserva count/kb)
-  running=nil; redibujar panel; si dirty -> scheduler(R)
+  ok     -> update count/kb/inside, failed=nil
+  error  -> failed=t (keeps count/kb)
+  running=nil; redraw panel; if dirty -> scheduler(R)
 ```
 
-- `g` (`claude-manager-refresh`) llama al scheduler con `force`, que se salta el intervalo, pero no la regla de un cálculo a la vez por repo.
-- Para no recalcular el mismo repo dos veces, el refresco reúne las claves de las sesiones vivas sin repetirlas.
-- Las sesiones MUERTAS no disparan el cálculo y su celda queda vacía.
-- **Alternativa descartada:** un timer periódico mientras el panel está visible. Gasta `du` y ssh sin cambios reales.
+- `g` (`claude-manager-refresh`) calls the scheduler with `force`, which skips the interval, but not the rule of one computation at a time per repo.
+- So as not to recompute the same repo twice, the refresh collects the keys of the live sessions without repeating them.
+- MUERTA sessions do not trigger the computation and their cell stays empty.
+- **Rejected alternative:** a periodic timer while the panel is visible. It spends `du` and ssh without real changes.
 
-### D6. Formato
-- `<n> <tamaño>` en base 1024 (`K`, `M`, `G`, `T`):
-  - un decimal por debajo de 10 (`1.2G`), entero desde 10 (`340M`);
-  - se redondea primero y después se eligen el formato y la unidad: 10239K da `10M` y 1048575K da `1.0G`;
-  - más `*` si la sesión está dentro de un worktree, y más `?` si el último cálculo falló.
-- `…` si hay un cálculo en curso y no hay valor previo.
-- Celda vacía si `n = 0` (sin fallo), si el directorio no está en un repo git, si la sesión está MUERTA o si nunca se ha calculado.
-- Un fallo con 0 worktrees conocidos, o sin valor previo, muestra `?`: un fallo siempre se ve.
-- La columna se llama `WT`, mide 8 y va después de Ctx y antes de Host.
+### D6. Format
+- `<n> <size>` in base 1024 (`K`, `M`, `G`, `T`):
+  - one decimal below 10 (`1.2G`), integer from 10 (`340M`);
+  - it is rounded first and then the format and unit are chosen: 10239K gives `10M` and 1048575K gives `1.0G`;
+  - plus `*` if the session is inside a worktree, and plus `?` if the last computation failed.
+- `…` if there is a computation in progress and no previous value.
+- Empty cell if `n = 0` (without failure), if the directory is not in a git repo, if the session is MUERTA or if it has never been computed.
+- A failure with 0 known worktrees, or without a previous value, shows `?`: a failure is always visible.
+- The column is called `WT`, is 8 wide and goes after Ctx and before Host.
 
-El formateo es una función pura, probada con tabla de casos.
+The formatting is a pure function, tested with a table of cases.
 
-### D7. Sin dependencias obligatorias nuevas
-`git` y `du` no se añaden al preflight ni a las comprobaciones locales de dependencias. Si faltan, el script sale con código distinto de 0 y se muestra `?`.
+### D7. No new mandatory dependencies
+`git` and `du` are not added to the preflight or to the local dependency checks. If they are missing, the script exits with a code other than 0 and `?` is shown.
 
 ## Risks / Trade-offs
 
-- **[`du` caro en repos enormes]**
-  - Mitigaciones: el timeout de 30 s, un solo cálculo por repo y el intervalo de 60 s. En el peor caso se ve `?` y no hay más intentos hasta el siguiente evento.
-- **[Doble conteo visual]**
-  - Dos sesiones del mismo repo muestran el mismo tamaño y sumarlas da el doble. El spec acepta este comportamiento, y el encabezado y el README lo explican.
-- **[Atribución aproximada]**
-  - La columna dice "del repo", no "de la sesión". La marca `*` es la única atribución.
-- **[Envoltorio síncrono sobre núcleo asíncrono]**
-  - Que `--run` espere con `accept-process-output` puede ejecutar otros filtros o timers durante la espera. Es el mismo comportamiento que hoy, porque el bucle actual ya hace eso.
-- **[Proceso huérfano al cerrar Emacs]**
-  - Los procesos se crean con `:noquery t`, como hoy. El timeout mata el proceso local.
-  - **Sin verificar:** que el `du` remoto muera al cortarse ssh. Sin tty, sshd no siempre envía señales al comando remoto, así que un `du` puede seguir corriendo en el host hasta terminar. El costo es acotado (lo limitan el intervalo y la regla de un cálculo por repo), y la prueba manual 5.2 lo observa.
-  - El soporte de macOS (BSD `du` y `git`) se verifica solo con la prueba manual 5.2, no con tests automáticos.
-- **[Rutas con espacios o saltos de línea]**
-  - El script cita todo. Las líneas `WT` llevan la ruta al final y se parsean con `<kb>` como primer campo. Una ruta de worktree con salto de línea se descarta.
+- **[Expensive `du` in huge repos]**
+  - Mitigations: the 30 s timeout, a single computation per repo and the 60 s interval. In the worst case `?` is seen and there are no more attempts until the next event.
+- **[Visual double counting]**
+  - Two sessions of the same repo show the same size and adding them gives double. The spec accepts this behavior, and the header and the README explain it.
+- **[Approximate attribution]**
+  - The column says "of the repo", not "of the session". The `*` mark is the only attribution.
+- **[Synchronous wrapper over an asynchronous core]**
+  - `--run` waiting with `accept-process-output` can run other filters or timers during the wait. It is the same behavior as today, because the current loop already does that.
+- **[Orphan process when closing Emacs]**
+  - Processes are created with `:noquery t`, as today. The timeout kills the local process.
+  - **Unverified:** that the remote `du` dies when ssh is cut off. Without a tty, sshd does not always send signals to the remote command, so a `du` may keep running on the host until it finishes. The cost is bounded (limited by the interval and the rule of one computation per repo), and manual test 5.2 observes it.
+  - macOS support (BSD `du` and `git`) is verified only with manual test 5.2, not with automated tests.
+- **[Paths with spaces or newlines]**
+  - The script quotes everything. `WT` lines carry the path at the end and are parsed with `<kb>` as the first field. A worktree path with a newline is discarded.
 
 ## Migration Plan
 
-- No hay datos persistidos nuevos.
-- El rollback consiste en revertir el commit: la columna desaparece y `--run` vuelve a su implementación anterior con el mismo contrato.
+- There is no new persisted data.
+- Rollback consists of reverting the commit: the column disappears and `--run` goes back to its previous implementation with the same contract.

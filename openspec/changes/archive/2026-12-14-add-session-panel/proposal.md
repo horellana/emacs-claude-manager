@@ -2,35 +2,35 @@
 
 ## Why
 
-Hoy las sesiones de Claude Code viven en ventanas y sesiones de tmux nombradas a mano. Con varias sesiones abiertas no hay forma de saber de un vistazo cuál está trabajando, cuál está bloqueada esperando un permiso y cuál terminó y espera la siguiente instrucción: hay que entrar a mirar una por una. Falta **estado observable** de cada sesión, no un mejor organizador de ventanas.
+Today Claude Code sessions live in hand-named tmux windows and sessions. With several sessions open there is no way to know at a glance which one is working, which one is blocked waiting for a permission and which one finished and is waiting for the next instruction: you have to go in and look one by one. What is missing is **observable state** for each session, not a better window organizer.
 
 ## What Changes
 
-- Nuevo panel en Emacs (`M-x claude-manager`) que lista en forma plana todas las sesiones de Claude Code lanzadas desde Emacs, ordenadas por atención: bloqueada por permiso > terminó su turno > trabajando > en espera > muerta.
-- Cada sesión muestra nombre, tags, estado y tiempo desde el último cambio de estado.
-- El nombre lo pone Claude automáticamente (título generado) y el usuario lo puede cambiar; el nombre manual siempre gana.
-- Los tags se generan de la raíz del proyecto donde se lanzó la sesión (más la subcarpeta si es distinta) y el usuario los puede editar.
-- Keybindings al estilo magit para crear, abrir, renombrar, editar tags, matar, retomar y refrescar, con un menú de ayuda.
-- Nombre y tags editados sobreviven a reiniciar Emacs; las sesiones cuyo proceso murió se pueden retomar desde el panel.
-- Claude Code corre sin modificar en una terminal dentro de Emacs, con la suscripción del usuario; la configuración global de Claude Code no se modifica.
+- New panel in Emacs (`M-x claude-manager`) that lists in flat form all the Claude Code sessions launched from Emacs, sorted by attention: blocked on permission > finished its turn > working > waiting > dead.
+- Each session shows name, tags, state and time since the last state change.
+- The name is set automatically by Claude (generated title) and the user can change it; the manual name always wins.
+- Tags are generated from the root of the project where the session was launched (plus the subfolder if different) and the user can edit them.
+- Magit-style keybindings to create, open, rename, edit tags, kill, resume and refresh, with a help menu.
+- Edited name and tags survive restarting Emacs; sessions whose process died can be resumed from the panel.
+- Claude Code runs unmodified in a terminal inside Emacs, with the user's subscription; the global Claude Code configuration is not modified.
 
-Fuera de alcance en este cambio:
-- Sesiones lanzadas fuera de Emacs (tmux u otra terminal).
-- Notificaciones (sonido, escritorio, mensajes) cuando una sesión cambia de estado.
-- Agrupación jerárquica o secciones plegables.
+Out of scope for this change:
+- Sessions launched outside Emacs (tmux or another terminal).
+- Notifications (sound, desktop, messages) when a session changes state.
+- Hierarchical grouping or collapsible sections.
 
 ## Capabilities
 
 ### New Capabilities
-- `session-panel`: seguimiento del ciclo de vida y estado de las sesiones de Claude Code lanzadas desde Emacs, su identidad (nombre y tags), su persistencia y el panel que las lista y permite operarlas.
+- `session-panel`: tracking of the life cycle and state of Claude Code sessions launched from Emacs, their identity (name and tags), their persistence and the panel that lists them and lets you operate them.
 
 ### Modified Capabilities
-<!-- Ninguna: el proyecto aún no tiene specs. -->
+<!-- None: the project has no specs yet. -->
 
 ## Impact
 
-- Código nuevo: paquete Emacs Lisp de este repositorio.
-- Dependencias: `claude-code.el` (terminal y canal de hooks vía `emacsclient`), un backend de terminal (`eat` o `vterm`), `transient` para el menú, `project.el` (incluido en Emacs) para la raíz del proyecto, y el servidor de Emacs activo para recibir los hooks.
-- CLI `claude`: se usan los flags `--session-id`, `--settings`, `--name` y `--resume`.
-- Lectura de un formato interno no documentado de Claude Code (entrada `ai-title` en el transcript) para el nombre automático; tratado como mejor esfuerzo.
-- Un archivo de estado local nuevo en el directorio de estado del usuario.
+- New code: this repository's Emacs Lisp package.
+- Dependencies: `claude-code.el` (terminal and hook channel via `emacsclient`), a terminal backend (`eat` or `vterm`), `transient` for the menu, `project.el` (included in Emacs) for the project root, and the active Emacs server to receive the hooks.
+- `claude` CLI: the `--session-id`, `--settings`, `--name` and `--resume` flags are used.
+- Reading of an undocumented internal Claude Code format (`ai-title` entry in the transcript) for the automatic name; treated as best effort.
+- A new local state file in the user's state directory.

@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-core-test.el --- Remote sessions in core  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T78-T111 (tasks 3.5 core side, 5.1, 5.2, 5.3 and 6.1 core side) at the
 ;; level of `claude-manager-create', `claude-manager-resume',
 ;; `claude-manager-kill' and the title reader, for sessions whose directory is
@@ -16,7 +19,7 @@
 ;; and `claude-manager-resume' return at once.  Tests that need the end of one
 ;; await it with `claude-manager-remote-core-test-create' or
 ;; `claude-manager-core-test-await-answering' / `-late-error', which press R on
-;; a paused (CONFIRMAR) row, so the questions are still answered by the
+;; a paused (CONFIRM) row, so the questions are still answered by the
 ;; stubbed `y-or-n-p' of `claude-manager-remote-core-test-ui'.  "Does not
 ;; ask" is asserted as "did not pause" (the fourth value of the await).
 ;;
@@ -416,23 +419,23 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
     (signal-process (plist-get call :pid) 'SIGUSR1)))
 
 (ert-deftest claude-manager-a-session-whose-ssh-exits-255-is-dead-because-of-the-connection ()
-  "T92: SIGUSR1 to the stub (exit 255): MUERTA with the connection mark in the row."
+  "T92: SIGUSR1 to the stub (exit 255): DEAD with the connection mark in the row."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
     (let* ((s (claude-manager-remote-core-test-create "proj"))
            (id (claude-manager-session-id s)))
       (should (claude-manager-remote-core-test-wait-ready))
-      (should (claude-manager-remote-core-test-wait-label id "ESPERA"))
+      (should (claude-manager-remote-core-test-wait-label id "IDLE"))
       (claude-manager-remote-core-test--cut-connection s)
       (should (claude-manager-core-test-wait-state s 'dead 10))
-      (should (equal "MUERTA (conexión)"
+      (should (equal "DEAD (connection)"
                      (claude-manager-remote-core-test-label id)))
       (should (eql 255 (claude-manager-host-exit-status
                         (claude-manager-session-handle s)))))))
 
 (ert-deftest claude-manager-a-remote-claude-that-exits-normally-is-dead-without-the-connection-mark ()
-  "T93: the remote claude exits 0: MUERTA, no mark."
+  "T93: the remote claude exits 0: DEAD, no mark."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -441,12 +444,12 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
       (should (claude-manager-remote-core-test-wait-ready))
       (claude-manager-remote-core-test-finish-claude)
       (should (claude-manager-core-test-wait-state s 'dead 10))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id)))
+      (should (equal "DEAD" (claude-manager-remote-core-test-label id)))
       (should (eql 0 (claude-manager-host-exit-status
                       (claude-manager-session-handle s)))))))
 
 (ert-deftest claude-manager-a-local-session-exiting-255-gets-no-connection-mark ()
-  "T94: only remote sessions are marked: a local process exiting 255 is a plain MUERTA."
+  "T94: only remote sessions are marked: a local process exiting 255 is a plain DEAD."
   :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -455,7 +458,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
       (claude-manager-host-contract-finish
        claude-manager-backend (claude-manager-session-handle s) 255)
       (should (claude-manager-core-test-wait-state s 'dead 10))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id)))
+      (should (equal "DEAD" (claude-manager-remote-core-test-label id)))
       (should-not (claude-manager-session-lost-connection s)))))
 
 (ert-deftest claude-manager-resuming-after-a-lost-connection-clears-the-mark-for-a-normal-exit ()
@@ -468,20 +471,20 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
       (should (claude-manager-remote-core-test-wait-ready))
       (claude-manager-remote-core-test--cut-connection s)
       (should (claude-manager-core-test-wait-state s 'dead 10))
-      (should (equal "MUERTA (conexión)"
+      (should (equal "DEAD (connection)"
                      (claude-manager-remote-core-test-label id)))
       (claude-manager-remote-core-test-kill-remote-group
        (claude-manager-remote-core-test-pgid))
       (claude-manager-remote-core-test-reset-pipe)
       (claude-manager-test-launched (claude-manager-resume id))
       (should (claude-manager-remote-core-test-wait-ready))
-      (should (claude-manager-remote-core-test-wait-label id "ESPERA"))
+      (should (claude-manager-remote-core-test-wait-label id "IDLE"))
       (claude-manager-remote-core-test-finish-claude)
       (should (claude-manager-core-test-wait-state s 'dead 10))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
+      (should (equal "DEAD" (claude-manager-remote-core-test-label id))))))
 
 (ert-deftest claude-manager-killing-a-remote-session-with-k-leaves-it-dead-without-the-mark ()
-  "T96: k on a remote row and a yes: MUERTA, no connection mark."
+  "T96: k on a remote row and a yes: DEAD, no connection mark."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -492,13 +495,13 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
         (claude-manager-remote-core-test-command-on-row
          id #'claude-manager-kill-session)
         (should (claude-manager-core-test-wait-state s 'dead 10))
-        (should (equal "MUERTA" (claude-manager-remote-core-test-label id)))
+        (should (equal "DEAD" (claude-manager-remote-core-test-label id)))
         (should-not (claude-manager-session-lost-connection s))))))
 
 ;;; T97-T104 resume
 
 (ert-deftest claude-manager-resume-after-a-cut-relaunches-the-conversation-on-the-same-host-keeping-name-and-tags ()
-  "T97: --resume CLAUDE-ID, same host and physical cwd, --name, name and tags kept, ESPERA, a new nonce."
+  "T97: --resume CLAUDE-ID, same host and physical cwd, --name, name and tags kept, IDLE, a new nonce."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -527,7 +530,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
                         (plist-get (nth 1 launches) :argv)))
         (should-not (equal (claude-manager-remote-core-test--socket-of (nth 0 launches))
                            (claude-manager-remote-core-test--socket-of (nth 1 launches)))))
-      (should (claude-manager-remote-core-test-wait-label id "ESPERA"))
+      (should (claude-manager-remote-core-test-wait-label id "IDLE"))
       (should (equal "api" (nth 1 (claude-manager-core-test-row id))))
       (should (equal '("t1" "t2") (claude-manager-session-tags s)))
       (should (equal "t1 t2" (nth 2 (claude-manager-core-test-row id)))))))
@@ -558,16 +561,16 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
           (let ((msg (claude-manager-core-test-late-error
                        (claude-manager-resume id) 'declined)))
             (should (string-match-p claude-manager-remote-core-test--host msg))
-            (should (string-match-p "activa" msg))))
+            (should (string-match-p "still active" msg))))
         (claude-manager-test-settle 0.3)
         (should (null (claude-manager-remote-test-launch-calls)))
         (should (claude-manager-remote-test-group-alive-p pgid))
         (should (eq 'dead (claude-manager-session-state
                            (claude-manager-session-get id))))
-        (should (equal "MUERTA" (claude-manager-remote-core-test-label id)))))))
+        (should (equal "DEAD" (claude-manager-remote-core-test-label id)))))))
 
 (ert-deftest claude-manager-resume-accepted-ends-the-remote-process-before-launching ()
-  "T100: answering yes: the orphan's group is gone before the launch starts; ESPERA."
+  "T100: answering yes: the orphan's group is gone before the launch starts; IDLE."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((id (claude-manager-uuid))
@@ -588,10 +591,10 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
         (should (equal '(nil) alive-at-launch))
         (should-not (claude-manager-remote-test-group-alive-p pgid))
         (should (= 1 (length (claude-manager-remote-core-test-wait-launches 1))))
-        (should (claude-manager-remote-core-test-wait-label id "ESPERA"))))))
+        (should (claude-manager-remote-core-test-wait-label id "IDLE"))))))
 
 (ert-deftest claude-manager-resume-on-a-host-that-lost-nc-names-nc-and-stays-dead ()
-  "T102: no nc with -U on the host: error naming nc, no launch, MUERTA."
+  "T102: no nc with -U on the host: error naming nc, no launch, DEAD."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     :programs '("uname" "claude" "git" "nc")
@@ -603,7 +606,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
       (should (null (claude-manager-remote-test-launch-calls)))
       (should (eq 'dead (claude-manager-session-state
                          (claude-manager-session-get id))))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
+      (should (equal "DEAD" (claude-manager-remote-core-test-label id))))))
 
 (ert-deftest claude-manager-a-session-loaded-from-the-registry-resumes-on-its-host-with-its-name ()
   "T104: a registry session named api resumes with `R' on its host: --resume and --name api."
@@ -613,7 +616,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
            (dir (claude-manager-remote-core-test-dir "proj")))
       (claude-manager-remote-core-test-seed
        (list :id id :dir dir :name "api" :tags '("proj")))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id)))
+      (should (equal "DEAD" (claude-manager-remote-core-test-label id)))
       (claude-manager-remote-core-test-command-on-row
        id #'claude-manager-resume-session)
       (should (claude-manager-remote-core-test-wait-ready))
@@ -623,7 +626,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
       (should (member claude-manager-remote-core-test--host
                       (plist-get (car (claude-manager-remote-core-test-wait-launches 1))
                                  :argv)))
-      (should (claude-manager-remote-core-test-wait-label id "ESPERA"))
+      (should (claude-manager-remote-core-test-wait-label id "IDLE"))
       (should (equal "api" (nth 1 (claude-manager-core-test-row id)))))))
 
 ;;; T105-T111 remote title
@@ -1034,11 +1037,11 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
 ;;; Background sessions on the host (resume-background-session S1, T42-T50)
 
 (defconst claude-manager-remote-core-test--bg-question
-  (concat "La conversación sigue en segundo plano (" claude-manager-test-bg-short-id ") en testhost. ¿Detenerla y retomarla aquí? "))
+  (concat "The conversation is still in the background (" claude-manager-test-bg-short-id ") on testhost. Stop it and resume it here? "))
 (defconst claude-manager-remote-core-test--bg-refusal
-  (concat "La conversación sigue en segundo plano en testhost: ábrela con «claude attach " claude-manager-test-bg-short-id "»"))
+  (concat "The conversation is still in the background on testhost: open it with \"claude attach " claude-manager-test-bg-short-id "\""))
 (defconst claude-manager-remote-core-test--bg-failure
-  (concat "No se pudo detener la sesión en segundo plano " claude-manager-test-bg-short-id " en testhost"))
+  (concat "Could not stop the background session " claude-manager-test-bg-short-id " on testhost"))
 
 (defun claude-manager-remote-core-test--bg-seed (&optional fixture)
   "Seed a dead remote session of the background conversation; return its id.
@@ -1070,7 +1073,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
                        claude-manager-remote-core-test--confirm-prompts))))))
 
 (ert-deftest claude-manager-resume-declined-leaves-the-remote-background-session-and-the-session-untouched ()
-  "T43: no: the refusal user-error naming the host; no launch, no stop; MUERTA."
+  "T43: no: the refusal user-error naming the host; no launch, no stop; DEAD."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-core-test--bg-seed "background-pretty")))
@@ -1081,10 +1084,10 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
       (should-not (claude-manager-remote-test-launch-calls))
       (should-not (claude-manager-remote-core-test--stop-calls))
       (should (claude-manager-remote-test-agents-listed-p claude-manager-test-bg-short-id))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
+      (should (equal "DEAD" (claude-manager-remote-core-test-label id))))))
 
 (ert-deftest claude-manager-resume-accepted-stops-the-remote-background-session-before-launching ()
-  "T44: yes: gone at launch, two calls without tty and one launch, --resume, ESPERA."
+  "T44: yes: gone at launch, two calls without tty and one launch, --resume, IDLE."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((id (claude-manager-remote-core-test--bg-seed "background-pretty"))
@@ -1109,7 +1112,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
       (should (equal claude-manager-test-bg-claude-id
                      (cadr (member "--resume"
                                    (claude-manager-remote-core-test-stub-args)))))
-      (should (claude-manager-remote-core-test-wait-label id "ESPERA")))))
+      (should (claude-manager-remote-core-test-wait-label id "IDLE")))))
 
 (ert-deftest claude-manager-resume-makes-no-extra-ssh-call-when-only-other-conversations-run-in-background ()
   "T46 (guard): no prompt; one call without tty (the preflight) and one launch."
@@ -1146,7 +1149,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
         (should (claude-manager-remote-core-test-wait-ready))
         (should (= 1 (length (claude-manager-remote-test-preflight-calls))))
         (should (= 1 (length (claude-manager-remote-test-launch-calls))))
-        (should (claude-manager-remote-core-test-wait-label id "ESPERA"))))))
+        (should (claude-manager-remote-core-test-wait-label id "IDLE"))))))
 
 (ert-deftest claude-manager-resume-handles-the-background-session-before-the-orphan ()
   "T48: both present, yes to both: two prompts (background first), both ended, launch."
@@ -1164,7 +1167,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
           (should (= 2 (length prompts)))
           (should (equal claude-manager-remote-core-test--bg-question
                          (car prompts)))
-          (should (string-match-p "activa" (cadr prompts)))))
+          (should (string-match-p "still active" (cadr prompts)))))
       (should-not (claude-manager-remote-test-agents-listed-p claude-manager-test-bg-short-id))
       (should-not (claude-manager-remote-test-group-alive-p pgid))
       (should (= 1 (length (claude-manager-remote-core-test-wait-launches 1)))))))
@@ -1193,25 +1196,25 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
                              (nth 2 result))))))
         (should (< (- (float-time) start) 17.0)))
       (should-not (claude-manager-remote-test-launch-calls))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
+      (should (equal "DEAD" (claude-manager-remote-core-test-label id))))))
 
 ;;; Option `claude-manager-resume-stop-running' on the host (5.1, T57-T66)
 
 (defvar claude-manager-resume-stop-running)
 
 (defconst claude-manager-remote-core-test--orphan-question
-  "La conversación sigue activa en testhost. ¿Terminarla y retomarla aquí? ")
+  "The conversation is still active on testhost. End it and resume it here? ")
 (defconst claude-manager-remote-core-test--orphan-refusal
-  "La conversación sigue activa en testhost")
+  "The conversation is still active on testhost")
 (defconst claude-manager-remote-core-test--orphan-failure
-  "No se pudo terminar la conversación activa en testhost")
+  "Could not end the active conversation on testhost")
 
 (defun claude-manager-remote-core-test--orphan-of-bg ()
   "Spawn a remote orphan of the background conversation; return its pgid."
   (claude-manager-remote-test-spawn-orphan claude-manager-test-bg-claude-id))
 
 (ert-deftest claude-manager-resume-with-stop-running-t-stops-the-remote-background-session-without-asking ()
-  "T57: option t: no prompt; stopped before launching; two calls without tty; ESPERA."
+  "T57: option t: no prompt; stopped before launching; two calls without tty; IDLE."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running t)
@@ -1236,10 +1239,10 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
       (should (claude-manager-remote-core-test-wait-ready))
       (should (= 2 (length (claude-manager-remote-test-preflight-calls))))
       (should (= 1 (length (claude-manager-remote-test-launch-calls))))
-      (should (claude-manager-remote-core-test-wait-label id "ESPERA")))))
+      (should (claude-manager-remote-core-test-wait-label id "IDLE")))))
 
 (ert-deftest claude-manager-resume-with-stop-running-nil-refuses-a-remote-background-session-without-asking ()
-  "T58: option nil: the refusal user-error, no prompt, no stop, no launch; MUERTA."
+  "T58: option nil: the refusal user-error, no prompt, no stop, no launch; DEAD."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running nil)
@@ -1256,7 +1259,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
       (should-not (claude-manager-remote-test-launch-calls))
       (should (= 1 (length (claude-manager-remote-test-preflight-calls))))
       (should (claude-manager-remote-test-agents-listed-p claude-manager-test-bg-short-id))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
+      (should (equal "DEAD" (claude-manager-remote-core-test-label id))))))
 
 (ert-deftest claude-manager-resume-with-stop-running-t-still-fails-when-the-remote-background-session-does-not-stop ()
   "T59 (stop wait 1 s): option t, stop ignored: no prompt, the failure user-error in under 3 s, no launch."
@@ -1276,7 +1279,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
         (should-not claude-manager-remote-core-test--confirm-prompts))
       (should (< (- (float-time) start) 3.0))
       (should-not (claude-manager-remote-test-launch-calls))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
+      (should (equal "DEAD" (claude-manager-remote-core-test-label id))))))
 
 (ert-deftest claude-manager-resume-with-an-unknown-stop-running-value-asks-about-a-remote-background-session ()
   "T60 (guard): `always' asks; no declines; nothing stops or launches."
@@ -1293,7 +1296,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
       (should-not (claude-manager-remote-test-launch-calls)))))
 
 (ert-deftest claude-manager-resume-with-stop-running-t-ends-the-remote-orphan-without-asking ()
-  "T61: option t: no prompt; the orphan's group is gone at launch; one launch; ESPERA."
+  "T61: option t: no prompt; the orphan's group is gone at launch; one launch; IDLE."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running t)
@@ -1315,7 +1318,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
         (advice-remove 'claude-manager-host-start 'cm-test-orphan-always-probe))
       (should (equal '(nil) alive-at-launch))
       (should (= 1 (length (claude-manager-remote-core-test-wait-launches 1))))
-      (should (claude-manager-remote-core-test-wait-label id "ESPERA")))))
+      (should (claude-manager-remote-core-test-wait-label id "IDLE")))))
 
 (ert-deftest claude-manager-resume-with-stop-running-nil-refuses-a-remote-orphan-without-asking ()
   "T62: option nil: the orphan refusal user-error, no prompt, group alive, no launch."
@@ -1335,7 +1338,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
       (claude-manager-test-settle 0.3)
       (should (claude-manager-remote-test-group-alive-p pgid))
       (should-not (claude-manager-remote-test-launch-calls))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
+      (should (equal "DEAD" (claude-manager-remote-core-test-label id))))))
 
 (ert-deftest claude-manager-resume-with-stop-running-t-still-fails-when-the-remote-orphan-ignores-term ()
   "T63 (end-orphan wait 1 s): option t, orphan ignores TERM: no prompt, the failure user-error in [0.8, 3) s."
@@ -1360,7 +1363,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
         (should (< elapsed 3.0)))
       (should-not (claude-manager-remote-test-launch-calls))
       (should (claude-manager-remote-test-group-alive-p pgid))
-      (should (equal "MUERTA" (claude-manager-remote-core-test-label id))))))
+      (should (equal "DEAD" (claude-manager-remote-core-test-label id))))))
 
 (ert-deftest claude-manager-resume-with-an-unknown-stop-running-value-asks-about-a-remote-orphan ()
   "T64 (guard): `always' asks; no declines; the group stays alive; no launch."
@@ -1540,7 +1543,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
                                          (claude-manager-remote-core-test-stub-args)))))
       (should (equal '("t1" "t2") (claude-manager-session-tags
                                    (claude-manager-session-get id))))
-      (should (claude-manager-remote-core-test-wait-label id "ESPERA"))
+      (should (claude-manager-remote-core-test-wait-label id "IDLE"))
       (claude-manager-remote-core-test--stored-is id "B")
       (claude-manager-remote-core-test-finish-claude)
       (should (claude-manager-core-test-wait-state
@@ -1628,7 +1631,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
       (claude-manager-remote-core-test--stored-is id "A"))))
 
 (ert-deftest claude-manager-remote-resume-declined-on-a-continuation-changes-nothing-and-asks-again ()
-  "T696: no: refusal, no stop or launch, MUERTA, A stored; asked again next time."
+  "T696: no: refusal, no stop or launch, DEAD, A stored; asked again next time."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-core-test--chain-seed)))
@@ -1643,7 +1646,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
         (should-not (claude-manager-remote-test-launch-calls))
         (should (claude-manager-remote-test-agents-listed-p
                  claude-manager-test-bg-short-id))
-        (should (equal "MUERTA" (claude-manager-remote-core-test-label id)))
+        (should (equal "DEAD" (claude-manager-remote-core-test-label id)))
         (claude-manager-remote-core-test--stored-is id "A")
         (should (eq 'declined
                     (car (claude-manager-remote-core-test--resume id))))

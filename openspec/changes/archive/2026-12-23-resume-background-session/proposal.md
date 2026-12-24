@@ -2,39 +2,39 @@
 
 ## Why
 
-Claude Code ya puede pasar una conversación a una **sesión en segundo plano** (`claude --bg`, `claude agents`, `claude attach`, `claude stop`). Esa sesión la ejecuta un proceso `claude bg-spare …` del daemon de Claude Code, cuya línea de órdenes no lleva `--resume <id>` ni `--session-id <id>`. Por eso la comprobación actual no la ve: al retomar desde el panel se lanza `claude --resume <id>`, que termina con código 1 y el mensaje "That session is running in the background (51fa75a2)…". El usuario se queda con una terminal muerta y sin explicación en Emacs. Pasó el 2026-12-15 con una sesión remota en `mac:synapse-platform`.
+Claude Code can now move a conversation to a **background session** (`claude --bg`, `claude agents`, `claude attach`, `claude stop`). That session is run by a `claude bg-spare …` process of the Claude Code daemon, whose command line carries neither `--resume <id>` nor `--session-id <id>`. That is why the current check does not see it: on resuming from the panel, `claude --resume <id>` is launched, which ends with code 1 and the message "That session is running in the background (51fa75a2)…". The user is left with a dead terminal and no explanation in Emacs. It happened on 2026-12-15 with a remote session in `mac:synapse-platform`.
 
-Además, la prueba manual del 2026-12-23 (Claude Code 2.1.357) mostró que `/background` no conserva el id: crea una conversación nueva, la **copia**, con otro `sessionId`. Buscar solo el id que guarda el panel no la encuentra, y al retomar se reabre la conversación antigua, sin lo hecho en segundo plano, mientras la copia sigue viva.
+In addition, the manual test of 2026-12-23 (Claude Code 2.1.357) showed that `/background` does not keep the id: it creates a new conversation, the **copy**, with another `sessionId`. Searching only for the id the panel saves does not find it, and on resume the old conversation is reopened, without what was done in the background, while the copy is still alive.
 
 ## What Changes
 
-- Al retomar se sigue la continuación de la conversación: si el transcript termina con una entrada `continued-in`, la conversación que cuenta es la copia a la que apunta. Se busca en segundo plano y se retoma esa, y el panel guarda su id. Si la copia no tiene ningún turno, se retoma la anterior, porque Claude Code no puede retomar una conversación vacía.
+- On resume, the continuation of the conversation is followed: if the transcript ends with a `continued-in` entry, the conversation that counts is the copy it points to. It is searched for in the background and that one is resumed, and the panel saves its id. If the copy has no turns, the previous one is resumed, because Claude Code cannot resume an empty conversation.
 
-- Antes de retomar una sesión MUERTA, local o remota, se consulta `claude agents --json` en la máquina donde corre la sesión. Si hay una sesión en segundo plano (`kind: "background"`) con el `sessionId` de la conversación o de su continuación, la conversación sigue activa.
-- En ese caso se pregunta al usuario si quiere detener la sesión en segundo plano y retomarla aquí. La pregunta nombra su id corto.
-  - Si responde que no, sale un `user-error` que dice que la conversación sigue en segundo plano y cómo abrirla (`claude attach <id>`), y no se lanza nada.
-  - Si responde que sí, se ejecuta `claude stop <id>`, se espera a que la sesión deje de aparecer en la lista y entonces se lanza `--resume`. Si no se detiene a tiempo, sale un `user-error` y no se lanza nada.
-- En remoto, la consulta va en el mismo `ssh` del preflight que ya existe, sin añadir conexiones. La parada usa un segundo `ssh` síncrono con tope, igual que la del proceso huérfano.
-- Si el `claude` instalado no tiene `agents` o la consulta falla, se conserva el comportamiento actual.
-- Una opción nueva, `claude-manager-resume-stop-running`, decide qué hacer al retomar cuando la conversación sigue en marcha, tanto en una sesión en segundo plano (local o remota) como en un proceso huérfano remoto: `ask` (por defecto) pregunta, `t` la detiene sin preguntar y `nil` nunca la detiene (mismo mensaje que al rechazar la pregunta, sin lanzar nada).
+- Before resuming a MUERTA (dead) session, local or remote, `claude agents --json` is consulted on the machine where the session runs. If there is a background session (`kind: "background"`) with the `sessionId` of the conversation or of its continuation, the conversation is still active.
+- In that case the user is asked whether to stop the background session and resume it here. The question names its short id.
+  - If they answer no, a `user-error` comes up saying that the conversation is still in the background and how to open it (`claude attach <id>`), and nothing is launched.
+  - If they answer yes, `claude stop <id>` is run, it waits for the session to stop appearing in the list and then `--resume` is launched. If it does not stop in time, a `user-error` comes up and nothing is launched.
+- Remotely, the query goes in the same `ssh` of the preflight that already exists, without adding connections. The stop uses a second synchronous `ssh` with a limit, like that of the orphan process.
+- If the installed `claude` has no `agents` or the query fails, the current behavior is kept.
+- A new option, `claude-manager-resume-stop-running`, decides what to do on resume when the conversation is still running, both in a background session (local or remote) and in a remote orphan process: `ask` (default) asks, `t` stops it without asking and `nil` never stops it (same message as when declining the question, without launching anything).
 
 ## Capabilities
 
 ### New Capabilities
 
-Ninguna.
+None.
 
 ### Modified Capabilities
 
-- `remote-sessions`: una sesión en segundo plano de Claude Code en el host también cuenta como conversación viva y se ofrece detenerla antes de retomar. Además, "Retomar una sesión remota" (el proceso huérfano) pasa a depender de la opción `claude-manager-resume-stop-running`.
-- `session-panel`: al retomar en local se aplica la misma regla: no se lanza `--resume` mientras la conversación siga en una sesión en segundo plano sin antes ofrecer detenerla. Se añade la opción `claude-manager-resume-stop-running`.
+- `remote-sessions`: a Claude Code background session on the host also counts as a live conversation and stopping it is offered before resuming. In addition, "Resume a remote session" (the orphan process) now depends on the option `claude-manager-resume-stop-running`.
+- `session-panel`: on local resume the same rule applies: `--resume` is not launched while the conversation is still in a background session without first offering to stop it. The option `claude-manager-resume-stop-running` is added.
 
 ## Impact
 
-- `claude-manager-remote.el`: el script del preflight lista las sesiones en segundo plano; el plist del preflight gana `:background`.
-- `claude-manager-core.el`: `claude-manager-resume` y `claude-manager-core--resume-remote` preguntan y detienen la sesión antes de lanzar. Hay una consulta local nueva, síncrona y con tope.
-- `claude-manager-core.el` define la opción `claude-manager-resume-stop-running` y la aplica a la sesión en segundo plano y al huérfano remoto. `README.md` la documenta.
-- Dependencia externa: los subcomandos `claude agents --json` y `claude stop <id>` de Claude Code, que son una interfaz interna y pueden cambiar. Se leen como mejor esfuerzo.
-- `claude-manager-naming.el` o `claude-manager-core.el`: lectura local de la continuación. En remoto la hacen el script del preflight y el de parada, sin conexiones nuevas.
-- Formato interno: la entrada `continued-in` del transcript se lee como mejor esfuerzo, igual que `ai-title`. Si falta o no se entiende, se usa el id guardado, como hasta ahora.
-- Tests: preflight remoto (stub de `claude`), core local y remoto, y el script de parada.
+- `claude-manager-remote.el`: the preflight script lists the background sessions; the preflight plist gains `:background`.
+- `claude-manager-core.el`: `claude-manager-resume` and `claude-manager-core--resume-remote` ask and stop the session before launching. There is a new local query, synchronous and with a limit.
+- `claude-manager-core.el` defines the option `claude-manager-resume-stop-running` and applies it to the background session and to the remote orphan. `README.md` documents it.
+- External dependency: the Claude Code subcommands `claude agents --json` and `claude stop <id>`, which are an internal interface and may change. They are read as best effort.
+- `claude-manager-naming.el` or `claude-manager-core.el`: local reading of the continuation. Remotely it is done by the preflight script and the stop one, without new connections.
+- Internal format: the transcript's `continued-in` entry is read as best effort, the same as `ai-title`. If it is missing or not understood, the saved id is used, as until now.
+- Tests: remote preflight (`claude` stub), local and remote core, and the stop script.

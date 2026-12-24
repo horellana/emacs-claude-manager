@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-core-test-helper.el --- Harness for the remote core tests  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; The fake-remote harness shared by the remote-core, remote-pipeline and
 ;; remote-ssh tests: `claude-manager-remote-core-test-with' and its helpers.
 ;; It lives here so that no test file has to load another one.
@@ -257,12 +260,12 @@ The names of the functions called are in `claude-manager-remote-core-test--promp
   (claude-manager-operation-step id))
 
 (defun claude-manager-remote-core-test-help (id)
-  "Tooltip of the Estado cell of the panel row of ID, redrawn first."
+  "Tooltip of the State cell of the panel row of ID, redrawn first."
   (claude-manager-remote-core-test-label id)
   (get-text-property 0 'help-echo (nth 0 (claude-manager-core-test-row id))))
 
 (defun claude-manager-remote-core-test-wait-confirm (id &optional timeout)
-  "Wait until the operation of ID waits in CONFIRMAR; fail if it ends or does not.
+  "Wait until the operation of ID waits in CONFIRM; fail if it ends or does not.
 Return when it does."
   (claude-manager-test-wait-until
    (lambda () (or (eq 'confirm (claude-manager-operation-step id))

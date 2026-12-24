@@ -2,67 +2,67 @@
 
 ## Context
 
-Emacs hace un redisplay tras cada lectura de un proceso. `fix-eat-redundant-redisplays` puso a 0 las latencias de eat por eso, y descartó subirlas porque "Emacs redibuja igual en cada lectura". Faltaba medir cuánto cuesta ese redisplay si el buffer no ha cambiado: muy poco.
+Emacs does a redisplay after each read from a process. `fix-eat-redundant-redisplays` set eat's latencies to 0 for that reason, and ruled out raising them because "Emacs redraws on each read anyway". What was missing was measuring how much that redisplay costs if the buffer has not changed: very little.
 
-Medido el 2026-12-23 con Emacs PGTK 31.1 (con el parche local de daños), eat 0.9.4, un sway sin pantalla a 3840x2128 y un programa falso que escribe un fotograma 20 veces por segundo. Las dos variantes se alternaron en el mismo proceso. % de un núcleo, media (mínimo-máximo):
+Measured on 2026-12-23 with Emacs PGTK 31.1 (with the local damage patch), eat 0.9.4, a headless sway at 3840x2128 and a fake program that writes a frame 20 times per second. The two variants were alternated in the same process. % of one core, mean (minimum-maximum):
 
-| Caso | Latencias a 0 | Prototipo de este diseño | Rondas |
+| Case | Latencies at 0 | Prototype of this design | Rounds |
 |---|---|---|---|
-| 1 terminal visible | 40,4 (37,9-43,1) | 12,0 (10,6-13,4) | 6 de 3 s |
-| 4 terminales, 1 visible | 45,6 (41,3-50,4) | 22,6 (21,7-23,6) | 6 de 3 s |
-| 1 visible, 5000 líneas de historial | 41,0 (38,4-44,1) | 13,2 (12,1-14,2) | 5 de 2,5 s |
-| 1 oculta, 5000 líneas de historial | 23,6 (21,3-24,6) | 7,5 (6,9-7,9) | 5 de 2,5 s |
+| 1 visible terminal | 40.4 (37.9-43.1) | 12.0 (10.6-13.4) | 6 of 3 s |
+| 4 terminals, 1 visible | 45.6 (41.3-50.4) | 22.6 (21.7-23.6) | 6 of 3 s |
+| 1 visible, 5000 lines of history | 41.0 (38.4-44.1) | 13.2 (12.1-14.2) | 5 of 2.5 s |
+| 1 hidden, 5000 lines of history | 23.6 (21.3-24.6) | 7.5 (6.9-7.9) | 5 of 2.5 s |
 
-El eco de una tecla tras reposo tardó 11 ms de media con las latencias a 0, 142 ms con 0,2 s fijos y 9 ms con el prototipo (5 teclas por caso).
+The echo of a key after idling took 11 ms on average with latencies at 0, 142 ms with a fixed 0.2 s and 9 ms with the prototype (5 keys per case).
 
-Dos costes son de eat y ocurren en cada pasada: vuelve a poner propiedades de texto en todo el buffer, así que crece con el historial, y llama a `recenter`.
+Two costs belong to eat and occur on each pass: it sets text properties again over the whole buffer, so it grows with the history, and it calls `recenter`.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Menos pasadas de eat y menos redibujados cuando nadie escribe.
-- El mismo eco que hoy al escribir.
+- Fewer eat passes and fewer redisplays when nobody is typing.
+- The same echo as today while typing.
 
 **Non-Goals:**
-- Abaratar cada pasada de eat (propiedades de texto, `recenter`). Corresponde a eat.
-- Limitar el historial.
-- Evitar que Emacs despierte en cada lectura.
+- Making each eat pass cheaper (text properties, `recenter`). That belongs to eat.
+- Limiting the history.
+- Preventing Emacs from waking up on each read.
 
 ## Decisions
 
-1. **Cambiar las dos latencias de eat en cada lectura.** La función que ya filtra los argumentos del filtro del proceso (`claude-manager-host-eat--row-only-rewriter`) fija, en el buffer de la sesión, `eat-minimum-latency` y `eat-maximum-latency` antes de que eat las lea: 0 si hubo entrada hace menos de 1 s, si la agrupación está desactivada o si el texto trae una consulta; si no, el intervalo. Con latencia 0, eat procesa en el acto todo lo pendiente y en orden. No hace falta ningún temporizador para volver al reposo, porque se decide al leer. Alternativas descartadas:
-   - Latencias fijas a 0,2 s: estropean el eco.
-   - Una cola propia delante de eat: midió la misma CPU y obliga a mantener una segunda cola, su vaciado al terminar y su temporizador.
-   - Dejar de leer el pty durante el intervalo: ahorra también los despertares, sobre todo en sesiones ocultas (11,7 % → 4,4 % con cuatro). Pero frenaría a Claude Code cuando escribe mucho, porque el pty se llena.
-   - `process-adaptive-read-buffering`: su espera es demasiado corta para esta cadencia. No se midió.
+1. **Change eat's two latencies on each read.** The function that already filters the arguments of the process filter (`claude-manager-host-eat--row-only-rewriter`) sets, in the session buffer, `eat-minimum-latency` and `eat-maximum-latency` before eat reads them: 0 if there was input less than 1 s ago, if batching is disabled or if the text carries a query; otherwise, the interval. With latency 0, eat processes everything pending at once and in order. No timer is needed to go back to idle, because it is decided on read. Rejected alternatives:
+   - Fixed latencies of 0.2 s: they ruin the echo.
+   - Our own queue in front of eat: it measured the same CPU and requires maintaining a second queue, its flush on exit and its timer.
+   - Stopping reading the pty during the interval: it also saves the wakeups, especially in hidden sessions (11.7 % → 4.4 % with four). But it would slow Claude Code down when it writes a lot, because the pty fills up.
+   - `process-adaptive-read-buffering`: its wait is too short for this cadence. It was not measured.
 
-2. **Detectar la entrada en el parámetro `input-function` de la terminal.** Las teclas, el pegado y los clics pasan por él. Se envuelve la función que pone `eat-exec`, y solo anota la hora. También pasan las respuestas a consultas y, si el programa lo pide, los movimientos del ratón sobre la ventana: abren un segundo de modo inmediato, que no molesta. Un programa que consultara la terminal más de una vez por segundo nunca se agruparía; en la prueba manual, Claude Code no lo hizo.
+2. **Detect input in the terminal's `input-function` parameter.** Keys, pasting and clicks go through it. The function that `eat-exec` sets is wrapped, and it only notes the time. Replies to queries and, if the program asks for it, mouse movements over the window also go through it: they open one second of immediate mode, which does no harm. A program that queried the terminal more than once per second would never be batched; in the manual test, Claude Code did not.
 
-3. **Reconocer las consultas por su forma**, con la cola de la lectura anterior para las partidas. Son las que eat 0.9.4 contesta, salvo la de historial de su integración con el shell (OSC 51), que Claude Code no usa: DA (`c`), DSR (`n`), atributos de gráficos (`CSI ? … S`), colores (OSC 10 y 11 con `?`) y portapapeles (OSC 52 con `?`). Las que eat no contesta no se ven afectadas. Una coincidencia de más solo adelanta una actualización. Una consulta no reconocida tarda como mucho un intervalo.
+3. **Recognize queries by their shape**, with the tail of the previous read for split ones. They are the ones eat 0.9.4 answers, except the history one of its shell integration (OSC 51), which Claude Code does not use: DA (`c`), DSR (`n`), graphics attributes (`CSI ? … S`), colors (OSC 10 and 11 with `?`) and clipboard (OSC 52 with `?`). Those that eat does not answer are not affected. An extra match only brings an update forward. An unrecognized query takes at most one interval.
 
-4. **Cancelar los temporizadores de eat antes de su sentinel y en `kill-buffer-hook`.** Comprobado con eat 0.9.4: al terminar un proceso sin salida pendiente, el sentinel programa otro temporizador de corrección y cancela solo ese, así que el anterior queda vivo hasta una hora. Al matar el buffer con salida pendiente queda el de la cola. Con solo el hook del buffer sigue quedando el primero. Se cancelan también los dos temporizadores propios que ajustan el tamaño tras arrancar (0,3 y 2 s), si la sesión termina antes.
+4. **Cancel eat's timers before its sentinel and in `kill-buffer-hook`.** Checked with eat 0.9.4: when a process ends with no pending output, the sentinel schedules another correction timer and cancels only that one, so the previous one stays alive for up to an hour. When killing the buffer with pending output, the queue one remains. With only the buffer hook the first one still remains. The two timers of our own that adjust the size after startup (0.3 and 2 s) are also cancelled, if the session ends earlier.
 
-5. **Opción `claude-manager-idle-output-interval`**, un número de segundos o `nil`. Se consulta en cada lectura, así que vale para las sesiones abiertas. Un valor que no sea un número cuenta como `nil`: `setopt` solo avisa y, sin esa guarda, cada lectura fallaría y la pantalla quedaría congelada. El segundo de modo inmediato es una constante.
+5. **Option `claude-manager-idle-output-interval`**, a number of seconds or `nil`. It is consulted on each read, so it applies to open sessions. A value that is not a number counts as `nil`: `setopt` only warns and, without that guard, each read would fail and the screen would stay frozen. The second of immediate mode is a constant.
 
-### Dependencias de eat
+### Dependencies on eat
 
-| Qué | Tipo | Si eat lo cambia |
+| What | Type | If eat changes it |
 |---|---|---|
-| `eat-minimum-latency`, `eat-maximum-latency` | Opciones públicas | Sin ellas no se agrupa |
-| Que se lean en cada llamada al filtro | Comportamiento, no documentado | El eco podría retrasarse; lo detecta un test |
-| `eat-term-parameter` con `input-function` | API pública | No se detectaría la entrada; lo detecta un test |
-| `eat--process-output-queue-timer`, `eat--shell-prompt-annotation-correction-timer` | Internas | Quedaría vivo un temporizador sin efecto, como hoy |
+| `eat-minimum-latency`, `eat-maximum-latency` | Public options | Without them there is no batching |
+| That they are read on each call to the filter | Behavior, undocumented | The echo could be delayed; a test detects it |
+| `eat-term-parameter` with `input-function` | Public API | Input would not be detected; a test detects it |
+| `eat--process-output-queue-timer`, `eat--shell-prompt-annotation-correction-timer` | Internal | A timer with no effect would stay alive, as today |
 
-Las variables internas se leen solo si existen y contienen un temporizador, para que un cambio de nombre no dé error.
+The internal variables are read only if they exist and contain a timer, so that a name change does not raise an error.
 
 ## Risks / Trade-offs
 
-- [El texto de Claude avanza a saltos de 0,2 s mientras el usuario solo mira] → La opción permite acortar el intervalo o quitarlo. Se juzga en la prueba manual.
-- [Si cambia el tamaño de la ventana con salida pendiente, eat redimensiona antes de procesarla] → Ya pasa con las latencias normales de eat, con menos margen. Claude Code redibuja al cambiar el tamaño. Se comprueba en la prueba manual.
-- [Si un eat futuro contesta una consulta que no reconocemos, y el proceso termina con ella pendiente, eat intenta contestar a un proceso muerto y su sentinel falla, así que la sesión no se marcaría como terminada] → Con eat 0.9.4 solo puede pasar con la consulta de historial del shell (OSC 51), que Claude Code no usa. Al actualizar eat hay que revisar la lista.
-- [Las mediciones usan un programa falso, no Claude Code] → La prueba manual incluye una sesión real. El ahorro medido no se extrapola.
-- [El ruido entre rondas llega a 9 puntos] → Se compara alternando y con mínimo y máximo.
+- [Claude's text advances in 0.2 s jumps while the user is only watching] → The option allows shortening the interval or removing it. It is judged in the manual test.
+- [If the window size changes with output pending, eat resizes before processing it] → It already happens with eat's normal latencies, with less margin. Claude Code redraws when the size changes. It is checked in the manual test.
+- [If a future eat answers a query we do not recognize, and the process ends with it pending, eat tries to answer a dead process and its sentinel fails, so the session would not be marked as finished] → With eat 0.9.4 it can only happen with the shell history query (OSC 51), which Claude Code does not use. When upgrading eat the list has to be reviewed.
+- [The measurements use a fake program, not Claude Code] → The manual test includes a real session. The measured savings are not extrapolated.
+- [The noise between rounds reaches 9 points] → They are compared by alternating and with minimum and maximum.
 
 ## Migration Plan
 
-No hay datos que migrar. Las sesiones abiertas antes de actualizar siguen sin agrupar hasta que se retoman. Para volver atrás sin cambiar de versión, `claude-manager-idle-output-interval` a `nil`.
+There is no data to migrate. Sessions opened before updating remain unbatched until they are resumed. To go back without changing version, set `claude-manager-idle-output-interval` to `nil`.

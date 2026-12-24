@@ -1,5 +1,8 @@
 ;;; claude-manager-hooks-test.el --- Tests for the --settings hook generation  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; --settings generation (T81, T82), dependency check (T77-T80) and the
 ;; removal of the server.el entry points (T117).  Uses the recorder of
 ;; claude-manager-hook-script-test-helper.el.
@@ -14,6 +17,8 @@
 (require 'claude-manager-hook-script-test-helper)
 (require 'claude-manager-hooks nil t)
 (require 'claude-manager nil t)
+(require 'claude-manager-core nil t)
+(require 'claude-manager-host-eat nil t)
 
 (defvar claude-manager-hooks-script)
 
@@ -365,5 +370,29 @@
              (parsed (claude-manager-hooks-test--settings)))
         (should-not (assq 'env parsed))
         (should (= 12 (length (alist-get 'hooks parsed))))))))
+
+;;; Customization labels
+
+(defun claude-manager-hooks-test--tags (type)
+  "Return the strings that follow `:tag' anywhere in the custom TYPE, in order."
+  (cond ((not (consp type)) nil)
+        ((and (eq (car type) :tag) (stringp (cadr type)))
+         (cons (cadr type) (claude-manager-hooks-test--tags (cddr type))))
+        (t (append (claude-manager-hooks-test--tags (car type))
+                   (claude-manager-hooks-test--tags (cdr type))))))
+
+(ert-deftest claude-manager-hooks-customize-choices-are-labelled-in-english ()
+  "The labels Customize shows for the options that offer a choice."
+  (dolist (case '((claude-manager-resume-stop-running
+                   ("Ask" "Stop without asking" "Never stop"))
+                  (claude-manager-scroll-speed
+                   ("Lines per notch" "Do not set any"))
+                  (claude-manager-idle-output-interval
+                   ("Seconds" "Do not batch"))))
+    (pcase-let ((`(,symbol ,expected) case))
+      (ert-info ((symbol-name symbol))
+        (should (equal expected
+                       (claude-manager-hooks-test--tags
+                        (get symbol 'custom-type))))))))
 
 ;;; claude-manager-hooks-test.el ends here

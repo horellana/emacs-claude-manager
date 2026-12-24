@@ -1,5 +1,8 @@
 ;;; claude-manager-host.el --- Host backend contract  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Generic functions every terminal host backend implements.  Backends live

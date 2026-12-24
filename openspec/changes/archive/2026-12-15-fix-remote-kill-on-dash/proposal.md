@@ -2,29 +2,29 @@
 
 ## Why
 
-Al retomar una sesión remota cuya conversación sigue viva en el host, `claude-manager-core--end-orphan` termina el grupo del proceso huérfano con `kill -TERM -- -PGID` y comprueba que terminó con `kill -0 -- -PGID`, ejecutados con `/bin/sh`. En Debian y Ubuntu `/bin/sh` es dash, y su `kill` rechaza `--` antes de un PID negativo ("Illegal number"). Las dos órdenes fallan, el script sale con 0 y el sistema informa que terminó el proceso. Así se lanza un segundo `claude` sobre la misma conversación, que es justo lo que el requisito "Retomar una sesión remota" de `remote-sessions` prohíbe.
+When resuming a remote session whose conversation is still alive on the host, `claude-manager-core--end-orphan` ends the group of the orphaned process with `kill -TERM -- -PGID` and checks that it ended with `kill -0 -- -PGID`, run with `/bin/sh`. On Debian and Ubuntu `/bin/sh` is dash, and its `kill` rejects `--` before a negative PID ("Illegal number"). Both commands fail, the script exits with 0 and the system reports that it ended the process. That way a second `claude` is launched on the same conversation, which is exactly what the requirement "Resume a remote session" of `remote-sessions` forbids.
 
-El primer run de CI (PR #19, runner Ubuntu) lo detectó: T100 y T101 de `test/claude-manager-remote-core-test.el` fallan. En local no aparece porque en Guix `/bin/sh` es bash, y en macOS `/bin/sh` tampoco es dash.
+The first CI run (PR #19, Ubuntu runner) detected it: T100 and T101 of `test/claude-manager-remote-core-test.el` fail. It does not show up locally because on Guix `/bin/sh` is bash, and on macOS `/bin/sh` is not dash either.
 
 ## What Changes
 
-- `claude-manager-core--end-orphan` usa `kill -TERM -PGID` y `kill -0 -PGID`, sin `--`. Esa forma funciona en dash y en bash (lo comprobé con ambos), y es la que ya usa el vigilante del lanzamiento remoto (`kill -HUP -$g`, `kill -KILL -$g`).
-- El script se genera en una función pura, para poder probarlo con dash y con bash sin depender del `/bin/sh` de la máquina.
-- `manifest.scm` añade `dash`, para que la prueba corra también en local.
+- `claude-manager-core--end-orphan` uses `kill -TERM -PGID` and `kill -0 -PGID`, without `--`. That form works in dash and in bash (I checked it with both), and it is the one already used by the watchdog of the remote launch (`kill -HUP -$g`, `kill -KILL -$g`).
+- The script is generated in a pure function, so that it can be tested with dash and with bash without depending on the machine's `/bin/sh`.
+- `manifest.scm` adds `dash`, so that the test also runs locally.
 
 ## Capabilities
 
 ### New Capabilities
 
-Ninguna.
+None.
 
 ### Modified Capabilities
 
-Ninguna. El requisito "Retomar una sesión remota" ya exige este comportamiento; el cambio corrige la implementación para que lo cumpla en hosts con dash. Se declara `skip_specs: true`.
+None. The requirement "Resume a remote session" already demands this behavior; the change fixes the implementation so that it meets it on hosts with dash. `skip_specs: true` is declared.
 
 ## Impact
 
-- `claude-manager-core.el`: `claude-manager-core--end-orphan` y una función nueva que devuelve el script.
-- Tests nuevos en `test/claude-manager-remote-core-test.el` (o un archivo nuevo de tests del script).
+- `claude-manager-core.el`: `claude-manager-core--end-orphan` and a new function that returns the script.
+- New tests in `test/claude-manager-remote-core-test.el` (or a new file of tests for the script).
 - `manifest.scm`: `dash`.
-- Desbloquea el PR #19 (`add-github-ci`), cuyo job `test (31.1)` falla en T100 y T101 por este bug.
+- Unblocks PR #19 (`add-github-ci`), whose `test (31.1)` job fails in T100 and T101 because of this bug.

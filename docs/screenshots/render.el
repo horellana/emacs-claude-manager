@@ -1,4 +1,8 @@
 ;;; Render the panel with demo sessions and export PNG screenshots.
+
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Needs a graphical Emacs built with Cairo and an X display, e.g. from the
 ;; repository root:
 ;;   guix shell -m manifest.scm xorg-server font-dejavu fontconfig -- sh -c \
@@ -17,17 +21,17 @@
 (setq claude-manager-clock-function (lambda () shot-now))
 ;; Fake worktree measurements: no git or du is run.
 (defun shot-worktrees (remote dir mode callback)
-  (let* ((api (expand-file-name "~/proj/tienda/api"))
+  (let* ((api (expand-file-name "~/proj/shop/api"))
          (out (cond
                (remote (concat "COMMON /srv/infra/.git\n"
                                (if (eq mode 'measure)
-                                   "WT 1258291 /srv/infra/.claude/worktrees/rotacion\n" "")))
+                                   "WT 1258291 /srv/infra/.claude/worktrees/rotation\n" "")))
                ((string-prefix-p api dir)
                 (concat "COMMON " api "/.git\n"
                         (if (eq mode 'measure)
-                            (format "WT 348160 %s/.claude/worktrees/paginacion\nWT 291840 %s/.claude/worktrees/uuid\n" api api)
+                            (format "WT 348160 %s/.claude/worktrees/pagination\nWT 291840 %s/.claude/worktrees/uuid\n" api api)
                           "")))
-               ((string-match-p "tienda/web" dir)
+               ((string-match-p "shop/web" dir)
                 (concat "COMMON " dir "/.git\n"))
                (t "NOREPO\n"))))
     (run-at-time 0 nil callback 0 out "")
@@ -35,14 +39,14 @@
 (setq claude-manager-worktrees-runner-function #'shot-worktrees)
 (let ((n 0))
   ;; (STATE TITLE DIR TAGS AGE TOOL SUBAGENTS CONTEXT [LOST])
-  (dolist (s '((needs-permission "Migrar la tabla de pedidos a UUID" "~/proj/tienda/api" ("tienda" "api") 42 "Bash" nil 38)
-               (needs-permission "Rotar credenciales del bucket" "/ssh:build:/srv/infra" ("infra") 310 "Edit" nil 61)
-               (done "Arreglar test intermitente de login" "~/proj/tienda/web" ("tienda" "web") 95 nil nil 24)
-               (working "Agregar paginación al listado" "~/proj/tienda/api/.claude/worktrees/paginacion" ("tienda" "api") 18 "Agent" ("a1" "a2") 47)
-               (working "Documentar el flujo de despliegue" "/ssh:build:/srv/infra" ("infra") 260 "Read" nil 93)
-               (idle "Explorar el parser de facturas" "~/proj/facturas" ("facturas") 1500 nil nil 83)
-               (dead "Revisar dependencias vulnerables" "~/proj/tienda/web" ("tienda" "web") 7200 nil nil nil)
-               (dead "Actualizar certificados TLS" "/ssh:build:/srv/infra" ("infra") 900 nil nil 55 lost)))
+  (dolist (s '((needs-permission "Migrate the orders table to UUID" "~/proj/shop/api" ("shop" "api") 42 "Bash" nil 38)
+               (needs-permission "Rotate the bucket credentials" "/ssh:build:/srv/infra" ("infra") 310 "Edit" nil 61)
+               (done "Fix the flaky login test" "~/proj/shop/web" ("shop" "web") 95 nil nil 24)
+               (working "Add pagination to the listing" "~/proj/shop/api/.claude/worktrees/pagination" ("shop" "api") 18 "Agent" ("a1" "a2") 47)
+               (working "Document the deployment flow" "/ssh:build:/srv/infra" ("infra") 260 "Read" nil 93)
+               (idle "Explore the invoice parser" "~/proj/invoices" ("invoices") 1500 nil nil 83)
+               (dead "Review vulnerable dependencies" "~/proj/shop/web" ("shop" "web") 7200 nil nil nil)
+               (dead "Update the TLS certificates" "/ssh:build:/srv/infra" ("infra") 900 nil nil 55 lost)))
     (setq n (1+ n))
     (claude-manager-session-register
      (make-claude-manager-session

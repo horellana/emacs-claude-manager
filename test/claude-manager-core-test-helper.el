@@ -1,5 +1,8 @@
 ;;; claude-manager-core-test-helper.el --- Harness for the core-level tests  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; The harness shared by the core, remote-core, commands, pipeline, remote-panel,
 ;; remote-pipeline and remote-ssh tests (`claude-manager-core-test-with' and its
 ;; helpers).  It lives here so that no test file has to load another one.
@@ -244,7 +247,7 @@ row, which asks the question.  KEYS are `:max-steps' and `:real-cap' of
 
 (defmacro claude-manager-core-test-await-answering (form &rest keys)
   "Run FORM, a call (FUNCTION ARG...) with a callback appended, to its end.
-Whenever the operation pauses in CONFIRMAR, answer by pressing R on its row
+Whenever the operation pauses in CONFIRM, answer by pressing R on its row
 \(the questions are answered by whatever stubs `y-or-n-p' and the like).
 KEYS (`:max-steps', `:real-cap') go to the await helper.
 Return (STATUS SESSION ERR PAUSES), PAUSES being how many times it paused."

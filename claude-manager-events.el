@@ -1,5 +1,8 @@
 ;;; claude-manager-events.el --- Hook event receiver  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Entry point of the hook channel (design D5).  The receiver validates the

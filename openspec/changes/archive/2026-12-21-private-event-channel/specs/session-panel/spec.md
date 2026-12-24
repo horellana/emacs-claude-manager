@@ -2,28 +2,28 @@
 
 ## MODIFIED Requirements
 
-### Requirement: Dependencias verificadas antes de lanzar
-Antes de crear o retomar una sesión, el sistema SHALL comprobar que están disponibles todos los programas externos que necesita, incluido un `nc` que admita sockets Unix. Si falta alguno, MUST negarse con un error que nombre los que faltan, sin lanzar Claude Code ni registrar nada. El sistema MUST NOT necesitar `emacsclient` ni el servidor de Emacs.
+### Requirement: Dependencies checked before launching
+Before creating or resuming a session, the system SHALL check that all the external programs it needs are available, including an `nc` that supports Unix sockets. If any is missing, it MUST refuse with an error that names the missing ones, without launching Claude Code or registering anything. The system MUST NOT need `emacsclient` or the Emacs server.
 
-#### Scenario: Falta un programa externo
-- **GIVEN** que `jq` no está instalado
-- **WHEN** el usuario crea una sesión
-- **THEN** el sistema muestra un error que nombra `jq`
-- **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
+#### Scenario: An external program is missing
+- **GIVEN** that `jq` is not installed
+- **WHEN** the user creates a session
+- **THEN** the system shows an error that names `jq`
+- **AND** no process is launched and no new row appears
 
-#### Scenario: Retomar sin dependencias
-- **GIVEN** una sesión MUERTA y que `nc` no está instalado
-- **WHEN** el usuario la retoma
-- **THEN** el sistema muestra un error que nombra `nc` y la sesión sigue MUERTA
+#### Scenario: Resume without dependencies
+- **GIVEN** a MUERTA session and that `nc` is not installed
+- **WHEN** the user resumes it
+- **THEN** the system shows an error that names `nc` and the session is still MUERTA
 
-#### Scenario: nc local sin soporte de sockets Unix
-- **GIVEN** un `nc` local que no admite sockets Unix
-- **WHEN** el usuario crea una sesión local
-- **THEN** el sistema muestra un error que nombra `nc`
-- **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
+#### Scenario: Local nc without Unix socket support
+- **GIVEN** a local `nc` that does not support Unix sockets
+- **WHEN** the user creates a local session
+- **THEN** the system shows an error that names `nc`
+- **AND** no process is launched and no new row appears
 
-#### Scenario: Sin emacsclient
-- **GIVEN** que `emacsclient` no está instalado y el servidor de Emacs no está arrancado
-- **WHEN** el usuario crea una sesión local
-- **THEN** la sesión se lanza y sus estados se actualizan en el panel
-- **AND** el servidor de Emacs sigue sin arrancar
+#### Scenario: Without emacsclient
+- **GIVEN** that `emacsclient` is not installed and the Emacs server is not running
+- **WHEN** the user creates a local session
+- **THEN** the session is launched and its states update in the panel
+- **AND** the Emacs server is still not running

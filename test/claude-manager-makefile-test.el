@@ -1,5 +1,8 @@
 ;;; claude-manager-makefile-test.el --- Tests for the Makefile test targets  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; speed-up-ci-tests, D6: `make test' runs one Emacs per test/*-test.el and
 ;; joins the per-file logs (test/.logs/<file>.log) into test/.logs/all.log;
 ;; `make test-serial' is the single-process mode; `test-unit' and `test-bench'

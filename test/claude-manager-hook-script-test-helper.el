@@ -1,5 +1,8 @@
 ;;; claude-manager-hook-script-test-helper.el --- Server and script helpers for hook tests  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Helpers for claude-manager-hook-script-test.el: a raw listener on a Unix
 ;; socket that records what the script sends, and a runner for
 ;; bin/claude-manager-hook.

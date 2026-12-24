@@ -1,12 +1,15 @@
 #!/bin/sh
-# Uso: gh run list --json databaseId,headSha,headBranch,status,conclusion,createdAt |
-#        bench-base HEAD [BASE_MANUAL]
-# Elige la base de la comparación de rendimiento: BASE_MANUAL o, si está vacía,
-# el commit de la última ejecución correcta en main. Imprime en el formato de
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Usage: gh run list --json databaseId,headSha,headBranch,status,conclusion,createdAt |
+#          bench-base HEAD [MANUAL_BASE]
+# Chooses the base of the performance comparison: MANUAL_BASE or, if empty, the
+# commit of the last successful run on main. Prints in the format of
 # $GITHUB_OUTPUT:
-#   base=SHA       el commit con el que comparar HEAD
-#   measure=true   si desde la base cambia algún .el de la raíz
-# Sin una base utilizable falla: terminar bien convertiría HEAD en la base.
+#   base=SHA       the commit to compare HEAD with
+#   measure=true   if some .el of the root has changed since the base
+# Without a usable base it fails: ending well would make HEAD the base.
 set -u
 
 die() {
@@ -14,8 +17,8 @@ die() {
   exit 1
 }
 
-# SHA del commit que nombra $1. Las referencias llegan de fuera: ninguna que
-# empiece por '-' llega a git, que la tomaría por una opción.
+# SHA of the commit that $1 names. The references come from outside: none that
+# starts with '-' reaches git, which would take it for an option.
 commit() {
   case $1 in
     -*) return 1 ;;
@@ -24,34 +27,34 @@ commit() {
 }
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-  echo "uso: bench-base HEAD [BASE_MANUAL]" >&2
+  echo "usage: bench-base HEAD [MANUAL_BASE]" >&2
   exit 2
 fi
-head=$(commit "$1") || die "HEAD no es un commit: $1"
+head=$(commit "$1") || die "HEAD is not a commit: $1"
 ref=${2-}
 
 if [ -z "$ref" ]; then
-  # -s: con la entrada vacía, jq sin él terminaría bien y sin decir nada.
+  # -s: with empty input, jq without it would end well and say nothing.
   ref=$(jq -rs '
     if length == 1 and (.[0] | type) == "array" then .[0]
-    else error("se esperaba un array") end
+    else error("expected an array") end
     | map(select(.headBranch == "main" and .status == "completed"
                  and .conclusion == "success"))
     | max_by(.createdAt) | .headSha // empty') ||
-    die "la lista de ejecuciones es ilegible"
+    die "the list of runs is unreadable"
   [ -n "$ref" ] ||
-    die "sin base previa: haz una ejecución manual del workflow en main con $head como base"
+    die "no previous base: run the workflow by hand on main with $head as the base"
 fi
 
-base=$(commit "$ref") || die "la base no es un commit de este repositorio: $ref"
+base=$(commit "$ref") || die "the base is not a commit of this repository: $ref"
 git merge-base --is-ancestor "$base" "$head" ||
-  die "la base no es antepasada de HEAD: $ref"
+  die "the base is not an ancestor of HEAD: $ref"
 
 git diff --quiet "$base" "$head" -- ':(glob)*.el'
 case $? in
   0) measure=false ;;
   1) measure=true ;;
-  *) die "no se pudo comparar $base con $head" ;;
+  *) die "could not compare $base with $head" ;;
 esac
 
 printf 'base=%s\nmeasure=%s\n' "$base" "$measure"

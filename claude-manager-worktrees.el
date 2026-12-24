@@ -1,5 +1,8 @@
 ;;; claude-manager-worktrees.el --- Claude worktrees of the repo of a session  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; The WT column: how many git worktrees Claude Code created under
@@ -170,11 +173,11 @@ whole cell a `help-echo' saying what it means."
   (cond
    ((and (null count) running)
     (propertize "…" 'face 'claude-manager-empty
-                'help-echo "Calculando los worktrees de Claude"))
+                'help-echo "Computing the Claude worktrees"))
    ((or (null count) (<= count 0))
     (if failed
         (propertize "?" 'face 'claude-manager-unknown
-                    'help-echo "Falló el último cálculo de worktrees")
+                    'help-echo "The last worktrees computation failed")
       ""))
    (t (propertize
        (concat (format "%d %s" count (claude-manager-worktrees-format-size kb))
@@ -183,9 +186,9 @@ whole cell a `help-echo' saying what it means."
        'help-echo
        (string-join
         (delq nil
-              (list "Worktrees de Claude: cantidad y tamaño en disco"
-                    (and inside "la sesión está dentro de un worktree")
-                    (and failed "falló el último cálculo, se muestra el último valor")))
+              (list "Claude worktrees: count and size on disk"
+                    (and inside "the session is inside a worktree")
+                    (and failed "the last computation failed, showing the last value")))
         "; ")))))
 
 ;;; State

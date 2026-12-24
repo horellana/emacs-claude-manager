@@ -1,5 +1,8 @@
 ;;; claude-manager-ssh-stub-log-test.el --- Tests of the ssh stub call log  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T228-T230.  The stub log must stay readable while many stubs write to it
 ;; (change fix-ssh-stub-log-race): no reader sees a half-written record and no
 ;; two writers mix theirs, whether /bin/sh is dash or bash.  There is no
