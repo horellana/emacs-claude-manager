@@ -905,12 +905,12 @@
       (should (= 1 (cl-count #'claude-manager-events-window-change
                              window-selection-change-functions))))))
 
-(ert-deftest claude-manager-startup-wires-the-name-function-and-the-window-handlers ()
-  "T105: after startup the panel shows effective names and visits are detected."
+(ert-deftest claude-manager-startup-keeps-the-name-function-and-wires-the-window-handlers ()
+  "T105: startup keeps the chosen name function and visits are detected."
   (claude-manager-core-test-with
     (setq claude-manager-panel-name-function #'claude-manager-panel-default-name)
     (claude-manager-startup)
-    (should (eq #'claude-manager-naming-effective-name
+    (should (eq #'claude-manager-panel-default-name
                 claude-manager-panel-name-function))
     (should (memq #'claude-manager-events-window-change
                   window-buffer-change-functions))
