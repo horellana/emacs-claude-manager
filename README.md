@@ -19,9 +19,24 @@ in the same panel, and no TRAMP connection is opened for them. It works with
 Claude Code only, and it has no IDE integration: no diffs, selection tracking or
 MCP tools.
 
-There are other ways to run agents from Emacs. This is what their READMEs said on
-2026-12-24:
+There are other ways to run several agents, in Emacs and out of it. This is what
+their documentation said on 2026-12-24:
 
+- [`claude agents`](https://code.claude.com/docs/en/agent-view), the agent view of
+  Claude Code itself, lists background sessions in a terminal, grouped by state
+  with those that need you at the top. They keep running with the terminal closed,
+  and by default each one moves to its own git worktree before editing. It is in
+  research preview, its sessions are local, and those open in other terminals
+  appear only once you send them to the background. **It is the better choice** if
+  you do not live in Emacs, or want sessions that go on after closing it.
+- [Magnus](https://github.com/hrishikeshs/magnus) is the closest to this package: a
+  Magit-inspired buffer for several Claude Code and Codex agents, each in a `vterm`
+  buffer. `a` visits the next agent waiting for you, safe operations can be
+  approved automatically, and the agents coordinate through a shared file in the
+  project. It does not mention remote hosts. It needs Emacs 28.1 or later. It
+  recommends Codex, and Anthropic models released after Claude Opus 4.6 "are
+  deprecated for use with Magnus". **It is the better choice** if you use Codex too,
+  or want the agents to work together.
 - [agent-shell](https://github.com/xenodium/agent-shell) talks to agents through
   ACP and draws its own buffer, with "no terminal emulation". "Works with 26
   agents today". The overview table and the mode-line attention come from
