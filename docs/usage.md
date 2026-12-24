@@ -238,6 +238,8 @@ is off by default:
 (claude-manager-mode-line-mode 1)
 ```
 
+![Mode line with three sessions waiting and one finished](screenshots/mode-line.png)
+
 It reads, for example, ` Claude !1 ✓2`:
 
 - `!`: sessions waiting for your answer (`PERMISSION` or `CONFIRM`).

@@ -107,7 +107,9 @@ Then:
 
 To see in the mode line how many sessions need you, even with the panel closed,
 add `(claude-manager-mode-line-mode 1)` to your configuration (see
-[Mode-line indicator](docs/usage.md#mode-line-indicator)).
+[Mode-line indicator](docs/usage.md#mode-line-indicator)):
+
+![Mode line with three sessions waiting and one finished](docs/screenshots/mode-line.png)
 
 `?` opens the command menu:
 
