@@ -456,5 +456,33 @@ indicator shows it waiting, then run BODY.  No redraw is scheduled by hand."
                "^;;;###autoload\n(define-minor-mode claude-manager-mode-line-mode\\_>"
                nil t)))))
 
+;;; A permission that was answered (clear-permission-on-approval)
+
+(ert-deftest claude-manager-mode-line-keeps-a-waiting-permission-until-work-resumes ()
+  "P36: a subagent working does not clear it; the title resuming work does."
+  :tags '(:integration)
+  (claude-manager-mode-line-test--with
+    (claude-manager-startup)
+    (claude-manager-mode-line-test--enable)
+    (let ((s (claude-manager-core-test-create "proj")))
+      (claude-manager-core-test-hook s "permission-request")
+      (claude-manager-test-run-timers)
+      (should (equal " Claude !1" (claude-manager-mode-line-test--plain)))
+      (claude-manager-test-deliver
+       (claude-manager-test-event-line
+        (claude-manager-session-id s)
+        `((hook_event_name . "PreToolUse")
+          (session_id . ,(claude-manager-session-id s))
+          (tool_name . "Grep")
+          (agent_id . "a2"))))
+      (claude-manager-test-run-timers)
+      (should (equal " Claude !1" (claude-manager-mode-line-test--plain)))
+      (claude-manager-host-fake-emit-title (claude-manager-session-handle s) "✳ T")
+      (claude-manager-test-run-timers)
+      (should (equal " Claude !1" (claude-manager-mode-line-test--plain)))
+      (claude-manager-host-fake-emit-title (claude-manager-session-handle s) "◐ T")
+      (claude-manager-test-run-timers)
+      (should (equal "" (claude-manager-mode-line-test--plain))))))
+
 (provide 'claude-manager-mode-line-test)
 ;;; claude-manager-mode-line-test.el ends here

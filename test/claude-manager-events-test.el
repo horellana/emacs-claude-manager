@@ -1402,5 +1402,296 @@ MULTIBYTE the padding is made of 3-byte characters (plus ASCII for the rest)."
           (should (null (claude-manager-worktrees-test-calls)))
           (should (< p99 0.05)))))))
 
+;;; Askers of a permission (clear-permission-on-approval)
+;;
+;; An event without `agent_id' comes from the main conversation.
+
+(defun claude-manager-events-test--ask (session &optional agent)
+  "Send a PermissionRequest of AGENT, or of the main conversation, for SESSION."
+  (claude-manager-events-test--send session "PermissionRequest" :agent-id agent))
+
+(defun claude-manager-events-test--state-after (session name &rest fields)
+  "Send event NAME with FIELDS for SESSION and return the state it leaves."
+  (apply #'claude-manager-events-test--send session name fields)
+  (claude-manager-session-state session))
+
+(defun claude-manager-events-test--prompted (session)
+  "Send the permission notification, which names no asker, for SESSION."
+  (claude-manager-events-test--send session "Notification"
+                                    :notification-type "permission_prompt"))
+
+(ert-deftest claude-manager-events-a-subagent-working-leaves-the-main-permission-waiting ()
+  "P1: nothing a subagent does answers the dialog of the main conversation."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--ask s)
+      (dolist (name '("SubagentStart" "PreToolUse" "PostToolUse"
+                      "PostToolUseFailure" "SubagentStop"))
+        (ert-info (name)
+          (should (eq 'needs-permission
+                      (claude-manager-events-test--state-after
+                       s name :agent-id "a2")))))
+      (should (eq 'working (claude-manager-events-test--state-after s "PostToolUse"))))))
+
+(ert-deftest claude-manager-events-a-turn-ending-while-a-subagent-waits-is-done-once-it-ends ()
+  "P2: Stop and StopFailure keep PERMISSION; the waiting subagent ending gives DONE."
+  (dolist (stop '("Stop" "StopFailure"))
+    (ert-info (stop)
+      (claude-manager-events-test--with-env
+        (let ((s (claude-manager-events-test--session 'working)))
+          (claude-manager-events-test--send s "SubagentStart" :agent-id "a1")
+          (claude-manager-test-set-clock 150.0)
+          (claude-manager-events-test--ask s "a1")
+          (claude-manager-test-set-clock 160.0)
+          (should (eq 'needs-permission
+                      (claude-manager-events-test--state-after s stop)))
+          (should (= 150.0 (claude-manager-session-changed-at s)))
+          (claude-manager-test-set-clock 200.0)
+          (should (eq 'done (claude-manager-events-test--state-after
+                             s "SubagentStop" :agent-id "a1")))
+          (should (= 200.0 (claude-manager-session-changed-at s)))
+          (should-not (member "a1" (claude-manager-session-subagents s))))))))
+
+(ert-deftest claude-manager-events-two-waiting-subagents-keep-permission-until-both-are-answered ()
+  "P3: in either order of answering."
+  (dolist (order '(("a1" "a2") ("a2" "a1")))
+    (ert-info ((format "answered in the order %S" order))
+      (claude-manager-events-test--with-env
+        (let ((s (claude-manager-events-test--session 'working)))
+          (claude-manager-events-test--ask s "a1")
+          (claude-manager-events-test--ask s "a2")
+          (should (eq 'needs-permission
+                      (claude-manager-events-test--state-after
+                       s "PostToolUse" :agent-id (nth 0 order))))
+          (should (eq 'working
+                      (claude-manager-events-test--state-after
+                       s "PostToolUse" :agent-id (nth 1 order)))))))))
+
+(ert-deftest claude-manager-events-a-new-prompt-leaves-the-dialog-of-a-subagent-waiting ()
+  "P4"
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--ask s "a1")
+      (should (eq 'needs-permission
+                  (claude-manager-events-test--state-after s "UserPromptSubmit")))
+      (should (eq 'working (claude-manager-events-test--state-after
+                            s "PostToolUse" :agent-id "a1"))))))
+
+(ert-deftest claude-manager-events-the-main-conversation-answering-does-not-answer-its-subagent ()
+  "P5: PostToolUse, Stop and UserPromptSubmit of the main conversation."
+  (dolist (name '("PostToolUse" "Stop" "UserPromptSubmit"))
+    (ert-info (name)
+      (claude-manager-events-test--with-env
+        (let ((s (claude-manager-events-test--session 'working)))
+          (claude-manager-events-test--ask s)
+          (claude-manager-events-test--ask s "a1")
+          (should (eq 'needs-permission
+                      (claude-manager-events-test--state-after s name)))
+          (should (eq 'working (claude-manager-events-test--state-after
+                                s "PostToolUse" :agent-id "a1"))))))))
+
+(ert-deftest claude-manager-events-an-interrupt-forgets-every-waiting-dialog ()
+  "P6"
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--ask s)
+      (claude-manager-events-test--ask s "a1")
+      (should (eq 'idle (claude-manager-events-test--state-after
+                         s "Interrupt" :reason "permission_denied")))
+      (claude-manager-events-test--ask s)
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should (eq 'working (claude-manager-events-test--state-after s "PostToolUse"))))))
+
+(ert-deftest claude-manager-events-the-end-of-the-process-forgets-every-waiting-dialog ()
+  "P7: also one that arrives late, while the session is dead."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--ask s "a1")
+      (claude-manager-events-apply s (list :name 'process-exit))
+      (should (eq 'dead (claude-manager-session-state s)))
+      (claude-manager-events-test--ask s "a2")
+      (should (eq 'dead (claude-manager-session-state s)))
+      (claude-manager-events-apply s (list :name 'resume))
+      (should (eq 'idle (claude-manager-session-state s)))
+      (claude-manager-events-test--ask s)
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should (eq 'working (claude-manager-events-test--state-after s "PostToolUse"))))))
+
+(ert-deftest claude-manager-events-a-new-conversation-forgets-every-waiting-dialog ()
+  "P8: the first event with another conversation id starts with nobody asking."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--ask s "a1")
+      (should (eq 'working
+                  (claude-manager-events-test--state-after
+                   s "UserPromptSubmit"
+                   :session-id claude-manager-events-test--new-id)))))
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--ask s "a1")
+      (should (eq 'needs-permission
+                  (claude-manager-events-test--state-after
+                   s "PermissionRequest" :agent-id "b1"
+                   :session-id claude-manager-events-test--new-id)))
+      (should (eq 'working (claude-manager-events-test--state-after
+                            s "PostToolUse" :agent-id "b1")))))
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--ask s "a1")
+      (should (eq 'working
+                  (claude-manager-events-test--state-after
+                   s "Notification" :notification-type "idle_prompt"
+                   :session-id claude-manager-events-test--new-id))))))
+
+(ert-deftest claude-manager-events-a-permission-notification-adds-no-asker-to-a-known-one ()
+  "P9: the notification carries no `agent_id', even when a subagent asked."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-test-set-clock 150.0)
+      (claude-manager-events-test--ask s "a1")
+      (claude-manager-test-set-clock 160.0)
+      (claude-manager-events-test--prompted s)
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should (= 150.0 (claude-manager-session-changed-at s)))
+      (should (eq 'needs-permission
+                  (claude-manager-events-test--state-after s "PostToolUse")))
+      (should (eq 'working (claude-manager-events-test--state-after
+                            s "PostToolUse" :agent-id "a1"))))))
+
+(ert-deftest claude-manager-events-a-permission-nobody-is-known-to-ask-for-ends-as-before ()
+  "P10: only the notification arrived."
+  (dolist (case '(("PreToolUse" nil working)
+                  ("PostToolUse" nil working)
+                  ("PostToolUseFailure" nil working)
+                  ("UserPromptSubmit" nil working)
+                  ("PreToolUse" "a2" working)
+                  ("Stop" nil done)
+                  ("Interrupt" nil idle)))
+    (pcase-let ((`(,name ,agent ,state) case))
+      (ert-info ((format "%s of %s" name (or agent "the main conversation")))
+        (claude-manager-events-test--with-env
+          (let ((s (claude-manager-events-test--session 'working)))
+            (claude-manager-events-test--prompted s)
+            (should (eq 'needs-permission (claude-manager-session-state s)))
+            (should (eq state (claude-manager-events-test--state-after
+                               s name :agent-id agent)))))))))
+
+(ert-deftest claude-manager-events-a-subagent-ending-leaves-a-permission-nobody-is-known-to-ask-for ()
+  "The dialog may be of the main conversation, so it is not hidden."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--prompted s)
+      (should (eq 'needs-permission
+                  (claude-manager-events-test--state-after
+                   s "SubagentStop" :agent-id "a2"))))))
+
+(ert-deftest claude-manager-events-the-main-conversation-working-removes-only-the-unknown-asker ()
+  "P11"
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--prompted s)
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (claude-manager-events-test--ask s "a1")
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should (eq 'needs-permission
+                  (claude-manager-events-test--state-after s "PostToolUse")))
+      (should (eq 'working (claude-manager-events-test--state-after
+                            s "PostToolUse" :agent-id "a1"))))))
+
+(ert-deftest claude-manager-events-a-turn-ending-in-view-while-a-subagent-waits-is-then-idle ()
+  "P13"
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--ask s "a1")
+      (let ((claude-manager-events-visible-function (lambda (_) t)))
+        (should (eq 'needs-permission
+                    (claude-manager-events-test--state-after s "Stop"))))
+      (should (eq 'idle (claude-manager-events-test--state-after
+                         s "SubagentStop" :agent-id "a1"))))))
+
+(ert-deftest claude-manager-events-visiting-while-a-subagent-waits-counts-the-finished-turn-as-seen ()
+  "P14: without the visit the session ends DONE."
+  (dolist (case '((t idle) (nil done)))
+    (pcase-let ((`(,visit ,state) case))
+      (ert-info ((format "visited: %s" visit))
+        (claude-manager-events-test--with-env
+          (let ((s (claude-manager-events-test--session 'working))
+                (claude-manager-events-visible-function (lambda (_) nil)))
+            (claude-manager-events-test--ask s "a1")
+            (claude-manager-events-test--send s "Stop")
+            (when visit
+              (let ((claude-manager-events-visible-function (lambda (_) t)))
+                (claude-manager-events-window-change)))
+            (should (eq 'needs-permission (claude-manager-session-state s)))
+            (should (eq state (claude-manager-events-test--state-after
+                               s "SubagentStop" :agent-id "a1")))))))))
+
+(ert-deftest claude-manager-events-visiting-a-waiting-session-mid-turn-changes-nothing ()
+  "P15"
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--ask s "a1")
+      (claude-manager-test-run-timers)
+      (should-not (claude-manager-events-test--new-timers))
+      (let ((claude-manager-events-visible-function (lambda (_) t)))
+        (claude-manager-events-window-change))
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should-not (claude-manager-events-test--new-timers))
+      (should (eq 'working (claude-manager-events-test--state-after
+                            s "SubagentStop" :agent-id "a1"))))))
+
+(ert-deftest claude-manager-events-a-subagent-that-asked-and-ended-leaves-the-session-as-it-was ()
+  "P16"
+  (dolist (state '(done idle))
+    (ert-info ((symbol-name state))
+      (claude-manager-events-test--with-env
+        (let ((s (claude-manager-events-test--session state)))
+          (claude-manager-events-test--ask s "a1")
+          (should (eq 'needs-permission (claude-manager-session-state s)))
+          (should (eq state (claude-manager-events-test--state-after
+                             s "SubagentStop" :agent-id "a1"))))))))
+
+(ert-deftest claude-manager-events-work-after-a-finished-turn-is-shown-once-nobody-waits ()
+  "P17"
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--ask s "a1")
+      (claude-manager-events-test--send s "Stop")
+      (should (eq 'needs-permission
+                  (claude-manager-events-test--state-after
+                   s "PostToolUse" :agent-id "a2")))
+      (should (eq 'working (claude-manager-events-test--state-after
+                            s "SubagentStop" :agent-id "a1"))))))
+
+(ert-deftest claude-manager-events-asking-twice-is-answered-once ()
+  "P18"
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--ask s "a1")
+      (claude-manager-events-test--ask s "a1")
+      (should (eq 'working (claude-manager-events-test--state-after
+                            s "PostToolUse" :agent-id "a1"))))))
+
+(ert-deftest claude-manager-events-answering-one-of-two-dialogs-changes-nothing-to-see ()
+  "P19: PERMISSION is timed from the first one."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working))
+          (calls 0))
+      (claude-manager-test-set-clock 150.0)
+      (claude-manager-events-test--ask s "a1")
+      (claude-manager-test-set-clock 160.0)
+      (claude-manager-events-test--ask s "a2")
+      (claude-manager-test-run-timers)
+      (should-not (claude-manager-events-test--new-timers))
+      (add-hook 'claude-manager-session-event-functions
+                (lambda (&rest _) (cl-incf calls)))
+      (claude-manager-test-set-clock 170.0)
+      (should (eq 'needs-permission
+                  (claude-manager-events-test--state-after
+                   s "PostToolUse" :agent-id "a1")))
+      (should (= 150.0 (claude-manager-session-changed-at s)))
+      (should (= 0 calls))
+      (should-not (claude-manager-events-test--new-timers)))))
+
 (provide 'claude-manager-events-test)
 ;;; claude-manager-events-test.el ends here
