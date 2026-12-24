@@ -21,6 +21,7 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
 **Non-Goals:**
 - Un número de CPU absoluto que valga entre máquinas.
 - Medir Claude Code de verdad, ni sesiones remotas.
+- Medir el panel, los hooks o los procesos auxiliares. El banco solo carga la terminal de las sesiones (`claude-manager-host-eat`); de los eventos se mide su entrega.
 - Bloquear o retrasar merges.
 - Correr la suite de tests con el Emacs parcheado.
 
@@ -41,6 +42,8 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
    Se añaden los dos benchmarks de entrega de eventos de `make test-bench`. Los de espera al crear o retomar siguen siendo manuales, por su duración.
 
 3. **Descartar rondas inválidas.** Cada ronda comprueba que el proceso falso escribió a su ritmo, que la terminal muestra el fotograma y que la ventana mide lo pedido. Si no, la ronda se repite, y si se repite demasiadas veces, el job falla por banco roto. Un banco roto y una regresión se informan de forma distinta.
+
+   Una regresión muy grande también produce rondas inválidas: Emacs no da abasto y el programa falso se frena. Por eso, si se agota el tope y todas las rondas inválidas fallaron en la versión nueva, el resultado es otro: "la versión nueva no se puede medir, posible regresión", con su propio código de salida. El job falla y no busca el commit, porque los demás tampoco se podrían medir. Los ecos se esperan varios segundos, para que uno lento cuente como lento y no como perdido.
 
 4. **Emacs PGTK con el parche, compilado en CI y guardado en caché.** El repo guarda el parche (4,7 KB), y el workflow, la versión y el sha256 del código fuente de Emacs. Se compila sin compilación nativa (en `ubuntu-26.04`, el 2026-12-23: 1 min 50 s compilar y 1 s restaurar la caché, que ocupa 64 MB), con las dependencias de `apt`, como el resto del CI, que no usa Guix. La clave de la caché sale del parche, la versión, las opciones y la imagen del runner. Con una ejecución por semana, la caché puede haberse borrado; entonces se compila otra vez, unos 2 minutos. Alternativas descartadas:
    - El binario en git: 338 MB, más que el límite de 100 MB por archivo, y enlazado a `/gnu/store`, 2,2 GB con sus dependencias.
@@ -82,7 +85,7 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
    - Cada paso compara el commit con su antepasado común con la base buena. En una historia lineal es la propia base. En una rama creada antes que ella, evita que parezca mala solo por no tener una mejora posterior. Se mide solo el escenario que más empeoró en relación con su margen, y el commit es malo si pierde al menos la mitad de lo que perdió la versión nueva. Ese corte queda lejos de los dos extremos y resiste mejor el ruido que el margen.
    - Un commit que no compila o que no se puede medir se salta (código 125), pero antes se repite una medición que ya salió bien. Si esa también falla, el banco está roto y la búsqueda se aborta sin señalar a nadie.
    - Si git no puede decidir, porque solo quedan commits saltados o ninguno, da la lista de candidatos o un "no concluyente".
-   - Al terminar, compara el commit encontrado con su padre. Si la diferencia se confirma, lo da como culpable; si no, como sospechoso.
+   - Al terminar, compara el commit encontrado con su padre. Si la diferencia se confirma, lo da como culpable; si no, como sospechoso. Si es un merge, tiene que confirmarse frente a todos sus padres: frente a uno solo, la diferencia incluye todo lo que trae la otra rama.
    - Trabaja en un clon temporal, para no mover el `HEAD` ni los cambios sin commit de quien lo lanza.
    - Si la búsqueda falla, el job informa igual de la regresión.
 
@@ -96,6 +99,7 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
 - [Una regresión llega a producción y se ve hasta una semana después] → Se acepta para no retrasar los merges. Antes de un paso delicado se puede lanzar a mano.
 - [Varias regresiones a la vez] → La búsqueda encuentra una por ejecución. Al arreglarla, la siguiente ejecución señala la otra.
 - [Muchas regresiones pequeñas quedan bajo el margen y pasan a la base] → Se acepta. Comparar a mano con una base antigua las muestra juntas.
+- [El banco usa funciones internas de `claude-manager-host-eat`; si cambian, la base antigua no se puede medir] → Sale "banco roto". Se adapta el banco y se fija una base nueva a mano.
 - [El ruido engaña a un paso de la búsqueda] → El corte a la mitad y la comprobación final con el padre. Un sospechoso no se presenta como culpable.
 - [GitHub desactiva los cron de un repo público tras 60 días sin actividad] → Se reactiva a mano. Sin commits tampoco hay regresiones que buscar.
 
