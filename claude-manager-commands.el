@@ -123,7 +123,7 @@ A row with an operation in progress has it cancelled instead, without asking."
 
 (defun claude-manager-resume-session ()
   "Relaunch the dead session on this line.
-On a row whose operation waits in CONFIRMAR, ask its question and go on."
+On a row whose operation waits in CONFIRM, ask its question and go on."
   (interactive)
   (let ((id (claude-manager--row-id)))
     (if (eq 'confirm (claude-manager-operation-step id))

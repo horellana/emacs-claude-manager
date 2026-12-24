@@ -16,42 +16,42 @@
 
 (defface claude-manager-state-needs-permission
   '((t :inherit (error bold)))
-  "Face of the PERMISO state: the session waits for the user."
+  "Face of the PERMISSION state: the session waits for the user."
   :group 'claude-manager-faces)
 
 (defface claude-manager-state-done
   '((t :inherit (success bold)))
-  "Face of the TERMINÓ state: the session finished its turn."
+  "Face of the DONE state: the session finished its turn."
   :group 'claude-manager-faces)
 
 (defface claude-manager-state-working
   '((t :inherit default))
-  "Face of the TRABAJANDO state."
+  "Face of the WORKING state."
   :group 'claude-manager-faces)
 
 (defface claude-manager-state-idle
   '((t :inherit shadow))
-  "Face of the ESPERA state."
+  "Face of the IDLE state."
   :group 'claude-manager-faces)
 
 (defface claude-manager-state-dead
   '((t :inherit shadow))
-  "Face of the MUERTA state."
+  "Face of the DEAD state."
   :group 'claude-manager-faces)
 
 (defface claude-manager-state-lost-connection
   '((t :inherit warning))
-  "Face of the MUERTA (conexión) state."
+  "Face of the DEAD (connection) state."
   :group 'claude-manager-faces)
 
 (defface claude-manager-name-attention
   '((t :inherit bold))
-  "Face of the name of a session in PERMISO or TERMINÓ."
+  "Face of the name of a session in PERMISSION or DONE."
   :group 'claude-manager-faces)
 
 (defface claude-manager-dead-row
   '((t :inherit shadow))
-  "Face of every cell of a MUERTA session."
+  "Face of every cell of a DEAD session."
   :group 'claude-manager-faces)
 
 (defface claude-manager-tags
@@ -61,12 +61,12 @@
 
 (defface claude-manager-elapsed
   '((t :inherit shadow))
-  "Face of the Tiempo column."
+  "Face of the Time column."
   :group 'claude-manager-faces)
 
 (defface claude-manager-elapsed-overdue
   '((t :inherit warning))
-  "Face of the Tiempo column of a session that waited too long."
+  "Face of the Time column of a session that waited too long."
   :group 'claude-manager-faces)
 
 (defface claude-manager-tool

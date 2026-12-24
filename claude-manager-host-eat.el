@@ -27,8 +27,8 @@ LABEL, when non-nil, names the buffer instead of the session directory."
 A session is idle a second after the last input sent to it.  nil, 0 or a
 value that is not a number draw every read at once.  It applies to the
 sessions already open."
-  :type '(choice (number :tag "Segundos")
-                 (const :tag "Sin agrupar" nil))
+  :type '(choice (number :tag "Seconds")
+                 (const :tag "Do not batch" nil))
   :group 'claude-manager)
 
 (cl-defstruct (claude-manager-host-eat-handle
