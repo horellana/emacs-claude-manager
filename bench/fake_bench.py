@@ -1,27 +1,29 @@
 #!/usr/bin/env python3
-"""Banco falso para los tests de la búsqueda (test_bisect_regression.py).
+"""Fake benchmark for the search tests (test_bisect_regression.py).
 
-Acepta los argumentos de bench.py y usa su `main' con una medición inventada,
-así que la tabla, el JSON y los códigos de salida son los reales.  El coste de
-un árbol es 100 más la suma de las líneas `;; coste ESCENARIO N' de los `.el' de
-su raíz.  Un `.el' de la raíz con la línea `;; no compila' rompe la comparación.
+It takes the arguments of bench.py and uses its `main' with a made-up
+measurement, so the table, the JSON and the exit codes are the real ones.  The
+cost of a tree is 100 plus the sum of the `;; cost SCENARIO N' lines of the
+`.el' files at its root.  A root `.el' with the line `;; does not compile'
+breaks the comparison.
 
-Variables de entorno:
-  BANCO_REAL       el bench.py verdadero (por defecto, el de esta carpeta)
-  FAKE_BENCH_LOG   archivo donde cada llamada añade una línea JSON
-  FAKE_BENCH_SPEC  JSON con los fallos que simular; los árboles se nombran por
-                   su huella (bench_testlib.tree_fingerprint):
-    "noise": {huella: N}       suma N la primera vez que se mide como NUEVO
-    "broken_from": N           desde la llamada N el banco está roto
-    "broken_pairs": [[b, n]]   esas comparaciones fallan
-    "die": {"from": N, "code": C, "json": TEXTO o null}
-                               desde la llamada N sale con C sin medir, con ese
-                               TEXTO en el archivo de --json, o sin archivo
-    "exit_new": {huella: C}    sale con C, sin medir ni dejar --json, si ese
-                               árbol es el NUEVO
-    "delay_from": N            desde la llamada N espera, tras escribir su PID
-                               en FAKE_BENCH_LOG.esperando
-    "delay_seconds": S         cuánto espera (por defecto, 30)
+Environment variables:
+  REAL_BENCH       the true bench.py (default: the one in this folder)
+  FAKE_BENCH_LOG   file where each call appends a JSON line
+  FAKE_BENCH_SPEC  JSON with the failures to simulate; trees are named by their
+                   fingerprint (bench_testlib.tree_fingerprint):
+    "noise": {fingerprint: N}  add N the first time it is measured as NEW
+    "broken_from": N           from call N on the benchmark is broken
+    "broken_pairs": [[b, n]]   those comparisons fail
+    "die": {"from": N, "code": C, "json": TEXT or null}
+                               from call N on exit with C without measuring,
+                               with that TEXT in the --json file, or no file
+    "exit_new": {fingerprint: C}
+                               exit with C, without measuring or leaving
+                               --json, if that tree is the NEW one
+    "delay_from": N            from call N on wait, after writing its PID in
+                               FAKE_BENCH_LOG.waiting
+    "delay_seconds": S         how long to wait (default: 30)
 """
 import importlib.util
 import json
@@ -32,7 +34,7 @@ import sys
 import tempfile
 import time
 
-REAL = pathlib.Path(os.environ.get("BANCO_REAL")
+REAL = pathlib.Path(os.environ.get("REAL_BENCH")
                     or pathlib.Path(__file__).resolve().parent / "bench.py")
 sys.path.append(str(REAL.parent))
 from bench_testlib import tree_fingerprint  # noqa: E402
@@ -47,15 +49,15 @@ def load_real():
 
 
 real = load_real()
-# Los tests copian este archivo como `bench.py': quien lo importe ve el real.
+# The tests copy this file as `bench.py': whoever imports it sees the real one.
 globals().update({name: value for name, value in vars(real).items()
                   if not name.startswith("__") and name not in globals()
                   and name != "main"})
 
 
 def read_tree(source):
-    """La huella, el coste por escenario y si compila el árbol SOURCE."""
-    with tempfile.TemporaryDirectory(prefix="falso-") as directory:
+    """The fingerprint, cost per scenario and whether tree SOURCE compiles."""
+    with tempfile.TemporaryDirectory(prefix="fake-") as directory:
         dest = pathlib.Path(directory)
         if os.path.isdir(source):
             real.copy_worktree(source, dest)
@@ -65,15 +67,15 @@ def read_tree(source):
         compiles = True
         for path in dest.glob("*.el"):
             for line in path.read_text(encoding="utf-8").splitlines():
-                if line == ";; no compila":
+                if line == ";; does not compile":
                     compiles = False
-                elif found := re.fullmatch(r";; coste (.+) (-?[\d.]+)", line):
+                elif found := re.fullmatch(r";; cost (.+) (-?[\d.]+)", line):
                     costs[found[1]] += float(found[2])
         return tree_fingerprint(dest), costs, compiles
 
 
 def option(argv, name):
-    """El valor de la opción NAME en ARGV, o None."""
+    """The value of option NAME in ARGV, or None."""
     for i, arg in enumerate(argv):
         if arg == name:
             return argv[i + 1]
@@ -90,7 +92,7 @@ def main(argv=None):
     try:
         trees = {"base": read_tree(args.base), "new": read_tree(args.new)}
     except real.BenchBroken as error:
-        print(f"banco roto: {error}", file=sys.stderr)
+        print(f"broken benchmark: {error}", file=sys.stderr)
         return 1
     base, new = trees["base"][0], trees["new"][0]
     previous = ([json.loads(line) for line in log.read_text().splitlines()]
@@ -119,15 +121,15 @@ def main(argv=None):
 
     def measure(tree):
         if number >= spec.get("delay_from", number + 1):
-            pathlib.Path(f"{log}.esperando").write_text(str(os.getpid()))
+            pathlib.Path(f"{log}.waiting").write_text(str(os.getpid()))
             time.sleep(spec.get("delay_seconds", 30))
         if number >= spec.get("broken_from", number + 1):
-            raise real.BenchBroken("el compositor no arranca")
+            raise real.BenchBroken("the compositor does not start")
         if [base, new] in spec.get("broken_pairs", []):
-            raise real.BenchBroken("Emacs no responde en esta comparación")
+            raise real.BenchBroken("Emacs does not respond in this comparison")
         _, costs, compiles = trees[tree]
         if not compiles:
-            raise real.BenchBroken(f"el árbol {real.TREES[tree]} no compila")
+            raise real.BenchBroken(f"the {real.TREES[tree]} tree does not compile")
         samples = {}
         for name, scenario in real.SCENARIOS.items():
             value = costs[name] + (noise if tree == "new" else 0.0)

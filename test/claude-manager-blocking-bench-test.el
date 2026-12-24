@@ -10,7 +10,7 @@
 ;;
 ;; The calls pass a CALLBACK and return at once.  After the timed call the test
 ;; waits in real time (60 s at most) for the callback; whenever the operation
-;; stops at CONFIRMAR it presses R on the row (`claude-manager-resume-session',
+;; stops at CONFIRM it presses R on the row (`claude-manager-resume-session',
 ;; the question answered yes, the keychain password right) and times that call
 ;; too, as case "..., R".  Every timed call must take less than 50 ms and the
 ;; operation must end `ok'.  The measured part runs on the real clock and real
@@ -205,33 +205,33 @@ it holds SSH_STUB_KEYCHAIN=locked."
        (lambda (delay)
          (claude-manager-bench--real-time
            (claude-manager-bench--time
-            "crear remoto" delay
+            "create remote" delay
             (lambda (cb)
               (claude-manager-session-id
                (claude-manager-create
                 (claude-manager-bench--remote-path "new") cb))))
            (let ((id (claude-manager-bench--seed-remote (claude-manager-uuid))))
              (claude-manager-bench--time
-              "retomar remoto, nada vivo" delay
+              "resume remote, nothing alive" delay
               (claude-manager-bench--resume id)))
            (let ((id (claude-manager-bench--seed-remote
                       claude-manager-test-bg-claude-id)))
              (claude-manager-remote-test-agents-install "background-pretty")
              (claude-manager-bench--time
-              "retomar remoto, segundo plano" delay
+              "resume remote, background" delay
               (claude-manager-bench--resume id)))
            (let* ((claude-id (claude-manager-uuid))
                   (id (claude-manager-bench--seed-remote claude-id)))
              (claude-manager-remote-test-spawn-orphan claude-id)
              (claude-manager-bench--time
-              "retomar remoto, huérfano" delay
+              "resume remote, orphan" delay
               (claude-manager-bench--resume id)))
            (let* ((claude-id (claude-manager-uuid))
                   (id (claude-manager-bench--seed-remote claude-id)))
              (claude-manager-remote-test-spawn-orphan claude-id)
              (puthash id (claude-manager-now) claude-manager-core--killed-at)
              (claude-manager-bench--time
-              "retomar remoto, en la gracia" delay
+              "resume remote, within the grace" delay
               (claude-manager-bench--resume id))))))))
   ;; Verify the keychain password.
   (claude-manager-bench--remote
@@ -244,7 +244,7 @@ it holds SSH_STUB_KEYCHAIN=locked."
            (password-cache-remove claude-manager-remote-core-test--password-key)
            (claude-manager-bench--real-time
              (claude-manager-bench--time
-              "crear remoto, llavero bloqueado" delay
+              "create remote, locked keychain" delay
               (lambda (cb)
                 (claude-manager-session-id
                  (claude-manager-create
@@ -287,7 +287,7 @@ it holds SSH_STUB_KEYCHAIN=locked."
                    (claude-manager-test-agents-write home "[]"))
                  (claude-manager-bench--real-time
                    (claude-manager-bench--time
-                    (if bg "retomar local, segundo plano" "retomar local, nada vivo")
+                    (if bg "resume local, background" "resume local, nothing alive")
                     delay
                     (claude-manager-bench--resume id))))))))))
     ;; Local transcript of 2 MiB: no stub delay applies.

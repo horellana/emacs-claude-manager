@@ -16,7 +16,7 @@
 ;; and `claude-manager-resume' return at once.  Tests that need the end of one
 ;; await it with `claude-manager-remote-core-test-create' or
 ;; `claude-manager-core-test-await-answering' / `-late-error', which press R on
-;; a paused (CONFIRMAR) row, so the questions are still answered by the
+;; a paused (CONFIRM) row, so the questions are still answered by the
 ;; stubbed `y-or-n-p' of `claude-manager-remote-core-test-ui'.  "Does not
 ;; ask" is asserted as "did not pause" (the fourth value of the await).
 ;;
@@ -416,7 +416,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
     (signal-process (plist-get call :pid) 'SIGUSR1)))
 
 (ert-deftest claude-manager-a-session-whose-ssh-exits-255-is-dead-because-of-the-connection ()
-  "T92: SIGUSR1 to the stub (exit 255): MUERTA with the connection mark in the row."
+  "T92: SIGUSR1 to the stub (exit 255): DEAD with the connection mark in the row."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -432,7 +432,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
                         (claude-manager-session-handle s)))))))
 
 (ert-deftest claude-manager-a-remote-claude-that-exits-normally-is-dead-without-the-connection-mark ()
-  "T93: the remote claude exits 0: MUERTA, no mark."
+  "T93: the remote claude exits 0: DEAD, no mark."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -446,7 +446,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
                       (claude-manager-session-handle s)))))))
 
 (ert-deftest claude-manager-a-local-session-exiting-255-gets-no-connection-mark ()
-  "T94: only remote sessions are marked: a local process exiting 255 is a plain MUERTA."
+  "T94: only remote sessions are marked: a local process exiting 255 is a plain DEAD."
   :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -481,7 +481,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
       (should (equal "DEAD" (claude-manager-remote-core-test-label id))))))
 
 (ert-deftest claude-manager-killing-a-remote-session-with-k-leaves-it-dead-without-the-mark ()
-  "T96: k on a remote row and a yes: MUERTA, no connection mark."
+  "T96: k on a remote row and a yes: DEAD, no connection mark."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -498,7 +498,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
 ;;; T97-T104 resume
 
 (ert-deftest claude-manager-resume-after-a-cut-relaunches-the-conversation-on-the-same-host-keeping-name-and-tags ()
-  "T97: --resume CLAUDE-ID, same host and physical cwd, --name, name and tags kept, ESPERA, a new nonce."
+  "T97: --resume CLAUDE-ID, same host and physical cwd, --name, name and tags kept, IDLE, a new nonce."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -567,7 +567,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
         (should (equal "DEAD" (claude-manager-remote-core-test-label id)))))))
 
 (ert-deftest claude-manager-resume-accepted-ends-the-remote-process-before-launching ()
-  "T100: answering yes: the orphan's group is gone before the launch starts; ESPERA."
+  "T100: answering yes: the orphan's group is gone before the launch starts; IDLE."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((id (claude-manager-uuid))
@@ -591,7 +591,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
         (should (claude-manager-remote-core-test-wait-label id "IDLE"))))))
 
 (ert-deftest claude-manager-resume-on-a-host-that-lost-nc-names-nc-and-stays-dead ()
-  "T102: no nc with -U on the host: error naming nc, no launch, MUERTA."
+  "T102: no nc with -U on the host: error naming nc, no launch, DEAD."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     :programs '("uname" "claude" "git" "nc")
@@ -1070,7 +1070,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
                        claude-manager-remote-core-test--confirm-prompts))))))
 
 (ert-deftest claude-manager-resume-declined-leaves-the-remote-background-session-and-the-session-untouched ()
-  "T43: no: the refusal user-error naming the host; no launch, no stop; MUERTA."
+  "T43: no: the refusal user-error naming the host; no launch, no stop; DEAD."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-core-test--bg-seed "background-pretty")))
@@ -1084,7 +1084,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
       (should (equal "DEAD" (claude-manager-remote-core-test-label id))))))
 
 (ert-deftest claude-manager-resume-accepted-stops-the-remote-background-session-before-launching ()
-  "T44: yes: gone at launch, two calls without tty and one launch, --resume, ESPERA."
+  "T44: yes: gone at launch, two calls without tty and one launch, --resume, IDLE."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((id (claude-manager-remote-core-test--bg-seed "background-pretty"))
@@ -1211,7 +1211,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
   (claude-manager-remote-test-spawn-orphan claude-manager-test-bg-claude-id))
 
 (ert-deftest claude-manager-resume-with-stop-running-t-stops-the-remote-background-session-without-asking ()
-  "T57: option t: no prompt; stopped before launching; two calls without tty; ESPERA."
+  "T57: option t: no prompt; stopped before launching; two calls without tty; IDLE."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running t)
@@ -1239,7 +1239,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
       (should (claude-manager-remote-core-test-wait-label id "IDLE")))))
 
 (ert-deftest claude-manager-resume-with-stop-running-nil-refuses-a-remote-background-session-without-asking ()
-  "T58: option nil: the refusal user-error, no prompt, no stop, no launch; MUERTA."
+  "T58: option nil: the refusal user-error, no prompt, no stop, no launch; DEAD."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running nil)
@@ -1293,7 +1293,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
       (should-not (claude-manager-remote-test-launch-calls)))))
 
 (ert-deftest claude-manager-resume-with-stop-running-t-ends-the-remote-orphan-without-asking ()
-  "T61: option t: no prompt; the orphan's group is gone at launch; one launch; ESPERA."
+  "T61: option t: no prompt; the orphan's group is gone at launch; one launch; IDLE."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((claude-manager-resume-stop-running t)
@@ -1628,7 +1628,7 @@ Pauses are answered by whatever stubs `y-or-n-p'.  Return the text of the error.
       (claude-manager-remote-core-test--stored-is id "A"))))
 
 (ert-deftest claude-manager-remote-resume-declined-on-a-continuation-changes-nothing-and-asks-again ()
-  "T696: no: refusal, no stop or launch, MUERTA, A stored; asked again next time."
+  "T696: no: refusal, no stop or launch, DEAD, A stored; asked again next time."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-core-test--chain-seed)))

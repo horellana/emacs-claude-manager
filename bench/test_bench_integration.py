@@ -1,7 +1,7 @@
-"""Tests del banco con procesos reales: programa falso, Emacs y weston.
+"""Benchmark tests with real processes: fake program, Emacs and weston.
 
-Necesitan weston, un Emacs PGTK (variable EMACS) y eat y transient en
-EMACSLOADPATH.  Miden CPU: no lanzarlos mientras se mide otra cosa.
+They need weston, a PGTK Emacs (variable EMACS) and eat and transient in
+EMACSLOADPATH.  They measure CPU: do not run them while measuring something else.
 
     python3 -m unittest discover -s bench -p test_bench_integration.py
 """
@@ -31,20 +31,20 @@ from bench_testlib import (BENCH_DIR, ROOT, column, make_repo, numbers,
 BENCH = BENCH_DIR / "bench.py"
 FAKE = BENCH_DIR / "fake-program"
 MARK = "CMB_TEST_MARK"
-SCENARIOS = ("visible", "4, 1 visible", "oculta 5000", "quieto",
-             "eco reposo", "eco seguido")
+SCENARIOS = ("visible", "4, 1 visible", "hidden 5000", "still",
+             "echo idle", "echo typing")
 CPU_SCENARIOS = SCENARIOS[:4]
 
 
 def wait_for(condition, seconds, what):
-    """El primer valor cierto de CONDITION, o falla al cabo de SECONDS."""
+    """The first true value of CONDITION, or fail after SECONDS."""
     end = time.monotonic() + seconds
     while True:
         value = condition()
         if value:
             return value
         if time.monotonic() > end:
-            raise AssertionError(f"no llegó en {seconds} s: {what}")
+            raise AssertionError(f"did not arrive within {seconds} s: {what}")
         time.sleep(0.05)
 
 
@@ -57,10 +57,10 @@ def proc_file(pid, name):
 
 
 def marked_processes(mark):
-    """{pid: argv} de los procesos vivos que heredaron la marca MARK.
+    """{pid: argv} of the live processes that inherited the mark MARK.
 
-    Encuentra también los que abrieron su propia sesión, y nunca toca los de
-    otros: no busca por nombre.
+    It also finds those that opened their own session, and never touches those
+    of others: it does not search by name.
     """
     needle = f"{MARK}={mark}".encode()
     found = {}
@@ -73,7 +73,7 @@ def marked_processes(mark):
 
 
 def survivors(mark, seconds=5):
-    """Los procesos con la marca que siguen vivos tras SECONDS de gracia."""
+    """The processes with the mark still alive after SECONDS of grace."""
     end = time.monotonic() + seconds
     while True:
         found = marked_processes(mark)
@@ -94,7 +94,7 @@ def parent_of(pid):
 
 
 def script(path, body):
-    """Escribe en PATH un ejecutable de Python con BODY."""
+    """Write at PATH a Python executable with BODY."""
     path.write_text(f"#!{sys.executable}\nimport os, signal, sys, time\n{body}",
                     encoding="utf-8")
     path.chmod(0o755)
@@ -102,10 +102,10 @@ def script(path, body):
 
 
 def package_tree(directory, extra="", replace=None):
-    """Un repo en DIRECTORY con los fuentes actuales del paquete.
+    """A repo in DIRECTORY with the current sources of the package.
 
-    REPLACE es un par (viejo, nuevo) para claude-manager-host-eat.el, y EXTRA,
-    código que se añade a ese archivo.
+    REPLACE is an (old, new) pair for claude-manager-host-eat.el, and EXTRA,
+    code appended to that file.
     """
     files = {p.name: p.read_text(encoding="utf-8")
              for p in ROOT.glob("*.el") if "autoloads" not in p.name}
@@ -113,16 +113,16 @@ def package_tree(directory, extra="", replace=None):
     if replace:
         old, new = replace
         if files[name].count(old) != 1:
-            raise AssertionError(f"no está una sola vez en {name}: {old}")
+            raise AssertionError(f"not found exactly once in {name}: {old}")
         files[name] = files[name].replace(old, new)
     files[name] += extra
     return make_repo(directory, files)
 
 
 class Run:
-    """Una ejecución de bench.py con su marca y su TMPDIR propios.
+    """A run of bench.py with its own mark and TMPDIR.
 
-    SCRATCH guarda lo del test y SCRATCH/t es el TMPDIR del banco.
+    SCRATCH holds the files of the test and SCRATCH/t is the bench's TMPDIR.
     """
 
     def __init__(self, scratch, args, env=None):
@@ -138,7 +138,7 @@ class Run:
                 [sys.executable, str(BENCH), *map(str, args)], cwd=ROOT,
                 env=environment, stdin=subprocess.DEVNULL, stdout=out,
                 stderr=err, start_new_session=True,
-                # Lanzado en segundo plano, heredaría SIGINT ignorado.
+                # Started in the background, it would inherit SIGINT ignored.
                 preexec_fn=lambda: signal.signal(signal.SIGINT,
                                                  signal.SIG_DFL))
 
@@ -155,13 +155,13 @@ class Run:
             return self.process.wait(seconds)
         except subprocess.TimeoutExpired:
             raise AssertionError(
-                f"bench.py no terminó en {seconds} s:\n{self.err[-3000:]}")
+                f"bench.py did not finish in {seconds} s:\n{self.err[-3000:]}")
 
     def wait_until(self, condition, seconds, what):
         def check():
             if self.process.poll() is not None:
                 raise AssertionError(
-                    f"bench.py terminó antes de {what}:\n{self.err[-3000:]}")
+                    f"bench.py ended before {what}:\n{self.err[-3000:]}")
             return condition()
         return wait_for(check, seconds, what)
 
@@ -181,26 +181,26 @@ def real_emacs():
 
 def require_bench():
     if not BENCH.exists():
-        raise AssertionError("no existe bench/bench.py")
+        raise AssertionError("there is no bench/bench.py")
 
 
 def require_weston():
     if not shutil.which("weston"):
-        raise AssertionError("falta weston en el PATH")
+        raise AssertionError("weston is missing from PATH")
 
 
 def require_emacs():
-    """Falla, sin saltar el test, si falta Emacs, eat o transient."""
+    """Fail, without skipping the test, if Emacs, eat or transient is missing."""
     emacs = real_emacs()
     if not emacs:
-        raise AssertionError("falta Emacs: define EMACS con un Emacs PGTK")
+        raise AssertionError("Emacs is missing: set EMACS to a PGTK Emacs")
     result = subprocess.run(
         [emacs, "-Q", "--batch", "--eval",
          "(progn (require 'eat) (require 'transient))"],
         capture_output=True, text=True, timeout=60)
     if result.returncode:
         raise AssertionError(
-            "Emacs no carga eat y transient (¿EMACSLOADPATH?): "
+            "Emacs does not load eat and transient (EMACSLOADPATH?): "
             + result.stderr.strip())
 
 
@@ -214,23 +214,23 @@ class ScratchCase(unittest.TestCase):
 
     def run_bench(self, args, scratch=None, env=None):
         run = Run(scratch or self.scratch(), args, env)
-        # Se ejecuta antes de borrar la carpeta: las limpiezas van al revés.
+        # It runs before the folder is removed: cleanups go in reverse.
         self.addCleanup(run.close)
         return run
 
     def assertNothingLeft(self, run):
-        self.assertEqual({}, survivors(run.mark), "quedan procesos")
-        self.assertEqual([], run.leftovers(), "queda la carpeta temporal")
+        self.assertEqual({}, survivors(run.mark), "processes remain")
+        self.assertEqual([], run.leftovers(), "the temporary folder remains")
 
 
 class FakeProgramTest(ScratchCase):
     def setUp(self):
         if not FAKE.exists():
-            self.fail("no existe bench/fake-program")
+            self.fail("there is no bench/fake-program")
 
     def start(self, hz):
-        """Arranca el programa en un pty que es su terminal de control."""
-        self.counter = self.scratch() / "contador"
+        """Start the program on a pty that is its controlling terminal."""
+        self.counter = self.scratch() / "counter"
         self.seen = b""
         pid, master = pty.fork()
         if pid == 0:
@@ -263,7 +263,7 @@ class FakeProgramTest(ScratchCase):
             os.waitpid(self.pid, 0)
 
     def read(self, seconds):
-        """Lee lo que escriba durante SECONDS; sin leer, se bloquearía."""
+        """Read what it writes for SECONDS; unread, it would block."""
         data, end = b"", time.monotonic() + seconds
         while (left := end - time.monotonic()) > 0:
             if select.select([self.master], [], [], left)[0]:
@@ -282,33 +282,33 @@ class FakeProgramTest(ScratchCase):
             self.read(0.1)
             return re.search(pattern.encode(), self.seen)
         return wait_for(found, seconds,
-                        f"{pattern} en la salida {self.seen[-300:]!r}")
+                        f"{pattern} in the output {self.seen[-300:]!r}")
 
     def frames(self):
         return int(self.counter.read_text())
 
     def test_animated_program_counts_and_prints_frames_at_its_rate(self):
         self.start(20)
-        self.read_until(r"\(fotograma [1-9]\d*\)")
+        self.read_until(r"\(frame [1-9]\d*\)")
         first, begin = self.frames(), time.monotonic()
         self.seen = b""
         self.read(3)
         last, elapsed = self.frames(), time.monotonic() - begin
         self.assertAlmostEqual(20, (last - first) / elapsed, delta=2)
         printed = [int(n) for n in
-                   re.findall(rb"\(fotograma (\d+)\)", self.seen)]
+                   re.findall(rb"\(frame (\d+)\)", self.seen)]
         self.assertAlmostEqual(last, printed[-1], delta=2)
 
     def test_still_program_writes_nothing_after_its_first_drawing(self):
         self.start(0)
-        self.read_until(r"\(fotograma 0\)")
+        self.read_until(r"\(frame 0\)")
         self.read(1)
         self.assertEqual(b"", self.read(2))
         self.assertEqual(0, self.frames())
 
     def test_every_typed_key_shows_up_on_the_prompt(self):
         self.start(0)
-        self.read_until(r"\(fotograma 0\)")
+        self.read_until(r"\(frame 0\)")
         self.read(0.5)
         for keys in (1, 2, 3):
             self.seen = b""
@@ -319,14 +319,14 @@ class FakeProgramTest(ScratchCase):
         for hz in (20, 0):
             with self.subTest(hz=hz):
                 self.start(hz)
-                self.read_until(r"\(fotograma \d+\)")
+                self.read_until(r"\(frame \d+\)")
                 self.read(0.5)
                 self.close_terminal()
-                wait_for(self.ended, 5, "el fin del programa")
+                wait_for(self.ended, 5, "the end of the program")
 
 
 class PreparationTest(ScratchCase):
-    """Fallos antes de medir: compilación y compositor."""
+    """Failures before measuring: compilation and compositor."""
 
     def setUp(self):
         require_bench()
@@ -334,10 +334,10 @@ class PreparationTest(ScratchCase):
 
     def test_tree_that_does_not_compile_is_reported_without_compositor(self):
         scratch = self.scratch()
-        good = package_tree(scratch / "arbol-bueno")
-        broken = package_tree(scratch / "arbol-roto")
-        (broken / "zz-sin-cerrar.el").write_text("(defun zz-rota ()\n  (list 1\n")
-        started = scratch / "weston-arrancado"
+        good = package_tree(scratch / "good-tree")
+        broken = package_tree(scratch / "broken-tree")
+        (broken / "zz-unclosed.el").write_text("(defun zz-broken ()\n  (list 1\n")
+        started = scratch / "weston-started"
         (scratch / "bin").mkdir()
         script(scratch / "bin" / "weston",
                f"open({str(started)!r}, 'w').close()\nsys.exit(1)\n")
@@ -345,45 +345,45 @@ class PreparationTest(ScratchCase):
             [good, broken, "--rounds", "1"], scratch,
             env={"PATH": f"{scratch / 'bin'}:{os.environ['PATH']}"})
         self.assertNotEqual(0, run.wait(90), run.err)
-        self.assertRegex(run.err, r"arbol-roto|\b(new|nuevo)\b")
-        self.assertIn("zz-sin-cerrar.el", run.err)
+        self.assertRegex(run.err, r"broken-tree|\bnew\b")
+        self.assertIn("zz-unclosed.el", run.err)
         self.assertIn("End of file during parsing", run.err)
-        self.assertFalse(started.exists(), "arrancó weston")
+        self.assertFalse(started.exists(), "weston was started")
         self.assertNothingLeft(run)
 
     def test_compositor_that_fails_is_a_broken_bench_with_its_log(self):
         scratch = self.scratch()
-        tree = package_tree(scratch / "arbol")
-        starts = scratch / "arranques"
+        tree = package_tree(scratch / "tree")
+        starts = scratch / "starts"
         (scratch / "bin").mkdir()
         script(scratch / "bin" / "weston",
                f"open({str(starts)!r}, 'a').write('x')\n"
-               "print('weston-falso: sin GL en esta máquina', flush=True)\n"
+               "print('fake-weston: no GL on this machine —', flush=True)\n"
                "sys.exit(7)\n")
         run = self.run_bench(
             [tree, tree, "--rounds", "1", "--max-invalid", "3"], scratch,
             env={"PATH": f"{scratch / 'bin'}:{os.environ['PATH']}"})
         self.assertNotEqual(0, run.wait(90), run.err)
-        self.assertIn("banco roto", run.err)
-        self.assertIn("weston-falso: sin GL en esta máquina", run.err)
-        self.assertEqual("x", starts.read_text(), "weston se reintentó")
+        self.assertIn("broken benchmark", run.err)
+        self.assertIn("fake-weston: no GL on this machine —", run.err)
+        self.assertEqual("x", starts.read_text(), "weston was retried")
         self.assertNothingLeft(run)
 
 
 class StubEmacsTest(ScratchCase):
-    """Limpieza con un Emacs sustituto, difícil de provocar con el real."""
+    """Cleanup with a stub Emacs, hard to provoke with the real one."""
 
     def setUp(self):
         require_bench()
 
     def stub(self, batch, window):
-        """Un run con un Emacs falso que hace BATCH o WINDOW según se le llame.
+        """A run with a fake Emacs that does BATCH or WINDOW as it is called.
 
-        `ready' se crea cuando está esperando y `terminated' al recibir
-        SIGTERM, si lo atiende.
+        `ready' is created when it is waiting and `terminated' on receiving
+        SIGTERM, if it handles it.
         """
         scratch = self.scratch()
-        tree = make_repo(scratch / "arbol", {"paquete.el": "(provide 'p)\n"})
+        tree = make_repo(scratch / "tree", {"package.el": "(provide 'p)\n"})
         self.ready = scratch / "ready"
         self.terminated = scratch / "terminated"
         (scratch / "bin").mkdir()
@@ -410,29 +410,29 @@ class StubEmacsTest(ScratchCase):
     def start_stubborn_emacs(self):
         require_weston()
         run = self.stub(batch="exit", window="stubborn")
-        run.wait_until(self.ready.exists, 30, "arrancar el Emacs falso")
+        run.wait_until(self.ready.exists, 30, "starting the fake Emacs")
         run.process.send_signal(signal.SIGTERM)
         return run
 
     def test_emacs_that_ignores_sigterm_is_killed(self):
         run = self.start_stubborn_emacs()
         self.assertNotEqual(0, run.wait(30), run.err)
-        self.assertEqual({}, survivors(run.mark), "quedan procesos")
+        self.assertEqual({}, survivors(run.mark), "processes remain")
 
     def test_interrupting_the_compilation_leaves_nothing_behind(self):
         run = self.stub(batch="wait", window="wait")
-        run.wait_until(self.ready.exists, 30, "empezar a compilar")
+        run.wait_until(self.ready.exists, 30, "starting to compile")
         run.process.send_signal(signal.SIGTERM)
         self.assertNotEqual(0, run.wait(30), run.err)
         self.assertNothingLeft(run)
 
     def test_second_signal_during_the_cleanup_leaves_no_processes(self):
         run = self.start_stubborn_emacs()
-        # El sustituto avisa al recibir SIGTERM: la limpieza ya empezó.
-        run.wait_until(self.terminated.exists, 15, "empezar la limpieza")
+        # The stub reports receiving SIGTERM: the cleanup has already begun.
+        run.wait_until(self.terminated.exists, 15, "starting the cleanup")
         run.process.send_signal(signal.SIGINT)
         self.assertNotEqual(0, run.wait(30), run.err)
-        self.assertEqual({}, survivors(run.mark), "quedan procesos")
+        self.assertEqual({}, survivors(run.mark), "processes remain")
 
 
 class RealBenchCase(ScratchCase):
@@ -443,7 +443,7 @@ class RealBenchCase(ScratchCase):
 
 
 class FullRun:
-    """Una sola ronda de todos los escenarios, compartida por dos tests."""
+    """A single round of every scenario, shared by two tests."""
 
     result = None
 
@@ -452,11 +452,11 @@ class FullRun:
         if cls.result is None:
             with tempfile.TemporaryDirectory(prefix="cmbi-") as directory:
                 scratch = pathlib.Path(directory)
-                tree = package_tree(scratch / "arbol")
+                tree = package_tree(scratch / "tree")
                 run = Run(scratch, [tree, tree, "--rounds", "1",
                                     "--seconds", "2", "--max-invalid", "1"],
-                          # Pantallas que no existen: no usa la del usuario.
-                          env={"WAYLAND_DISPLAY": "cmb-no-existe",
+                          # Displays that do not exist: not the user's one.
+                          env={"WAYLAND_DISPLAY": "cmb-none",
                                "DISPLAY": ":987"})
                 try:
                     code = run.wait(240)
@@ -488,53 +488,53 @@ class ScenariosTest(RealBenchCase):
         for name in CPU_SCENARIOS:
             with self.subTest(name):
                 self.assertIn("%", " ".join(rows[name][1:]))
-                for word in ("base", "nuevo", "lecturas", "dibujos"):
+                for word in ("base", "new", "reads", "draws"):
                     self.assertGreaterEqual(value(name, word), 0)
         for name in SCENARIOS[4:]:
             with self.subTest(name):
                 self.assertIn("ms", " ".join(rows[name][1:]))
                 self.assertGreater(value(name, "base"), 0)
-                self.assertGreater(value(name, "nuevo"), 0)
-        self.assertGreater(value("visible", "nuevo"), 0)
-        self.assertGreater(value("visible", "lecturas"), 0)
-        self.assertGreater(value("visible", "dibujos"), 0)
-        self.assertLess(value("quieto", "lecturas"), 1)
+                self.assertGreater(value(name, "new"), 0)
+        self.assertGreater(value("visible", "new"), 0)
+        self.assertGreater(value("visible", "reads"), 0)
+        self.assertGreater(value("visible", "draws"), 0)
+        self.assertLess(value("still", "reads"), 1)
 
     def test_finished_run_leaves_no_processes_or_temporary_files(self):
         result = FullRun.get()
         self.assertEqual(0, result["code"], result["err"])
-        self.assertEqual({}, result["processes"], "quedan procesos")
-        self.assertEqual([], result["leftovers"], "queda la carpeta temporal")
+        self.assertEqual({}, result["processes"], "processes remain")
+        self.assertEqual([], result["leftovers"], "the temporary folder remains")
 
 
 class TreeLoadingTest(RealBenchCase):
     def test_each_emacs_loads_the_package_of_its_own_tree(self):
         scratch = self.scratch()
-        loads = scratch / "cargas"
+        loads = scratch / "loads"
 
         def note(tree):
             return ('\n(unless noninteractive\n'
                     f'  (write-region "{tree}\\n" nil "{loads}" t \'silent))\n')
 
-        grouped = package_tree(scratch / "agrupa", extra=note("agrupa"))
+        grouped = package_tree(scratch / "grouping", extra=note("grouping"))
         ungrouped = package_tree(
-            scratch / "sin-agrupar", extra=note("sin-agrupar"),
+            scratch / "no-grouping", extra=note("no-grouping"),
             replace=("claude-manager-idle-output-interval 0.2",
                      "claude-manager-idle-output-interval nil"))
         draws = []
-        # La tabla da los dibujos del árbol nuevo: se mide en los dos órdenes.
+        # The table gives the draws of the new tree: measured in both orders.
         for base, new in ((grouped, ungrouped), (ungrouped, grouped)):
             loads.write_text("")
             run = self.run_bench(
                 [base, new, "--rounds", "1", "--seconds", "2",
                  "--scenario", "visible", "--max-invalid", "1"])
             self.assertEqual(0, run.wait(150), run.err[-3000:])
-            self.assertEqual({"agrupa", "sin-agrupar"},
+            self.assertEqual({"grouping", "no-grouping"},
                              set(loads.read_text().split()))
             header = table(run.out)[0]
             rows = rows_by_scenario(run.out)
             self.assertEqual(["visible"], list(rows))
-            draws.append(numbers(rows["visible"][column(header, "dibujos")])[0])
+            draws.append(numbers(rows["visible"][column(header, "draws")])[0])
         without_grouping, with_grouping = draws
         self.assertGreater(without_grouping, 2 * with_grouping, draws)
 
@@ -542,8 +542,8 @@ class TreeLoadingTest(RealBenchCase):
 class HiddenScenarioTest(RealBenchCase):
     def test_hidden_terminal_is_in_no_window_and_keeps_its_history(self):
         scratch = self.scratch()
-        samples = scratch / "muestras"
-        # La sonda viaja en el árbol: anota el estado de cada terminal.
+        samples = scratch / "samples"
+        # The probe travels in the tree: it notes the state of each terminal.
         probe = f"""
 (unless noninteractive
   (run-with-timer
@@ -555,36 +555,36 @@ class HiddenScenarioTest(RealBenchCase):
            (save-excursion
              (goto-char (point-max))
              (let ((frame (if (re-search-backward
-                               "(fotograma \\\\([0-9]+\\\\))" nil t)
+                               "(frame \\\\([0-9]+\\\\))" nil t)
                               (string-to-number (match-string 1))
                             -1)))
                (goto-char (point-min))
                (write-region
                 (format "%d %d %d\\n" frame
                         (if (get-buffer-window buffer t) 1 0)
-                        (if (search-forward "línea 00000" nil t) 1 0))
+                        (if (search-forward "line 00000" nil t) 1 0))
                 nil "{samples}" t 'silent)))))))))
 """
-        tree = package_tree(scratch / "arbol", extra=probe)
+        tree = package_tree(scratch / "tree", extra=probe)
         run = self.run_bench(
             [tree, tree, "--rounds", "1", "--seconds", "3",
-             "--scenario", "oculta 5000", "--max-invalid", "1"])
+             "--scenario", "hidden 5000", "--max-invalid", "1"])
         self.assertEqual(0, run.wait(180), run.err[-3000:])
-        self.assertTrue(samples.exists(), "la sonda no vio ninguna terminal")
+        self.assertTrue(samples.exists(), "the probe saw no terminal")
         seen = [tuple(map(int, line.split()))
                 for line in samples.read_text().splitlines()]
-        # Ya animada: el historial se escribe antes del primer fotograma.
+        # Already animated: the history is written before the first frame.
         animating = [(window, history) for frame, window, history in seen
                      if frame >= 20]
         self.assertGreaterEqual(len(animating), 5, seen[-20:])
-        self.assertEqual({(0, 1)}, set(animating), "(en ventana, historial)")
+        self.assertEqual({(0, 1)}, set(animating), "(in a window, history)")
 
 
 class InterruptionTest(RealBenchCase):
     def start_measuring(self):
-        """Un run largo que ya tiene la terminal animándose."""
+        """A long run whose terminal is already animating."""
         scratch = self.scratch()
-        tree = package_tree(scratch / "arbol")
+        tree = package_tree(scratch / "tree")
         run = self.run_bench(
             [tree, tree, "--rounds", "1", "--seconds", "15",
              "--scenario", "visible", "--max-invalid", "0"], scratch)
@@ -597,7 +597,7 @@ class InterruptionTest(RealBenchCase):
                             return pid
             return None
 
-        fake = run.wait_until(animating, 90, "un contador de fotogramas")
+        fake = run.wait_until(animating, 90, "a frame counter")
         return run, fake
 
     def interrupt(self, signum):
@@ -615,14 +615,14 @@ class InterruptionTest(RealBenchCase):
 
     def test_emacs_dying_while_measuring_is_reported_and_cleaned_up(self):
         run, pid = self.start_measuring()
-        # El Emacs es el antepasado del programa que bench.py lanzó.
+        # Emacs is the ancestor of the program that bench.py started.
         while parent_of(pid) != run.process.pid:
             pid = parent_of(pid)
-            self.assertGreater(pid, 1, "el programa no desciende de bench.py")
+            self.assertGreater(pid, 1, "the program does not descend from bench.py")
         self.assertIn(pid, marked_processes(run.mark))
         os.kill(pid, signal.SIGKILL)
         self.assertNotEqual(0, run.wait(90), run.err[-3000:])
-        self.assertIn("banco roto", run.err)
+        self.assertIn("broken benchmark", run.err)
         self.assertEqual(([], []), table(run.out))
         self.assertNothingLeft(run)
 

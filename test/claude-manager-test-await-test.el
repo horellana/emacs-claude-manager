@@ -32,7 +32,7 @@
 
 (defun claude-manager-test-await-test--refuse (_cb)
   "Refuse at once, as an operation does with a request that is not valid."
-  (user-error "No se puede empezar"))
+  (user-error "Cannot start"))
 
 (defun claude-manager-test-await-test--twice (cb)
   "Call CB now and once more from a timer that is already due."
@@ -95,7 +95,7 @@
                 (claude-manager-test-await
                   (claude-manager-test-await-test--refuse))
                 :type 'user-error)))
-      (should (equal "No se puede empezar" (cadr err))))))
+      (should (equal "Cannot start" (cadr err))))))
 
 ;;; T6
 
@@ -121,8 +121,8 @@
                       'ok '(:session "uno") nil))))))
 
 (ert-deftest claude-manager-launched-fails-naming-status-and-error-when-the-operation-did-not-end-ok ()
-  (dolist (case '((error "se rompió") (declined "no quiso")
-                  (cancelled "Operación cancelada")))
+  (dolist (case '((error "it broke") (declined "said no")
+                  (cancelled "Operation cancelled")))
     (claude-manager-test-with-clock 1000.0
       (let ((err (should-error
                   (claude-manager-test-launched
@@ -138,7 +138,7 @@
                 (claude-manager-test-launched
                   (claude-manager-test-await-test--refuse))
                 :type 'user-error)))
-      (should (equal "No se puede empezar" (cadr err))))))
+      (should (equal "Cannot start" (cadr err))))))
 
 (provide 'claude-manager-test-await-test)
 ;;; claude-manager-test-await-test.el ends here

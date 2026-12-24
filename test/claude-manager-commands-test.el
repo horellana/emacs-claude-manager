@@ -285,7 +285,7 @@
 ;;; T100, T102 resume from the panel
 
 (ert-deftest claude-manager-resume-command-relaunches-a-dead-session ()
-  "T100: `R' on a dead row starts claude with --resume and the row goes to ESPERA."
+  "T100: `R' on a dead row starts claude with --resume and the row goes to IDLE."
   :tags '(:integration)
   (claude-manager-commands-test-with
     (let* ((s (claude-manager-core-test-create "proj"))
@@ -323,7 +323,7 @@
 ;;; T105 first `claude-manager' loads the registry
 
 (ert-deftest claude-manager-command-first-run-shows-saved-sessions-as-dead ()
-  "T105: opening the panel for the first time loads the registry, every row MUERTA."
+  "T105: opening the panel for the first time loads the registry, every row DEAD."
   (claude-manager-core-test-with
     (claude-manager-registry-save
      (list (make-claude-manager-session

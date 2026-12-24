@@ -3,7 +3,8 @@
 ;; translate-ui-to-english (plan T12, T13).  Every string literal of the
 ;; package, docstrings included, is read with the Lisp reader and checked for
 ;; Spanish letters, punctuation and words.  Comments are not checked: the
-;; reader drops them.
+;; reader drops them.  The project files outside the package are checked as
+;; raw text, comments included.
 
 ;;; Code:
 
@@ -143,6 +144,105 @@
     (ert-info (string)
       (should-not (claude-manager-language-test--flagged
                    (format "(defconst x %S)" string))))))
+
+;;; Project files outside the Lisp package (translate bench, CI and Makefile)
+
+;; The bench, the CI, the Makefile and the other support files are read as raw
+;; text, comments included.  The words above do not serve here, as several are
+;; ordinary in code ("de_DE", "del x"), so these have their own list.
+
+(defconst claude-manager-language-test--raw-words
+  '("que" "los" "las" "una" "para" "por" "como" "cuando" "pero" "porque"
+    "cada" "sobre" "hasta" "desde" "donde" "nunca" "siempre" "uso" "archivo"
+    "carpeta" "prueba" "pruebas" "fallo" "falla" "ronda" "rondas" "banco"
+    "fotograma" "teclas" "escenario" "oculta" "quieto" "empeora" "arranque"
+    "medicion" "lecturas" "dibujos" "nuevo" "estado")
+  "Spanish words that do not occur in English text or in code.")
+
+(defconst claude-manager-language-test--raw-spanish
+  (concat "[áéíóúñÁÉÍÓÚÑ¿¡«»]"
+          "\\|\\(?:^\\|[^[:alnum:]]\\)"
+          (regexp-opt claude-manager-language-test--raw-words)
+          "\\(?:$\\|[^[:alnum:]]\\)")
+  "What a line of a project file must not contain, whatever the case.
+An underscore separates words, so that names like test_banco are caught.")
+
+(defconst claude-manager-language-test--raw-roots
+  '("bench" ".github" "bin" "Makefile" "manifest.scm" ".gitignore"
+    "docs/screenshots/render.el")
+  "Files and directories read as raw text, relative to the repository.")
+
+(defun claude-manager-language-test--raw-files ()
+  "Files under the raw roots, found on disk so that no git data is needed.
+Compiled and backup files are left out."
+  (cl-remove-if
+   (lambda (file)
+     (string-match-p "/__pycache__/\\|\\.\\(?:pyc\\|elc\\)\\'\\|~\\'\\|/\\.?#"
+                     file))
+   (mapcan (lambda (root)
+             (let ((path (expand-file-name
+                          root claude-manager-language-test--root)))
+               (cond ((file-directory-p path)
+                      (directory-files-recursively path ""))
+                     ((file-exists-p path) (list path)))))
+           claude-manager-language-test--raw-roots)))
+
+(defun claude-manager-language-test--raw-hits (text)
+  "Return (LINE-NUMBER . LINE) for each line of TEXT that is not English."
+  (let ((case-fold-search t)
+        (number 0)
+        found)
+    (dolist (line (split-string text "\n"))
+      (cl-incf number)
+      (when (string-match-p claude-manager-language-test--raw-spanish line)
+        (push (cons number line) found)))
+    (nreverse found)))
+
+(ert-deftest claude-manager-no-project-file-outside-the-package-is-in-spanish ()
+  "A hit names file, line and text."
+  (let ((files (mapcar (lambda (f)
+                         (file-relative-name
+                          f claude-manager-language-test--root))
+                       (claude-manager-language-test--raw-files)))
+        offenders)
+    ;; The scan is not vacuous.
+    (dolist (name '("bench/bench.py" "bench/bisect_regression.py"
+                    "bench/test_bench.py" "bench/fake-program" "bench/bench.el"
+                    ".github/workflows/bench.yml" ".github/scripts/bench-base"
+                    ".github/ci-allowed-skips" "bin/claude-manager-hook"
+                    "Makefile" "manifest.scm" ".gitignore"
+                    "docs/screenshots/render.el"))
+      (should (member name files)))
+    (dolist (file files)
+      (dolist (hit (claude-manager-language-test--raw-hits
+                    (with-temp-buffer
+                      (insert-file-contents
+                       (expand-file-name
+                        file claude-manager-language-test--root))
+                      (buffer-string))))
+        (push (format "%s:%d: %s" file (car hit) (cdr hit)) offenders)))
+    (should (equal nil (nreverse offenders)))))
+
+(ert-deftest claude-manager-the-language-guard-rejects-spanish-project-text ()
+  "Comments, code and messages alike, with or without accents."
+  (dolist (line '("# Banco de rendimiento" "# Compara los dos árboles"
+                  "echo 'uso: make bench' >&2" "header = [\"escenario\"]"
+                  ";; cada ronda" "def test_banco_roto(self):"
+                  "name: Sin regresión" "die \"no existe la carpeta: $1\""
+                  "Para medir con otro Emacs" "Falla: hacen falta"))
+    (ert-info (line)
+      (should (equal (list (cons 2 line))
+                     (claude-manager-language-test--raw-hits
+                      (concat "# fine\n" line "\n")))))))
+
+(ert-deftest claude-manager-the-language-guard-accepts-english-project-text ()
+  "Code and English that look like Spanish words are not rejected."
+  (dolist (line '("del sys.modules[name]" "LANG=de_DE.UTF-8 en_US" "ls -la *.el"
+                  "usage: check-skips OUTPUT_FILE ALLOWLIST_FILE"
+                  "portable porous cadastral lost" "MESSAGE = \"Thinking…\" ─ ❯"
+                  "for sale: a solo run, no problem"))
+    (ert-info (line)
+      (should-not (claude-manager-language-test--raw-hits line)))))
 
 (provide 'claude-manager-language-test)
 ;;; claude-manager-language-test.el ends here

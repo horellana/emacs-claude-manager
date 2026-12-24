@@ -5,7 +5,7 @@
 ;; agents --json' and `claude stop' are asynchronous processes (the stub of
 ;; test/bin/claude-agents-stub, first in PATH as `claude'), the wait for the
 ;; stop is polled on timers of the injected clock, and a background session
-;; pauses the operation in CONFIRMAR exactly as the remote one does.
+;; pauses the operation in CONFIRM exactly as the remote one does.
 ;;
 ;; Everything runs on the fake clock of `claude-manager-core-test-with'.  Real
 ;; time passes only for the stub processes, so "does not block" is asserted as
@@ -136,7 +136,7 @@ is in the variables above afterwards, newest first."
   (reverse claude-manager-local-operations-test--prompts))
 
 (defun claude-manager-local-operations-test--label (id)
-  "Text of the Estado cell of the panel row of ID, redrawn first."
+  "Text of the State cell of the panel row of ID, redrawn first."
   (unless (claude-manager-panel-buffer) (claude-manager-panel-open))
   (claude-manager-panel-refresh)
   (nth 0 (claude-manager-core-test-row id)))
@@ -146,7 +146,7 @@ is in the variables above afterwards, newest first."
   (claude-manager-core-test-command-on-row id command))
 
 (defun claude-manager-local-operations-test--wait-confirm (id)
-  "Wait until the operation of ID paused in CONFIRMAR."
+  "Wait until the operation of ID paused in CONFIRM."
   (should (claude-manager-test-wait-until
            (lambda () (eq 'confirm (claude-manager-operation-step id))) 10)))
 
@@ -238,7 +238,7 @@ process may hang meanwhile."
 ;;; T67 the call returns at once while `claude agents' is slow
 
 (ert-deftest claude-manager-local-resume-with-a-slow-agents-returns-at-once-and-ends-through-the-callback ()
-  "T67: `claude agents' takes 1 s: the call returns in < 50 ms, the row says RETOMANDO, the callback comes ok later and the session is launched."
+  "T67: `claude agents' takes 1 s: the call returns in < 50 ms, the row says RESUMING, the callback comes ok later and the session is launched."
   :tags '(:integration)
   (claude-manager-local-operations-test-with
     (let* ((s (claude-manager-local-operations-test--seed))
@@ -262,7 +262,7 @@ process may hang meanwhile."
 ;;; T68 a background session pauses the local resume
 
 (ert-deftest claude-manager-a-local-background-session-pauses-the-resume-without-opening-the-minibuffer ()
-  "T68: option ask: CONFIRMAR, the message names the local question, nothing is asked, no helper runs, nothing stopped."
+  "T68: option ask: CONFIRM, the message names the local question, nothing is asked, no helper runs, nothing stopped."
   :tags '(:integration)
   (claude-manager-local-operations-test-with
     (let* ((s (claude-manager-local-operations-test--seed "background-pretty"))
@@ -315,7 +315,7 @@ process may hang meanwhile."
       (claude-manager-local-operations-test--should-launched s))))
 
 (ert-deftest claude-manager-r-and-no-ends-the-local-resume-with-the-refusal-and-stops-nothing ()
-  "T68: R and no: declined; the local refusal is in the callback and in a message; no stop; the background session stays; MUERTA."
+  "T68: R and no: declined; the local refusal is in the callback and in a message; no stop; the background session stays; DEAD."
   :tags '(:integration)
   (claude-manager-local-operations-test-with
     (let* ((s (claude-manager-local-operations-test--seed "background-pretty"))
@@ -344,7 +344,7 @@ process may hang meanwhile."
       (should (equal "DEAD" (claude-manager-local-operations-test--label id))))))
 
 (ert-deftest claude-manager-k-on-a-paused-local-resume-declines-it-without-asking ()
-  "T68: k on CONFIRMAR: no question; declined with the local refusal; the background session untouched; the expiry later does nothing."
+  "T68: k on CONFIRM: no question; declined with the local refusal; the background session untouched; the expiry later does nothing."
   :tags '(:integration)
   (claude-manager-local-operations-test-with
     (let* ((s (claude-manager-local-operations-test--seed "background-pretty"))
@@ -379,7 +379,7 @@ process may hang meanwhile."
 ;;; T69 a hung `claude agents' is cut at the agents timeout
 
 (ert-deftest claude-manager-a-hung-local-agents-is-killed-at-the-agents-timeout-and-the-resume-goes-on-without-pausing ()
-  "T69 (timeout 3 s): still RETOMANDO at 2.9 s; at 3 s the process is killed and the session is launched with no pause."
+  "T69 (timeout 3 s): still RESUMING at 2.9 s; at 3 s the process is killed and the session is launched with no pause."
   :tags '(:integration)
   (claude-manager-local-operations-test-with
     (let* ((claude-manager-core--agents-timeout 3)
@@ -501,7 +501,7 @@ process may hang meanwhile."
 ;;; T72-T73 the stop that does not take
 
 (ert-deftest claude-manager-a-local-stop-that-does-not-take-ends-with-the-failure-at-the-stop-wait-on-the-fake-clock ()
-  "T72 (wait 10 s, poll 0.5 s): nothing at 9.9 s; the failure at 10 s; real time short; 2 to 21 polls; DETENIENDO meanwhile, MUERTA after."
+  "T72 (wait 10 s, poll 0.5 s): nothing at 9.9 s; the failure at 10 s; real time short; 2 to 21 polls; STOPPING meanwhile, DEAD after."
   :tags '(:integration)
   (claude-manager-local-operations-test-with
     (let* ((claude-manager-core--background-stop-wait 10)
@@ -906,7 +906,7 @@ process may hang meanwhile."
   (list (list "stop" claude-manager-test-bg-short-id)))
 
 (ert-deftest claude-manager-local-resume-asks-about-the-continuation-running-in-background ()
-  "T660: A was continued in B, which is in background: CONFIRMAR, B's short id."
+  "T660: A was continued in B, which is in background: CONFIRM, B's short id."
   :tags '(:integration)
   (claude-manager-local-operations-test-with
     (let* ((s (claude-manager-local-operations-test--seed-chain))
@@ -1049,7 +1049,7 @@ process may hang meanwhile."
       (claude-manager-local-operations-test--stored-is s "A"))))
 
 (ert-deftest claude-manager-local-resume-declined-on-a-continuation-changes-nothing-and-asks-again ()
-  "T667: no: refusal, no stop or launch, MUERTA, A stored; asked again next time."
+  "T667: no: refusal, no stop or launch, DEAD, A stored; asked again next time."
   :tags '(:integration)
   (claude-manager-local-operations-test-with
     (let* ((s (claude-manager-local-operations-test--seed-chain))

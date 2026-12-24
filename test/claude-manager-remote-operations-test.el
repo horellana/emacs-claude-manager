@@ -167,7 +167,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 ;;; T40-T41 the provisional row of a creation
 
 (ert-deftest claude-manager-create-returns-the-provisional-session-at-once-and-saves-it-only-when-launched ()
-  "T40: not live and not in the file, row INICIANDO; then ok with the same session, ESPERA, the physical dir in the file."
+  "T40: not live and not in the file, row STARTING; then ok with the same session, IDLE, the physical dir in the file."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -281,8 +281,8 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 
 ;;; T43 cancelling a creation
 
-(ert-deftest claude-manager-k-on-an-iniciando-row-cancels-the-create-and-leaves-nothing ()
-  "T43: cancelled, \"Operación cancelada\", row gone, nothing saved, stub and group gone, no helper process."
+(ert-deftest claude-manager-k-on-a-starting-row-cancels-the-create-and-leaves-nothing ()
+  "T43: cancelled, \"Operation cancelled\", row gone, nothing saved, stub and group gone, no helper process."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -346,7 +346,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
 ;;; T46-T54 the keychain
 
 (ert-deftest claude-manager-a-locked-keychain-pauses-the-resume-and-r-asks-the-password-hidden ()
-  "T46: CONFIRMAR, no password asked while paused; R asks once, hidden; verification; launch; password cached."
+  "T46: CONFIRM, no password asked while paused; R asks once, hidden; verification; launch; password cached."
   :tags '(:integration)
   (claude-manager-remote-core-test-with-locked-keychain nil
     (let ((id (claude-manager-remote-operations-test--seed)))
@@ -370,7 +370,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
           (should (equal "IDLE" (claude-manager-remote-operations-test--label id))))))))
 
 (ert-deftest claude-manager-a-locked-keychain-pauses-the-create-in-its-provisional-row ()
-  "T47: INICIANDO becomes CONFIRMAR, nothing saved; after R the session launches and is saved."
+  "T47: STARTING becomes CONFIRM, nothing saved; after R the session launches and is saved."
   :tags '(:integration)
   (claude-manager-remote-core-test-with-locked-keychain nil
     (claude-manager-remote-core-test-boot)
@@ -406,7 +406,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
   "The keychain of testhost was not unlocked")
 
 (ert-deftest claude-manager-k-on-a-keychain-pause-declines-the-resume-with-the-keychain-text ()
-  "S3 pin (D11.8): k on the CONFIRMAR row of a locked keychain: declined with the keychain text in the callback and in a message; no password asked, no verify call, nothing cached, no launch; MUERTA."
+  "S3 pin (D11.8): k on the CONFIRM row of a locked keychain: declined with the keychain text in the callback and in a message; no password asked, no verify call, nothing cached, no launch; DEAD."
   :tags '(:integration)
   (claude-manager-remote-core-test-with-locked-keychain nil
     (let ((id (claude-manager-remote-operations-test--seed)))
@@ -466,7 +466,7 @@ Return (SESSION . PGID-OF-THE-ORPHAN) once the session is dead."
           (should (null (claude-manager-core-test-row id))))))))
 
 (defun claude-manager-remote-operations-test--await-collecting (handle)
-  "Drive HANDLE, pressing R on a CONFIRMAR row; return (RESULT COMMANDS).
+  "Drive HANDLE, pressing R on a CONFIRM row; return (RESULT COMMANDS).
 COMMANDS are the argv, flattened, of every process alive at any step."
   (let ((commands nil))
     (let ((result
@@ -545,7 +545,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
           (should (eq 'ok (car (claude-manager-test-await-handle h)))))))))
 
 (ert-deftest claude-manager-a-wrong-keychain-password-fails-the-resume-and-caches-nothing ()
-  "T50: the unlock error after one pause and one question; nothing cached; the session stays MUERTA; the password is in no tooltip."
+  "T50: the unlock error after one pause and one question; nothing cached; the session stays DEAD; the password is in no tooltip."
   :tags '(:integration)
   (claude-manager-remote-core-test-with-locked-keychain nil
     (let ((id (claude-manager-remote-operations-test--seed)))
@@ -676,8 +676,8 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 
 ;;; T55-T56 stopping a background session and ending an orphan
 
-(ert-deftest claude-manager-the-row-says-deteniendo-while-the-background-session-is-stopped ()
-  "T55: R and yes: DETENIENDO while the stop ssh runs; one stop call, then the launch; the preflight is not repeated."
+(ert-deftest claude-manager-the-row-says-stopping-while-the-background-session-is-stopped ()
+  "T55: R and yes: STOPPING while the stop ssh runs; one stop call, then the launch; the preflight is not repeated."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((id (claude-manager-remote-operations-test--bg-seed))
@@ -788,7 +788,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
 ;;; T59-T60 what the scripts of the host decide
 
 (ert-deftest claude-manager-a-stop-that-does-not-take-ends-with-the-old-error-and-no-launch ()
-  "T59 (stop wait 1 s): the failure text in [0.8, 3) s; no launch; MUERTA."
+  "T59 (stop wait 1 s): the failure text in [0.8, 3) s; no launch; DEAD."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let ((claude-manager-core--stop-script-wait 1)
@@ -810,7 +810,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
       (should (equal "DEAD" (claude-manager-remote-operations-test--label id))))))
 
 (ert-deftest claude-manager-an-orphan-that-ignores-term-ends-with-the-old-error-and-no-launch ()
-  "T60 (end-orphan wait 1 s): the failure text in [0.8, 3) s; the group stays; no launch; MUERTA."
+  "T60 (end-orphan wait 1 s): the failure text in [0.8, 3) s; the group stays; no launch; DEAD."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let ((claude-manager-core--end-orphan-wait 1))
@@ -932,7 +932,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
         (should (= 2 (length (claude-manager-remote-core-test-wait-launches 2))))))))
 
 (ert-deftest claude-manager-the-rechecks-stop-at-the-grace-and-an-orphan-that-stays-pauses-the-resume ()
-  "T63: the re-checks stop with the grace (none after 12 s); then CONFIRMAR."
+  "T63: the re-checks stop with the grace (none after 12 s); then CONFIRM."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)
@@ -1052,7 +1052,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
        "Cannot start claude: boom"))))
 
 (ert-deftest claude-manager-a-backend-that-cannot-start-ends-the-resume-late-and-leaves-it-dead ()
-  "T66: the same text through the callback; the session stays MUERTA."
+  "T66: the same text through the callback; the session stays DEAD."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let ((id (claude-manager-remote-operations-test--seed)))
@@ -1141,7 +1141,7 @@ COMMANDS are the argv, flattened, of every process alive at any step."
                        name claude-manager-remote-operations-test--bg-question)
                       m))
                    messages))
-          ;; Leave nothing running: k on CONFIRMAR declines the operation (D11.3).
+          ;; Leave nothing running: k on CONFIRM declines the operation (D11.3).
           (claude-manager-kill id)
           (claude-manager-test-settle 0.1)
           (should (equal '(declined) (claude-manager-remote-operations-test--status h))))))))

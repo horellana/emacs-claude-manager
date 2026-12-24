@@ -1,7 +1,7 @@
 ;;; claude-manager-operations-test.el --- Operations that do not block Emacs  -*- lexical-binding: t; -*-
 
 ;; non-blocking-session-ops, slice 1 (plan T7-T31 and T39b): the operation of
-;; a session (RETOMANDO, CONFIRMAR, cancellation, errors after the command
+;; a session (RESUMING, CONFIRM, cancellation, errors after the command
 ;; returned) seen through `claude-manager-resume', `claude-manager-kill', the
 ;; panel commands and the callbacks, against the fake remote host of
 ;; test/bin/ssh-stub (real processes, so every test is :integration).
@@ -101,11 +101,11 @@ FIXTURE (default background-pretty) is what the fake remote lists."
   (claude-manager-operation-step id))
 
 (defun claude-manager-operations-test--label (id)
-  "Text of the Estado cell of the panel row of ID, redrawn first."
+  "Text of the State cell of the panel row of ID, redrawn first."
   (claude-manager-remote-core-test-label id))
 
 (defun claude-manager-operations-test--help (id)
-  "Tooltip of the Estado cell of the panel row of ID."
+  "Tooltip of the State cell of the panel row of ID."
   (claude-manager-remote-core-test-label id)
   (get-text-property 0 'help-echo (nth 0 (claude-manager-core-test-row id))))
 
@@ -130,7 +130,7 @@ FIXTURE (default background-pretty) is what the fake remote lists."
   (plist-get (car (claude-manager-remote-test-calls)) :pid))
 
 (defun claude-manager-operations-test--wait-confirm (id)
-  "Wait until the operation of ID paused in CONFIRMAR."
+  "Wait until the operation of ID paused in CONFIRM."
   (should (claude-manager-test-wait-until
            (lambda () (eq 'confirm (claude-manager-operation-step id))) 10)))
 
@@ -171,8 +171,8 @@ The stub writes its record some tens of ms after it starts."
 
 ;;; T7-T9 the row while the operation runs
 
-(ert-deftest claude-manager-resume-shows-retomando-while-the-preflight-runs ()
-  "T7: the host takes 1 s; the row says RETOMANDO and the state stays dead; then ESPERA."
+(ert-deftest claude-manager-resume-shows-resuming-while-the-preflight-runs ()
+  "T7: the host takes 1 s; the row says RESUMING and the state stays dead; then IDLE."
   :tags '(:integration)
   (claude-manager-operations-test-with
     (let ((id (claude-manager-operations-test--seed)))
@@ -216,7 +216,7 @@ The stub writes its record some tens of ms after it starts."
             (should-not (string-search needle (funcall text)))))))))
 
 (ert-deftest claude-manager-a-restart-in-the-middle-of-a-resume-finds-the-session-dead-and-resumable ()
-  "T9: reloading the registry mid-operation shows MUERTA without a label; a new resume ends ok."
+  "T9: reloading the registry mid-operation shows DEAD without a label; a new resume ends ok."
   :tags '(:integration)
   (claude-manager-operations-test-with
     (let ((id (claude-manager-operations-test--seed)))
@@ -261,7 +261,7 @@ The stub writes its record some tens of ms after it starts."
         (claude-manager-operations-test--should-one-launch)))))
 
 (ert-deftest claude-manager-pressing-r-on-a-row-that-is-resuming-is-refused-without-a-second-preflight ()
-  "T11: R on a RETOMANDO row (not paused) is refused; one preflight in all."
+  "T11: R on a RESUMING row (not paused) is refused; one preflight in all."
   :tags '(:integration)
   (claude-manager-operations-test-with
     (let ((id (claude-manager-operations-test--seed)))
@@ -298,7 +298,7 @@ Asserts what T12 asserts about the key itself: no question was asked."
         (list id h pid shown)))))
 
 (ert-deftest claude-manager-k-on-a-resuming-row-cancels-it-without-asking-and-leaves-no-process ()
-  "T12: no question; callback cancelled once; \"Operación cancelada\"; stub and group gone; nothing launched; MUERTA."
+  "T12: no question; callback cancelled once; \"Operation cancelled\"; stub and group gone; nothing launched; DEAD."
   :tags '(:integration)
   (claude-manager-operations-test-with
     (pcase-let ((`(,id ,h ,pid ,messages)
@@ -375,7 +375,7 @@ Asserts what T12 asserts about the key itself: no question was asked."
 ;;; T15-T16 errors after the command returned
 
 (ert-deftest claude-manager-a-silent-host-ends-the-resume-with-an-error-after-ten-seconds ()
-  "T15: the call returns; nothing at 9.9 s; at 10 s the error (callback, message, tooltip); MUERTA; the stub is gone."
+  "T15: the call returns; nothing at 9.9 s; at 10 s the error (callback, message, tooltip); DEAD; the stub is gone."
   :tags '(:integration)
   (claude-manager-operations-test-with :env '("SSH_STUB_SLEEP=30")
     (let ((id (claude-manager-operations-test--seed))
@@ -472,7 +472,7 @@ a form giving the error text, with DIR and HOST bound."
         rows)))
 
 (ert-deftest claude-manager-preflight-failures-while-resuming-reach-the-callback-with-their-old-texts ()
-  "T17: ssh 255, jq missing, nc without -U, a missing directory, no login: same text, message, no launch, MUERTA."
+  "T17: ssh 255, jq missing, nc without -U, a missing directory, no login: same text, message, no launch, DEAD."
   :tags '(:integration)
   (claude-manager-operations-test--each-host-failure
    ("ssh exits 255" (:env '("SSH_STUB_EXIT=255")) nil
@@ -548,7 +548,7 @@ a form giving the error text, with DIR and HOST bound."
 ;;; T19-T29 the pause
 
 (ert-deftest claude-manager-a-background-session-pauses-the-resume-without-opening-the-minibuffer ()
-  "T19: option ask: CONFIRMAR, the message names the question, nothing is asked, no helper process runs."
+  "T19: option ask: CONFIRM, the message names the question, nothing is asked, no helper process runs."
   :tags '(:integration)
   (claude-manager-operations-test-with
     (let ((id (claude-manager-operations-test--bg-seed)))
@@ -601,7 +601,7 @@ a form giving the error text, with DIR and HOST bound."
         (should (equal "IDLE" (claude-manager-operations-test--label id)))))))
 
 (ert-deftest claude-manager-r-and-no-ends-the-resume-with-the-old-refusal-text ()
-  "T21: declined; the refusal is in the callback and in a message; nothing stopped; the background session stays; MUERTA."
+  "T21: declined; the refusal is in the callback and in a message; nothing stopped; the background session stays; DEAD."
   :tags '(:integration)
   (claude-manager-operations-test-with
     (let ((id (claude-manager-operations-test--bg-seed)))
@@ -625,7 +625,7 @@ a form giving the error text, with DIR and HOST bound."
       (should (equal "DEAD" (claude-manager-operations-test--label id))))))
 
 (ert-deftest claude-manager-a-pause-without-an-answer-expires-and-cancels-the-resume ()
-  "T22: 59.9 s still CONFIRMAR; at 60 s cancelled with the expiry text; MUERTA; no stop, no launch, no question."
+  "T22: 59.9 s still CONFIRM; at 60 s cancelled with the expiry text; DEAD; no stop, no launch, no question."
   :tags '(:integration)
   (claude-manager-operations-test-with
     (let ((id (claude-manager-operations-test--bg-seed)))
@@ -648,7 +648,7 @@ a form giving the error text, with DIR and HOST bound."
                claude-manager-test-bg-short-id)))))
 
 (ert-deftest claude-manager-r-after-the-expiry-starts-a-fresh-resume-that-pauses-again ()
-  "T23: a new preflight call and CONFIRMAR again."
+  "T23: a new preflight call and CONFIRM again."
   :tags '(:integration)
   (claude-manager-operations-test-with
     (let ((id (claude-manager-operations-test--bg-seed))
@@ -702,7 +702,7 @@ a form giving the error text, with DIR and HOST bound."
         (claude-manager-operations-test--should-one-launch)))))
 
 (ert-deftest claude-manager-c-g-in-the-question-keeps-the-pause-with-a-fresh-expiry ()
-  "T25: after a quit the row is still CONFIRMAR, its expiry counts from the quit, and a second R answers."
+  "T25: after a quit the row is still CONFIRM, its expiry counts from the quit, and a second R answers."
   :tags '(:integration)
   (claude-manager-operations-test-with
     (let ((id (claude-manager-operations-test--bg-seed))
@@ -763,7 +763,7 @@ a form giving the error text, with DIR and HOST bound."
       (should (equal "DEAD" (claude-manager-operations-test--label id))))))
 
 (ert-deftest claude-manager-an-unknown-option-value-pauses-like-ask ()
-  "T27: the value `always' pauses in CONFIRMAR and asks nothing by itself."
+  "T27: the value `always' pauses in CONFIRM and asks nothing by itself."
   :tags '(:integration)
   (claude-manager-operations-test-with
     (let ((claude-manager-resume-stop-running 'always)
