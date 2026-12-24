@@ -404,6 +404,9 @@ sin esa comprobación.
 La bifurcación que `/fork` deja corriendo en segundo plano no cambia la fila: ni
 su estado, ni su título, ni la conversación que retoma `R`, que sigue siendo la
 original. Tampoco si la abres dentro de esa terminal desde la vista de agentes.
+Lo mismo vale para un agente lanzado desde la vista de agentes (`←`): no cambia
+la fila, tampoco si lo abres dentro de su terminal, porque la fila representa la
+sesión con la que se creó.
 Un `/clear` o volver de la vista de agentes (`←`) a la misma sesión sí
 actualizan la conversación guardada.
 
@@ -665,7 +668,9 @@ configurado en Claude Code, ponla en `nil` (ver
 En las sesiones remotas abiertas antes de que se ignoraran las bifurcaciones,
 `/fork` todavía puede cambiar la fila. Reinicia Emacs para que cargue el hook
 nuevo y retómalas con `R`. Una fila que una bifurcación ya cambió se queda así:
-`R` abre la bifurcación.
+`R` abre la bifurcación. Todo esto vale también para los agentes lanzados desde
+la vista de agentes: las sesiones remotas de antes necesitan el hook nuevo, y una
+fila que un agente ya cambió, local o remota, sigue abriendo el agente.
 
 Las sesiones abiertas antes de que existiera `claude-manager-idle-output-interval`
 siguen mostrando cada salida en el acto hasta que las retomas: termínalas con `k`
@@ -680,10 +685,12 @@ y retómalas con `R` (ver [Salida en reposo](#salida-en-reposo)).
   Code (el título de terminal y la entrada `ai-title` del transcript). Es mejor
   esfuerzo: si fallan, se usa el nombre de la carpeta. El título se fija al
   principio de la conversación y no sigue los cambios de tema; usa `r`.
-- Reconocer una bifurcación de `/fork` también depende de un archivo interno de
-  Claude Code. Si cambia, sus eventos volverán a cambiar la fila.
-- Un agente nuevo lanzado desde la vista de agentes (`←`) dentro de la terminal
-  de una sesión todavía puede cambiar la conversación que retoma su fila.
+- Reconocer una bifurcación de `/fork` o un agente lanzado desde la vista de
+  agentes depende de un archivo interno de Claude Code. Si cambia el campo de
+  las bifurcaciones o uno de los dos de los agentes, esos eventos pueden volver
+  a cambiar la fila. Si cambiaran a la vez los dos de los agentes, la fila
+  podría dejar de actualizarse tras `←`; se arregla terminando la sesión con `k`
+  y retomándola con `R`.
 - Las sesiones lanzadas antes de actualizar no reportan estado hasta que se
   terminan con `k` y se retoman con `R` (ver
   [Actualizar desde una versión anterior](#actualizar-desde-una-versión-anterior)).
