@@ -175,6 +175,17 @@ PROGRAMS (JQ TIMEOUT NC) defaults to the real ones."
           ",\"forkParentSessionId\":\"11111111-2222-4333-8444-555555555555\"}")
   "A `state.json' of a fork.")
 
+(defconst claude-manager-hook-test-agent-state
+  (concat "{\"sessionId\":\"44444444-5555-4666-8777-888888888888\","
+          "\"resumeSessionId\":\"44444444-5555-4666-8777-888888888888\","
+          "\"daemonShort\":\"44444444\",\"template\":\"claude\"}")
+  "A `state.json' of an agent launched from the agent view.")
+
+(defconst claude-manager-hook-test-returned-state
+  (concat (substring claude-manager-hook-test-job-state 0 -1)
+          ",\"interactiveLineage\":true}")
+  "A `state.json' of a session back from the agent view.")
+
 (defun claude-manager-hook-test-job-dir (name &optional state)
   "Make the job directory NAME under the test root and return its path.
 STATE is the text of its `state.json'; with nil the directory has none."

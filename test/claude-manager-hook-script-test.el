@@ -427,21 +427,30 @@ The PATH holds the real programs, which would deliver if the script looked them 
 ;;; Events of background sessions (ignore-background-copy-events)
 
 (ert-deftest claude-manager-hook-script-sends-nothing-from-a-fork ()
-  "background-copy T1: with the state.json of a fork in CLAUDE_JOB_DIR, nothing is sent.
-Also when the path of the job directory has spaces."
+  "background-copy T1, agent-view T3: with the state.json of a fork, nothing is sent.
+Also when the path of the job directory has spaces, and when the fork has the
+measured shape: template \"bg\" and `interactiveLineage' true."
   :tags '(:integration)
   (claude-manager-test-with-env
     (claude-manager-hook-test-with-recorder socket
       (claude-manager-hook-script-test--deliver-one socket)
-      (dolist (name '("jobs/abc" "my jobs/a b"))
-        (ert-info (name)
-          (let ((dir (claude-manager-hook-test-job-dir
-                      name claude-manager-hook-test-fork-state)))
-            (claude-manager-hook-test-should-be-silent
-             (claude-manager-hook-test-run-script
-              claude-manager-hook-test-id socket
-              (claude-manager-test-fixture "stop")
-              (list (concat "CLAUDE_JOB_DIR=" dir)))))))
+      (cl-loop
+       for (label state)
+       in `(("fork" ,claude-manager-hook-test-fork-state)
+            ("fork of a returned session"
+             ,(concat (substring claude-manager-hook-test-returned-state 0 -1)
+                      ",\"forkParentSessionId\":"
+                      "\"11111111-2222-4333-8444-555555555555\"}")))
+       for i from 0
+       do
+       (dolist (name (list (format "jobs/abc%d" i) (format "my jobs/a b%d" i)))
+         (ert-info ((format "%s in %s" label name))
+           (let ((dir (claude-manager-hook-test-job-dir name state)))
+             (claude-manager-hook-test-should-be-silent
+              (claude-manager-hook-test-run-script
+               claude-manager-hook-test-id socket
+               (claude-manager-test-fixture "stop")
+               (list (concat "CLAUDE_JOB_DIR=" dir))))))))
       (claude-manager-test-settle 0.5)
       (should (= 1 (length claude-manager-hook-test-lines))))))
 
@@ -468,7 +477,9 @@ Also when the path of the job directory has spaces."
                                      line)))))))))
 
 (ert-deftest claude-manager-the-generated-remote-hook-command-sends-nothing-from-a-fork ()
-  "background-copy T3: the remote form delivers unless CLAUDE_JOB_DIR is that of a fork."
+  "background-copy T3, agent-view T4: the remote form skips forks and agents.
+It delivers unless CLAUDE_JOB_DIR is that of a fork or of an agent launched
+from the agent view."
   :tags '(:integration)
   (claude-manager-test-with-env
     (claude-manager-hook-test-with-recorder socket
@@ -484,7 +495,11 @@ Also when the path of the job directory has spaces."
              (no-fork (claude-manager-hook-test-job-dir
                        "jobs/bg" claude-manager-hook-test-job-state))
              (fork (claude-manager-hook-test-job-dir
-                    "jobs/fork" claude-manager-hook-test-fork-state)))
+                    "jobs/fork" claude-manager-hook-test-fork-state))
+             (returned (claude-manager-hook-test-job-dir
+                        "jobs/returned" claude-manager-hook-test-returned-state))
+             (agent (claude-manager-hook-test-job-dir
+                     "jobs/agent" claude-manager-hook-test-agent-state)))
         (cl-flet ((run (env)
                     (claude-manager-hook-test-should-be-silent
                      (claude-manager-hook-test-run
@@ -502,7 +517,14 @@ Also when the path of the job directory has spaces."
           (ert-info ("fork")
             (run (list (concat "CLAUDE_JOB_DIR=" fork)))
             (claude-manager-test-settle 0.5)
-            (should (= 3 (length claude-manager-hook-test-lines)))))))))
+            (should (= 3 (length claude-manager-hook-test-lines))))
+          (ert-info ("returned session")
+            (run (list (concat "CLAUDE_JOB_DIR=" returned)))
+            (should (= 4 (length (claude-manager-hook-test-wait-lines 4)))))
+          (ert-info ("agent")
+            (run (list (concat "CLAUDE_JOB_DIR=" agent)))
+            (claude-manager-test-settle 0.5)
+            (should (= 4 (length claude-manager-hook-test-lines)))))))))
 
 (defun claude-manager-hook-script-test--each-job-dir-delivers (socket cases)
   "Check that each of CASES delivers exactly one line to SOCKET.
@@ -566,5 +588,57 @@ CASES is a list of (LABEL . DIR); DIR is the CLAUDE_JOB_DIR of a run of the scri
          for i from 0
          collect (cons label (claude-manager-hook-test-job-dir
                               (format "jobs/%d" i) state))))))))
+
+;;; Events of agents launched from the agent view (ignore-agent-view-events)
+
+(ert-deftest claude-manager-hook-script-sends-nothing-from-an-agent ()
+  "agent-view T1: a template other than \"bg\" without `interactiveLineage' true is silent."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (claude-manager-hook-script-test--deliver-one socket)
+      (cl-loop
+       for (label state)
+       in `(("claude without interactiveLineage"
+             ,claude-manager-hook-test-agent-state)
+            ("claude with interactiveLineage false"
+             ,(concat (substring claude-manager-hook-test-agent-state 0 -1)
+                      ",\"interactiveLineage\":false}"))
+            ("another template name" "{\"template\":\"Explore\"}"))
+       for i from 0
+       do
+       (ert-info (label)
+         (claude-manager-hook-test-should-be-silent
+          (claude-manager-hook-test-run-script
+           claude-manager-hook-test-id socket
+           (claude-manager-test-fixture "stop")
+           (list (concat "CLAUDE_JOB_DIR="
+                         (claude-manager-hook-test-job-dir
+                          (format "jobs/%d" i) state)))))))
+      (claude-manager-test-settle 0.5)
+      (should (= 1 (length claude-manager-hook-test-lines))))))
+
+(ert-deftest claude-manager-hook-script-delivers-the-event-unless-both-signals-name-an-agent ()
+  "agent-view T2: with a single signal, or a doubtful state, the event is sent."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (claude-manager-hook-script-test--each-job-dir-delivers
+       socket
+       (cl-loop
+        for (label state)
+        in `(("bg with interactiveLineage true"
+              ,claude-manager-hook-test-returned-state)
+             ("claude with interactiveLineage true"
+              ,(concat (substring claude-manager-hook-test-agent-state 0 -1)
+                       ",\"interactiveLineage\":true}"))
+             ("no template key" "{\"daemonShort\":\"22222222\"}")
+             ("template null" "{\"template\":null}")
+             ("template empty string" "{\"template\":\"\"}")
+             ("template number" "{\"template\":7}")
+             ("array" "[{\"template\":\"claude\"}]"))
+        for i from 0
+        collect (cons label (claude-manager-hook-test-job-dir
+                             (format "jobs/%d" i) state)))))))
 
 ;;; claude-manager-hook-script-test.el ends here
