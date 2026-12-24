@@ -41,7 +41,7 @@
 ;;                   nil; only looked for when RESUME is non-nil.
 ;;     Otherwise the error names the host (and the missing program, the
 ;;     directory...).  Auth none gives exactly
-;;     "Claude Code no tiene la sesión iniciada en HOST".  Side effects on the
+;;     "Claude Code is not logged in on HOST".  Side effects on the
 ;;     remote: ~/.cache/claude-manager created 0700 (or chmod 0700), and
 ;;     `<ID>-*.sock' removed when no live process belongs to ID.
 ;;

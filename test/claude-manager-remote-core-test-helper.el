@@ -257,12 +257,12 @@ The names of the functions called are in `claude-manager-remote-core-test--promp
   (claude-manager-operation-step id))
 
 (defun claude-manager-remote-core-test-help (id)
-  "Tooltip of the Estado cell of the panel row of ID, redrawn first."
+  "Tooltip of the State cell of the panel row of ID, redrawn first."
   (claude-manager-remote-core-test-label id)
   (get-text-property 0 'help-echo (nth 0 (claude-manager-core-test-row id))))
 
 (defun claude-manager-remote-core-test-wait-confirm (id &optional timeout)
-  "Wait until the operation of ID waits in CONFIRMAR; fail if it ends or does not.
+  "Wait until the operation of ID waits in CONFIRM; fail if it ends or does not.
 Return when it does."
   (claude-manager-test-wait-until
    (lambda () (or (eq 'confirm (claude-manager-operation-step id))

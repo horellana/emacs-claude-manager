@@ -1141,7 +1141,7 @@
 ;;; Background sessions, local (resume-background-session S1)
 ;;
 ;; The local resume asks `claude agents --json' and runs `claude stop' as
-;; asynchronous processes, and a background session pauses it in CONFIRMAR
+;; asynchronous processes, and a background session pauses it in CONFIRM
 ;; until R answers (non-blocking-session-ops S3).  The tests go through
 ;; `claude-manager-resume', on the fake clock; the agents stub runs for real.
 
@@ -1685,7 +1685,7 @@ VARS is (SAVES RENAMES REDRAWS), symbols bound to the running counts."
      ,@body))
 
 (ert-deftest claude-manager-terminal-title-becomes-the-name-before-the-turn-ends ()
-  "T16: a title emitted while TRABAJANDO is the name at once and in the panel after a flush; no Stop."
+  "T16: a title emitted while WORKING is the name at once and in the panel after a flush; no Stop."
   :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-startup)

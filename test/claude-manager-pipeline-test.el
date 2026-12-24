@@ -262,7 +262,7 @@ session id of the payload and defaults to ID."
 ;;; T115 responsiveness
 
 (ert-deftest claude-manager-emacs-stays-responsive-while-four-sessions-send-events ()
-  "T113: with 4 sessions fed by the real script for 3 s, no timer gap reaches 100 ms and all end TERMINÓ."
+  "T113: with 4 sessions fed by the real script for 3 s, no timer gap reaches 100 ms and all end DONE."
   :tags '(:integration)
   (claude-manager-core-test-with
    (claude-manager-test-with-real-timers

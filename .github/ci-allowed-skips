@@ -1,5 +1,5 @@
-# Tests que el CI puede saltar sin fallar (ver .github/scripts/check-skips).
-# Un nombre por línea; las líneas en blanco y las que empiezan con # se ignoran.
-# Cualquier otro test saltado hace fallar el job.
+# Tests that the CI may skip without failing (see .github/scripts/check-skips).
+# One name per line; blank lines and those that start with # are ignored.
+# Any other skipped test fails the job.
 claude-manager-real-host-preflight-and-remote-events-reach-the-local-server
 claude-manager-host-eat-nw-height-changes-are-followed-with-the-old-package-loaded-and-in-use

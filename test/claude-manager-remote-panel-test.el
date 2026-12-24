@@ -25,7 +25,7 @@
           :title "Titulo" :tags '("otro") :created 1700000001.0 :state 'idle))))
 
 (ert-deftest claude-manager-remote-panel-startup-lists-remote-entries-as-dead-rows-without-tramp ()
-  "T75: with tramp-mode off, startup and the panel show MUERTA rows, named api."
+  "T75: with tramp-mode off, startup and the panel show DEAD rows, named api."
   :tags '(:integration)
   (claude-manager-core-test-with
     (claude-manager-remote-panel-test--save-remote-entries)

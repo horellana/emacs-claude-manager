@@ -569,7 +569,7 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
      (dolist (id ,ids) (claude-manager-operation-set-step id nil))))
 
 (defun claude-manager-panel-test--state-cell (id)
-  "Text of the Estado cell of the panel row of session ID."
+  "Text of the State cell of the panel row of session ID."
   (claude-manager-panel-refresh)
   (nth 0 (cdr (assoc id (claude-manager-panel-test--rows)))))
 
@@ -604,7 +604,7 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
         (should (eq 'idle (claude-manager-session-state s)))))))
 
 (ert-deftest claude-manager-panel-a-row-waiting-for-confirmation-sorts-before-every-done-working-idle-and-dead-row ()
-  "T33: CONFIRMAR comes before TERMINÓ, TRABAJANDO, ESPERA and MUERTA, whatever its age."
+  "T33: CONFIRM comes before DONE, WORKING, IDLE and DEAD, whatever its age."
   (claude-manager-panel-test--with
     (let ((ss (list (claude-manager-panel-test--mk "done" 'done 900)
                     (claude-manager-panel-test--mk "work" 'working 900)
@@ -620,7 +620,7 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
         (should (equal "conf" (car (claude-manager-panel-test--row-ids))))))))
 
 (ert-deftest claude-manager-panel-a-step-other-than-confirm-keeps-the-position-of-the-state ()
-  "T34: INICIANDO, RETOMANDO and DETENIENDO do not move a row."
+  "T34: STARTING, RESUMING and STOPPING do not move a row."
   (claude-manager-panel-test--with
     (let ((ss (list (claude-manager-panel-test--mk "work" 'working 100)
                     (claude-manager-panel-test--mk "idle" 'idle 100)
@@ -670,7 +670,7 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
     s))
 
 (ert-deftest claude-manager-panel-dead-session-with-lost-connection-shows-the-connection-label ()
-  "T71: dead + lost-connection reads MUERTA (conexión); dead without it, MUERTA."
+  "T71: dead + lost-connection reads DEAD (connection); dead without it, DEAD."
   (claude-manager-panel-test--with
     (claude-manager-panel-test--lost "cut" 10)
     (claude-manager-panel-test--mk "plain" 'dead 20)

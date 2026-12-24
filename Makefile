@@ -1,15 +1,15 @@
-# Uso: guix shell --pure -m manifest.scm -- make -j4 test
-#   make test         un Emacs por archivo test/*-test.el (en paralelo con -j);
-#                     logs en test/.logs/<archivo>.log, unidos en test/.logs/all.log
-#   make test-serial  todos los tests en un solo Emacs
-# Banco de rendimiento, dentro de guix shell -m bench/manifest.scm:
-#   make bench        compara el árbol actual con REF (por defecto origin/main);
-#                     acepta EMACS= y, en BENCH_ARGS, opciones de bench/bench.py
-#   make bench-bisect GOOD=commit [BAD=HEAD]  busca el commit que introdujo una
-#                     regresión; acepta EMACS= y, en BENCH_ARGS, opciones de
+# Usage: guix shell --pure -m manifest.scm -- make -j4 test
+#   make test         one Emacs per test/*-test.el file (in parallel with -j);
+#                     logs in test/.logs/<file>.log, joined in test/.logs/all.log
+#   make test-serial  all the tests in a single Emacs
+# Performance benchmark, inside guix shell -m bench/manifest.scm:
+#   make bench        compare the current tree with REF (default origin/main);
+#                     takes EMACS= and, in BENCH_ARGS, options of bench/bench.py
+#   make bench-bisect GOOD=commit [BAD=HEAD]  find the commit that introduced a
+#                     regression; takes EMACS= and, in BENCH_ARGS, options of
 #                     bench/bisect_regression.py
-#   make bench-test   tests del banco que no miden: sin pantalla ni Emacs
-#   make bench-test-integration  tests del banco con weston y un Emacs PGTK
+#   make bench-test   benchmark tests that do not measure: no display or Emacs
+#   make bench-test-integration  benchmark tests with weston and a PGTK Emacs
 EMACS ?= emacs
 BATCH  = $(EMACS) -Q --batch -L . -L test
 
@@ -19,12 +19,12 @@ LOAD_TESTS = $(foreach t,$(TESTS),-l $(t))
 LOGDIR = test/.logs
 LOGS   = $(patsubst test/%.el,$(LOGDIR)/%.log,$(TESTS))
 
-# Selectores ERT: los tests de integración llevan :tags '(:integration);
-# los lentos o de medición, :slow o :bench.
+# ERT selectors: integration tests carry :tags '(:integration);
+# slow or measuring ones, :slow or :bench.
 UNIT_SELECTOR = '(not (or (tag :integration) (tag :slow) (tag :bench)))
 ALL_SELECTOR  = '(not (tag :bench))
 
-# Banco de rendimiento (bench/).
+# Performance benchmark (bench/).
 REF ?= origin/main
 BAD ?= HEAD
 BENCH_ARGS ?=
@@ -37,7 +37,7 @@ bench:
 	EMACS='$(EMACS)' python3 -B bench/bench.py '$(REF)' . $(BENCH_ARGS)
 
 bench-bisect:
-	@test -n '$(GOOD)' || { echo 'uso: make bench-bisect GOOD=commit [BAD=HEAD]' >&2; exit 1; }
+	@test -n '$(GOOD)' || { echo 'usage: make bench-bisect GOOD=commit [BAD=HEAD]' >&2; exit 1; }
 	EMACS='$(EMACS)' python3 -B bench/bisect_regression.py '$(GOOD)' '$(BAD)' $(BENCH_ARGS)
 
 bench-test:
@@ -50,8 +50,9 @@ bench-test-integration:
 test-serial:
 	$(BATCH) -l ert $(LOAD_TESTS) --eval "(ert-run-tests-batch-and-exit $(ALL_SELECTOR))"
 
-# Cada archivo corre en su propio Emacs.  Un archivo que falla no detiene a los
-# demás: deja <log>.fail y `test' sale con error al final, con all.log completo.
+# Each file runs in its own Emacs.  A failing file does not stop the others: it
+# leaves <log>.fail and `test' exits with an error at the end, with a complete
+# all.log.
 .PHONY: FORCE
 FORCE:
 
@@ -67,7 +68,7 @@ test: $(LOGS)
 	@cat $(LOGDIR)/all.log
 	@failed=; for f in $(LOGS); do \
 	  if [ -e $$f.fail ]; then failed="$$failed $$f"; fi; done; \
-	if [ -n "$$failed" ]; then echo "make: archivos con fallos:$$failed" >&2; exit 1; fi
+	if [ -n "$$failed" ]; then echo "make: files with failures:$$failed" >&2; exit 1; fi
 
 test-unit:
 	$(BATCH) -l ert $(LOAD_TESTS) --eval "(ert-run-tests-batch-and-exit $(UNIT_SELECTOR))"
@@ -75,16 +76,17 @@ test-unit:
 test-bench:
 	$(BATCH) -l ert $(LOAD_TESTS) --eval "(ert-run-tests-batch-and-exit '(tag :bench))"
 
-# Contra un host real: CLAUDE_MANAGER_TEST_SSH_HOST=mac make test-ssh
+# Against a real host: CLAUDE_MANAGER_TEST_SSH_HOST=mac make test-ssh
 test-ssh:
 	$(BATCH) -l ert $(LOAD_TESTS) --eval "(ert-run-tests-batch-and-exit '(tag :ssh))"
 
 compile:
 	@test -z "$(SRCS)" || $(BATCH) --eval "(setq byte-compile-error-on-warn t)" -f batch-byte-compile $(SRCS)
 
-# checkdoc-file avisa por `display-warning'; si el buffer *Warnings* existe al
-# final, hubo hallazgos y el objetivo falla.  Los métodos `cl-defmethod' no
-# repiten el docstring del genérico, así que no se exige docstring a todo.
+# checkdoc-file reports through `display-warning'; if the *Warnings* buffer
+# exists at the end, there were findings and the target fails.  `cl-defmethod'
+# methods do not repeat the docstring of the generic, so a docstring is not
+# required of everything.
 CHECKDOC = (progn (require (quote checkdoc)) \
   (setq checkdoc-force-docstrings-flag nil) \
   (dolist (f (quote ($(foreach f,$(SRCS),"$(f)")))) (checkdoc-file f)) \

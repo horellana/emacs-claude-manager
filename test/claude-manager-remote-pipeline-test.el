@@ -219,7 +219,7 @@ The remote script is generated at create time, so BODY must contain the creates.
 ;;; T91 the keychain locks again between the verification and the launch
 
 (ert-deftest claude-manager-a-keychain-that-relocks-before-the-launch-ends-the-session-and-forgets-the-password ()
-  "T91 (depends on S7): the unlock of the launch fails: message in the buffer, exit 3, MUERTA without mark, password forgotten."
+  "T91 (depends on S7): the unlock of the launch fails: message in the buffer, exit 3, DEAD without mark, password forgotten."
   :tags '(:integration)
   (claude-manager-remote-core-test-with-locked-keychain
       '("SSH_STUB_KEYCHAIN_RELOCK=1")
@@ -268,7 +268,7 @@ The remote script is generated at create time, so BODY must contain the creates.
 ;;; T112 the whole pipeline
 
 (ert-deftest claude-manager-remote-pipeline-follows-hook-events-from-a-claude-in-a-hard-directory ()
-  "T99: in a directory with a space, quote and $ inside a repo: ESPERA, TRABAJANDO, PERMISO, TRABAJANDO, TERMINO, each within 1 s; no emacs on the remote and no Emacs server here."
+  "T99: in a directory with a space, quote and $ inside a repo: IDLE, WORKING, PERMISSION, WORKING, DONE, each within 1 s; no emacs on the remote and no Emacs server here."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)

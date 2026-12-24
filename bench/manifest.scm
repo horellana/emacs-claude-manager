@@ -1,14 +1,15 @@
-;; Entorno del banco de rendimiento.  Desde la raíz del repo:
+;; Environment of the performance benchmark.  From the root of the repo:
 ;;
 ;;   guix shell -m bench/manifest.scm -- nice -n 20 make bench REF=origin/main
 ;;
-;; Con --pure, Emacs es el de este manifiesto: el PGTK de Guix con
-;; pgtk-damage.patch, que Guix compila la primera vez (tarda).  Para medir con
-;; otro Emacs PGTK ya instalado, pasa EMACS=/ruta/al/emacs a `make'.
+;; With --pure, Emacs is the one of this manifest: Guix's PGTK with
+;; pgtk-damage.patch, which Guix compiles the first time (it takes a while).  To
+;; measure with another PGTK Emacs already installed, pass
+;; EMACS=/path/to/emacs to `make'.
 ;;
-;; El parche se añade al final de los de Guix.  Si deja de aplicar en una
-;; versión nueva de Emacs, la compilación falla: no hay vuelta a un Emacs sin
-;; parche.
+;; The patch is added after those of Guix.  If it stops applying to a new
+;; version of Emacs, the build fails: there is no falling back to an unpatched
+;; Emacs.
 
 (use-modules (guix gexp)
              (guix packages)

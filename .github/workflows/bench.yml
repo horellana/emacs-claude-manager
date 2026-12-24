@@ -1,21 +1,22 @@
 name: Benchmarks
 
-# Una vez por semana, no en cada PR, para no retrasar el paso a main.  Compara
-# main con el commit de la última ejecución correcta y, si hay una regresión,
-# busca el commit que la introdujo y falla (openspec: performance-benchmarks).
+# Once a week, not on every PR, so as not to delay the way into main.  Compares
+# main with the commit of the last successful run and, if there is a regression,
+# looks for the commit that introduced it and fails (openspec:
+# performance-benchmarks).
 on:
   schedule:
     - cron: '23 6 * * 1'
   workflow_dispatch:
     inputs:
       base:
-        description: 'Commit con el que comparar (vacío: la última ejecución correcta en main)'
+        description: 'Commit to compare with (empty: the last successful run on main)'
         required: false
         default: ''
 
 permissions:
   contents: read
-  actions: read   # leer las ejecuciones anteriores
+  actions: read   # read the earlier runs
 
 concurrency:
   group: bench-${{ github.ref }}
@@ -34,22 +35,22 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 150
     steps:
-      # Con todo el historial: la base y la búsqueda necesitan commits antiguos.
+      # With the whole history: the base and the search need old commits.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      # Una base elegida mal o un fallo aquí no deben terminar bien: en main,
-      # una ejecución correcta se convierte en la base de la siguiente.
+      # A badly chosen base or a failure here must not end well: on main, a
+      # successful run becomes the base of the next one.
       - name: Choose the base
         id: base
         env:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ inputs.base }}
         run: |
-          # Sin tubería: con una base manual, bench-base no lee la lista y gh
-          # fallaría al escribir.
+          # No pipe: with a manual base, bench-base does not read the list and
+          # gh would fail when writing.
           runs=$(gh run list --workflow bench.yml --branch main --status success --limit 20 \
             --json databaseId,headSha,headBranch,status,conclusion,createdAt)
           .github/scripts/bench-base HEAD "$BASE" <<< "$runs" | tee -a "$GITHUB_OUTPUT"
@@ -58,7 +59,7 @@ jobs:
         if: ${{ steps.base.outputs.measure == 'false' }}
         env:
           BASE: ${{ steps.base.outputs.base }}
-        run: echo "Las fuentes del paquete no cambian desde \`$BASE\`; no se ha medido nada." >> "$GITHUB_STEP_SUMMARY"
+        run: echo "The sources of the package have not changed since \`$BASE\`; nothing was measured." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Test the benchmark
         if: ${{ steps.base.outputs.measure == 'true' }}
@@ -88,8 +89,8 @@ jobs:
         run: |
           sudo apt-get update
           xargs -a bench/apt-packages sudo apt-get install -y --no-install-recommends
-          # Como en ci.yml: transient viene con Emacs, así que se instala la
-          # versión de ELPA por su descriptor.
+          # As in ci.yml: transient comes with Emacs, so the ELPA version is
+          # installed by its descriptor.
           "$EMACS" -Q --batch --eval '
             (progn
               (require (quote package))
@@ -124,20 +125,20 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           {
             case $code in
-              0) echo "## Sin regresiones" ;;
-              3) echo "## Hay una regresión" ;;
-              4) echo "## Posible regresión: la versión nueva no se puede medir"
-                 echo; echo "La base sí se puede medir. El motivo está en el registro del job." ;;
-              *) echo "## Banco roto: no se ha podido medir"
-                 echo; echo "El motivo está en el registro del job." ;;
+              0) echo "## No regressions" ;;
+              3) echo "## There is a regression" ;;
+              4) echo "## Possible regression: the new version cannot be measured"
+                 echo; echo "The base can be measured. The reason is in the job log." ;;
+              *) echo "## Broken benchmark: it could not measure"
+                 echo; echo "The reason is in the job log." ;;
             esac
-            echo; echo "Base: \`$BASE\`. Nuevo: \`$(git rev-parse HEAD)\`."
+            echo; echo "Base: \`$BASE\`. New: \`$(git rev-parse HEAD)\`."
             echo; cat "$RUNNER_TEMP/table.md"; echo
           } | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$code"
 
-      # El job ya ha fallado por la regresión, así que se informa de ella aunque
-      # la búsqueda no llegue a nada.
+      # The job has already failed because of the regression, so it is reported
+      # even if the search comes to nothing.
       - name: Search the commit
         if: ${{ !cancelled() && steps.compare.outputs.code == '3' }}
         timeout-minutes: 100
@@ -154,14 +155,14 @@ jobs:
           "$EMACS" -Q --batch -L . -L test -l ert -l test/claude-manager-events-test.el \
             --eval '(ert-run-tests-batch-and-exit (quote (tag :bench)))' 2>&1 |
             tee "$RUNNER_TEMP/events.log" || code=$?
-          # Sin las dos mediciones, ERT terminaría bien sin haber probado nada.
+          # Without both measurements, ERT would end well having tested nothing.
           found=$(grep -c '^event delivery latency' "$RUNNER_TEMP/events.log" || true)
           [ "$found" -eq 2 ] || code=1
           {
-            echo "## Entrega de eventos"; echo
+            echo "## Event delivery"; echo
             grep '^event delivery latency' "$RUNNER_TEMP/events.log" | sed 's/^/- /' || true
             if [ "$code" -ne 0 ]; then
-              echo; echo "Falla: hacen falta las dos mediciones, con el p99 por debajo de 50 ms."
+              echo; echo "Failed: both measurements are needed, with the p99 below 50 ms."
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$code"
