@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Compara el coste de dos árboles del paquete.
+"""Compare the cost of two trees of the package.
 
-Uso: bench.py BASE NUEVO [--rounds N] [--max-invalid N] [--scenario NOMBRE]...
-                         [--seconds S] [--fail-on-regression] [--json ARCHIVO]
+Usage: bench.py BASE NEW [--rounds N] [--max-invalid N] [--scenario NAME]...
+                         [--seconds S] [--fail-on-regression] [--json FILE]
 
-BASE y NUEVO son una carpeta de un repo git (su estado actual, con lo que no
-está en un commit) o una referencia del repo de la carpeta actual.  Cada ronda
-mide los dos, alternando cuál va primero, cada uno en su propio Emacs (variable
-EMACS) y su propio compositor `weston' sin pantalla.  La tabla va a la salida
-estándar y el resto a la de error.  Un empeoramiento se marca en la tabla y solo
-cambia el código de salida con --fail-on-regression; un banco roto lo cambia
-siempre.  Sale con 1 si el banco está roto y con 4 si se agota --max-invalid,
-todas las rondas inválidas fallaron en el árbol nuevo y la base se vuelve a
-medir bien: la versión nueva no se puede medir, posible regresión.
+BASE and NEW are a folder of a git repo (its current state, including what is
+not in a commit) or a reference of the repo of the current folder.  Each round
+measures both, alternating which goes first, each in its own Emacs (variable
+EMACS) and its own headless `weston' compositor.  The table goes to standard
+output and everything else to standard error.  A case that got worse is marked
+in the table and only changes the exit code with --fail-on-regression; a broken
+benchmark always changes it.  Exits with 1 if the benchmark is broken and with 4
+if --max-invalid is used up, all the invalid rounds failed in the new tree and
+the base measures fine again: the new version cannot be measured, possible
+regression.
 """
 import argparse
 import contextlib
@@ -34,98 +35,98 @@ import traceback
 HERE = pathlib.Path(__file__).resolve().parent
 FAKE_PROGRAM = HERE / "fake-program"
 WIDTH, HEIGHT = 3840, 2128
-# El código de salida de --fail-on-regression; un banco roto es 1.
+# The exit code of --fail-on-regression; a broken benchmark is 1.
 REGRESSION = 3
-# El de una versión nueva que no se puede medir.
+# That of a new version that cannot be measured.
 UNMEASURABLE = 4
-# Segundos tras la última tecla en los que un eco aún llega, aunque lento.
+# Seconds after the last key in which an echo still arrives, even if slow.
 ECHO_WAIT = 5.0
-# El nombre de cada árbol en la tabla y en los mensajes.
-TREES = {"base": "base", "new": "nuevo"}
+# The name of each tree in the table and in the messages.
+TREES = {"base": "base", "new": "new"}
 
 
 class InvalidRound(Exception):
-    """La medición no vale: se repite la ronda."""
+    """The measurement is not valid: the round is repeated."""
 
 
 class BenchBroken(Exception):
-    """El banco no puede medir."""
+    """The benchmark cannot measure."""
 
 
 class Unmeasurable(BenchBroken):
-    """Solo ha fallado el árbol nuevo: es posible que tenga una regresión."""
+    """Only the new tree has failed: it may have a regression."""
 
 
 class Interrupted(BaseException):
-    """Llegó una señal.  No es un `Exception' para que nada la retenga."""
+    """A signal arrived.  Not an `Exception', so that nothing holds it back."""
 
 
 @dataclasses.dataclass(frozen=True)
 class Scenario:
-    unit: str  # "%" de un núcleo, o "ms" del eco de una tecla
-    margin: float  # desde esta diferencia, la tabla marca un empeoramiento
+    unit: str  # "%" of one core, or "ms" of the echo of a key
+    margin: float  # from this difference on, the table marks it as worse
     terminals: int = 1
-    hz: int = 20  # fotogramas por segundo de cada terminal
+    hz: int = 20  # frames per second of each terminal
     visible: bool = True
-    history: int = 0  # líneas fuera de la pantalla
-    keys: int = 0  # teclas cuyo eco se mide
-    gap: float = 0.0  # segundos entre dos teclas
+    history: int = 0  # lines off the screen
+    keys: int = 0  # keys whose echo is measured
+    gap: float = 0.0  # seconds between two keys
 
 
-# Cada margen supera la mayor diferencia que dio en CI una ronda suelta entre dos
-# versiones iguales (2026-12-23: 0,91 puntos y 0,50 ms).  Una sesión deja de estar
-# en reposo durante 1 s tras una tecla.
+# Each margin exceeds the largest difference that a single round gave in CI
+# between two equal versions (2026-12-23: 0.91 points and 0.50 ms).  A session
+# stops being idle for 1 s after a key.
 SCENARIOS = {
     "visible": Scenario("%", 1.0),
     "4, 1 visible": Scenario("%", 1.0, terminals=4),
-    "oculta 5000": Scenario("%", 1.0, visible=False, history=5000),
-    "quieto": Scenario("%", 0.5, hz=0),
-    "eco reposo": Scenario("ms", 1.0, keys=6, gap=1.25),
-    "eco seguido": Scenario("ms", 1.0, keys=25, gap=0.09),
+    "hidden 5000": Scenario("%", 1.0, visible=False, history=5000),
+    "still": Scenario("%", 0.5, hz=0),
+    "echo idle": Scenario("ms", 1.0, keys=6, gap=1.25),
+    "echo typing": Scenario("ms", 1.0, keys=25, gap=0.09),
 }
 
 
-# Validez de una medición
+# Validity of a measurement
 
 def check_frames(hz, before, after, seconds):
-    """Cada programa falso escribió a HZ, según sus contadores."""
+    """Each fake program wrote at HZ, according to its counters."""
     for first, last in zip(before, after):
         rate = (last - first) / seconds
         if abs(rate - hz) > 0.1 * hz:
             raise InvalidRound(
-                f"el programa falso escribió {rate:.1f} fotogramas por "
-                f"segundo en lugar de {hz}")
+                f"the fake program wrote {rate:.1f} frames per second "
+                f"instead of {hz}")
 
 
 def check_shown(hz, written, shown):
-    """Cada terminal muestra un fotograma escrito hace un segundo como mucho."""
+    """Each terminal shows a frame written at most one second ago."""
     for last, seen in zip(written, shown):
         if seen < 0 or last - seen > hz:
             raise InvalidRound(
-                f"la terminal muestra el fotograma {seen} y se han escrito "
-                f"{last}")
+                f"the terminal shows frame {seen} and {last} have been "
+                f"written")
 
 
 def check_window(graphic, size, expected):
     if not graphic:
-        raise InvalidRound("Emacs no tiene ventana gráfica")
+        raise InvalidRound("Emacs has no graphical window")
     if tuple(size) != tuple(expected):
-        raise InvalidRound(f"la ventana mide {size} y no {expected}")
+        raise InvalidRound(f"the window is {size}, not {expected}")
 
 
 def check_echoes(sent, received):
     if received != sent:
-        raise InvalidRound(f"llegaron {received} ecos de {sent} teclas")
+        raise InvalidRound(f"{received} echoes arrived for {sent} keys")
 
 
-# Rondas y tabla
+# Rounds and table
 
 def run_rounds(measure, rounds, max_invalid):
-    """ROUNDS rondas válidas, como dicts con lo que MEASURE dio de cada árbol.
+    """ROUNDS valid rounds, as dicts with what MEASURE gave for each tree.
 
-    Una medición inválida repite su ronda entera.  Más de MAX_INVALID en toda
-    la ejecución son un banco roto.  Si todas fueron del árbol nuevo, se mide
-    la base una vez más: si sale bien, se lanza `Unmeasurable'.
+    An invalid measurement repeats its whole round.  More than MAX_INVALID over
+    the whole run are a broken benchmark.  If all of them were of the new tree,
+    the base is measured once more: if that goes well, `Unmeasurable' is raised.
     """
     result, invalid, in_base = [], 0, False
     while len(result) < rounds:
@@ -137,23 +138,23 @@ def run_rounds(measure, rounds, max_invalid):
         except InvalidRound as error:
             invalid += 1
             in_base = in_base or tree == "base"
-            message = (f"rondas inválidas: {invalid} (tope: {max_invalid}); "
-                       f"la última en el árbol {TREES[tree]}: {error}")
+            message = (f"invalid rounds: {invalid} (limit: {max_invalid}); "
+                       f"the last one in the {TREES[tree]} tree: {error}")
             if invalid > max_invalid:
                 if in_base:
                     raise BenchBroken(message) from error
-                # El banco puede haberse roto después de medir la base.
+                # The benchmark may have broken after measuring the base.
                 try:
                     measure("base")
                 except InvalidRound as again:
                     raise BenchBroken(
-                        f"{message}\nLa base también ha fallado al volver a "
-                        f"medirla: {again}") from again
+                        f"{message}\nThe base also failed when measured "
+                        f"again: {again}") from again
                 raise Unmeasurable(message) from error
             log(message)
             continue
         result.append(samples)
-        log(f"ronda {len(result)}/{rounds} medida")
+        log(f"round {len(result)}/{rounds} measured")
     return result
 
 
@@ -162,16 +163,16 @@ class Row:
     scenario: str
     base: float
     new: float
-    diff: float  # mediana de las diferencias de cada ronda
+    diff: float  # median of the differences of each round
     low: float
     high: float
-    reads: float  # por segundo en el árbol nuevo; None en el eco
+    reads: float  # per second in the new tree; None for the echo
     draws: float
     worse: bool
 
 
 def summarize(rounds, margins):
-    """Una fila por cada escenario medido que tenga un margen en MARGINS."""
+    """One row for each measured scenario that has a margin in MARGINS."""
     rows = []
     for name in SCENARIOS:
         if name not in margins or name not in rounds[0]["base"]:
@@ -191,24 +192,24 @@ def summarize(rounds, margins):
 
 
 def render(rows):
-    """ROWS como una tabla Markdown."""
+    """ROWS as a Markdown table."""
     def rate(value):
         return "—" if value is None else f"{value:.1f}"
 
-    header = ["escenario", "base", "nuevo", "diferencia", "mínimo", "máximo",
-              "unidad", "lecturas/s", "dibujos/s", "resultado"]
+    header = ["scenario", "base", "new", "difference", "min", "max",
+              "unit", "reads/s", "draws/s", "result"]
     table = [header, ["---"] * len(header)]
     table += [
         [row.scenario, f"{row.base:.1f}", f"{row.new:.1f}",
          f"{row.diff:+.1f}", f"{row.low:+.1f}", f"{row.high:+.1f}",
          SCENARIOS[row.scenario].unit, rate(row.reads), rate(row.draws),
-         "empeora" if row.worse else ""]
+         "worse" if row.worse else ""]
         for row in rows]
     return "\n".join(f"| {' | '.join(cells)} |" for cells in table)
 
 
 def write_result(path, rows):
-    """Escribe ROWS en PATH como JSON, con la unidad y el margen de cada una."""
+    """Write ROWS to PATH as JSON, with the unit and the margin of each one."""
     result = [{**dataclasses.asdict(row),
                "unit": SCENARIOS[row.scenario].unit,
                "margin": SCENARIOS[row.scenario].margin} for row in rows]
@@ -220,48 +221,49 @@ def log(message):
     print(message, file=sys.stderr, flush=True)
 
 
-# Los dos árboles
+# The two trees
 
 def git(repo, *args):
-    """La salida, en bytes, de `git ARGS' en REPO."""
+    """The output, in bytes, of `git ARGS' in REPO."""
     result = subprocess.run(["git", "-C", str(repo), *args],
                             capture_output=True, timeout=60)
     if result.returncode:
-        raise BenchBroken(f"git {' '.join(args)} en {repo}: "
+        raise BenchBroken(f"git {' '.join(args)} in {repo}: "
                           f"{result.stderr.decode(errors='replace').strip()}")
     return result.stdout
 
 
 def export_ref(repo, ref, dest):
-    """Copia en DEST los archivos de la referencia REF de REPO."""
+    """Copy into DEST the files of reference REF of REPO."""
     try:
         commit = git(repo, "rev-parse", "--verify", "--end-of-options",
                      f"{ref}^{{commit}}").decode().strip()
     except BenchBroken as error:
-        raise BenchBroken(f"la referencia {ref} no existe: {error}") from error
+        raise BenchBroken(f"the reference {ref} does not exist: "
+                          f"{error}") from error
     archive = git(repo, "archive", "--format=tar", commit)
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(dest, filter="data")
 
 
 def copy_worktree(repo, dest):
-    """Copia en DEST los fuentes de REPO tal como están, sin compilados."""
+    """Copy into DEST the sources of REPO as they are, without compiled files."""
     names = git(repo, "ls-files", "-z", "--cached", "--others",
                 "--exclude-standard")
     dest = pathlib.Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     for name in map(os.fsdecode, filter(None, names.split(b"\0"))):
         source = pathlib.Path(repo, name)
-        # Un archivo borrado sigue en el índice.
+        # A deleted file is still in the index.
         if source.is_file() and source.suffix != ".elc":
             (dest / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(source, dest / name)
 
 
-# Procesos
+# Processes
 
 def stop(process):
-    """Termina el grupo de PROCESS: SIGTERM y, si no basta, SIGKILL."""
+    """End the group of PROCESS: SIGTERM and, if that is not enough, SIGKILL."""
     def send(signum):
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signum)
@@ -277,7 +279,7 @@ def stop(process):
 
 @contextlib.contextmanager
 def running(args, output, env, cwd=None):
-    """Un proceso en su propio grupo, con su salida en el archivo OUTPUT."""
+    """A process in its own group, with its output in the file OUTPUT."""
     with open(output, "wb") as file:
         process = subprocess.Popen(
             args, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=file,
@@ -289,13 +291,13 @@ def running(args, output, env, cwd=None):
 
 
 def read_log(path, lines=None):
-    """El texto de PATH, o solo sus últimas LINES líneas."""
+    """The text of PATH, or only its last LINES lines."""
     text = pathlib.Path(path).read_text(errors="replace")
     return "\n".join(text.splitlines()[-lines:]) if lines else text.strip()
 
 
 def compile_tree(emacs, tree, output):
-    """Compila los fuentes del paquete que hay en TREE; los avisos no fallan."""
+    """Compile the sources of the package in TREE; warnings do not fail."""
     sources = sorted(p.name for p in tree.glob("*.el")
                      if not p.name.endswith("-autoloads.el"))
     command = [emacs, "-Q", "--batch", "-L", ".", "-f", "batch-byte-compile",
@@ -304,17 +306,17 @@ def compile_tree(emacs, tree, output):
         try:
             code = process.wait(600)
         except subprocess.TimeoutExpired:
-            raise BenchBroken("la compilación no termina") from None
+            raise BenchBroken("the compilation does not finish") from None
     if code:
         raise BenchBroken(read_log(output))
 
 
 @contextlib.contextmanager
 def compositor(directory):
-    """Un `weston' sin pantalla en DIRECTORY; da el entorno de sus clientes."""
+    """A headless `weston' in DIRECTORY; gives the environment of its clients."""
     runtime = directory / "run"
     runtime.mkdir(mode=0o700)
-    # Nada lleva a la pantalla ni al compositor del usuario.
+    # Nothing leads to the screen or the compositor of the user.
     env = {k: v for k, v in os.environ.items()
            if k not in ("DISPLAY", "WAYLAND_DISPLAY", "SWAYSOCK")}
     env.update(XDG_RUNTIME_DIR=str(runtime), TMPDIR=str(directory),
@@ -327,30 +329,30 @@ def compositor(directory):
     with running(command, output, env) as weston:
         def socket():
             if weston.poll() is not None:
-                raise BenchBroken(f"weston terminó con código "
+                raise BenchBroken(f"weston exited with code "
                                   f"{weston.returncode}:\n"
                                   f"{read_log(output, 20)}")
             return next((p.name for p in runtime.glob("wayland-*")
                          if p.suffix != ".lock"), None)
 
-        name = wait_until(socket, 15, "el socket de weston", BenchBroken)
+        name = wait_until(socket, 15, "the weston socket", BenchBroken)
         yield {**env, "WAYLAND_DISPLAY": name}
 
 
 def wait_until(condition, seconds, what, error=InvalidRound):
-    """El primer valor cierto de CONDITION; lanza ERROR al pasar SECONDS."""
+    """The first true value of CONDITION; raise ERROR once SECONDS pass."""
     end = time.monotonic() + seconds
     while not (value := condition()):
         if time.monotonic() > end:
-            raise error(f"no llegó en {seconds} s: {what}")
+            raise error(f"did not arrive within {seconds} s: {what}")
         time.sleep(0.1)
     return value
 
 
-# Medición
+# Measurement
 
 def lisp(value):
-    """VALUE escrito en Emacs Lisp."""
+    """VALUE written in Emacs Lisp."""
     if isinstance(value, bool):
         return "t" if value else "nil"
     if isinstance(value, list):
@@ -361,33 +363,34 @@ def lisp(value):
 
 
 class Emacs:
-    """El Emacs gráfico de una medición, con `bench.el' cargado."""
+    """The graphical Emacs of a measurement, with `bench.el' loaded."""
 
     def __init__(self, emacs, process, socket, directory):
         self.client = str(pathlib.Path(emacs).parent / "emacsclient")
         self.process, self.socket, self.directory = process, socket, directory
 
     def call(self, function, *args):
-        """Llama a FUNCTION en Emacs y devuelve su resultado."""
+        """Call FUNCTION in Emacs and return its result."""
         form = f"({' '.join([function, *map(lisp, args)])})"
         try:
             result = subprocess.run(
                 [self.client, "-s", str(self.socket), "-e", form],
                 capture_output=True, text=True, timeout=30)
         except subprocess.TimeoutExpired:
-            raise InvalidRound(f"Emacs no responde a {function}") from None
+            raise InvalidRound(f"Emacs does not respond to "
+                               f"{function}") from None
         if result.returncode:
-            raise InvalidRound(f"{function} falló: {result.stderr.strip()}")
-        # Emacs imprime la cadena JSON como una cadena de Lisp.
+            raise InvalidRound(f"{function} failed: {result.stderr.strip()}")
+        # Emacs prints the JSON string as a Lisp string.
         return json.loads(json.loads(result.stdout))
 
     def wait_for_window(self):
         def started():
             if self.process.poll() is not None:
-                raise InvalidRound("Emacs terminó al arrancar")
+                raise InvalidRound("Emacs exited on startup")
             return self.socket.exists()
 
-        wait_until(started, 60, "el servidor de Emacs")
+        wait_until(started, 60, "the Emacs server")
         end = time.monotonic() + 10
         while True:
             status = self.call("bench-status")
@@ -402,16 +405,16 @@ class Emacs:
                 time.sleep(0.1)
 
     def cpu_seconds(self):
-        """El tiempo de CPU que han gastado los hilos de Emacs."""
+        """The CPU time that the threads of Emacs have spent."""
         try:
             tasks = pathlib.Path(f"/proc/{self.process.pid}/task")
             return sum(int((task / "schedstat").read_text().split()[0])
                        for task in tasks.iterdir()) / 1e9
         except OSError as error:
-            raise InvalidRound(f"Emacs terminó: {error}") from error
+            raise InvalidRound(f"Emacs exited: {error}") from error
 
     def open_terminals(self, scenario):
-        """Abre las terminales de SCENARIO; devuelve sus contadores."""
+        """Open the terminals of SCENARIO; return their counters."""
         self.call("bench-reset")
         directory = pathlib.Path(tempfile.mkdtemp(dir=self.directory))
         counters = [directory / f"t{i}" for i in range(scenario.terminals)]
@@ -420,15 +423,15 @@ class Emacs:
                   scenario.visible)
         first = 1 if scenario.hz else 0
         wait_until(lambda: min(self.call("bench-status")["shown"]) >= first,
-                   60, "las terminales pintadas")
+                   60, "the painted terminals")
         time.sleep(1)
         return counters
 
     def echo_times(self, scenario):
-        """Teclea como pide SCENARIO; devuelve los ms de cada eco que llega."""
+        """Type as SCENARIO asks; return the ms of each echo that arrives."""
         self.call("bench-echo-start", scenario.keys, scenario.gap)
         end = time.monotonic() + scenario.keys * scenario.gap + ECHO_WAIT
-        # Con un respiro para el eco de la última tecla.
+        # With a breather for the echo of the last key.
         time.sleep(scenario.keys * scenario.gap + 0.8)
         while True:
             times = self.call("bench-echo-results")
@@ -437,7 +440,7 @@ class Emacs:
             time.sleep(0.1)
 
     def sample(self, scenario, seconds):
-        """Mide SCENARIO, durante SECONDS si es de CPU."""
+        """Measure SCENARIO, for SECONDS if it is a CPU one."""
         counters = self.open_terminals(scenario)
 
         def frames():
@@ -452,7 +455,7 @@ class Emacs:
             sample = {"value": statistics.median(times)}
         else:
             before = self.call("bench-status")
-            time.sleep(0.3)  # que no cuente lo que costó la llamada
+            time.sleep(0.3)  # so that the cost of the call does not count
             first, cpu, begin = frames(), self.cpu_seconds(), time.monotonic()
             time.sleep(seconds)
             used = self.cpu_seconds() - cpu
@@ -470,7 +473,7 @@ class Emacs:
 
 
 def measure_tree(emacs, tree, names, seconds, directory):
-    """Los escenarios NAMES del paquete compilado en TREE."""
+    """The scenarios NAMES of the package compiled in TREE."""
     with compositor(directory) as env:
         socket, output = directory / "socket", directory / "emacs.log"
         command = [emacs, "-Q", f"--init-directory={directory / 'emacs.d'}",
@@ -479,7 +482,7 @@ def measure_tree(emacs, tree, names, seconds, directory):
         with running(command, output, env) as process:
             client = Emacs(emacs, process, socket, directory)
             samples = {}
-            step = "arranque"
+            step = "startup"
             try:
                 client.wait_for_window()
                 for step in names:
@@ -492,14 +495,14 @@ def measure_tree(emacs, tree, names, seconds, directory):
             return samples
 
 
-# Programa
+# Program
 
 @contextlib.contextmanager
 def interruptible():
-    """Convierte SIGINT, SIGTERM y SIGHUP en `Interrupted', una sola vez.
+    """Turn SIGINT, SIGTERM and SIGHUP into `Interrupted', only once.
 
-    SIGHUP sigue ignorada si ya lo estaba, como con `nohup'.  Las señales que
-    lleguen después se ignoran, para no cortar la limpieza.
+    SIGHUP stays ignored if it already was, as with `nohup'.  The signals that
+    arrive later are ignored, so as not to cut the cleanup short.
     """
     signals = [signal.SIGINT, signal.SIGTERM]
     if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
@@ -519,7 +522,7 @@ def interruptible():
 
 
 def positive(kind, minimum_excluded=True):
-    """Un tipo de argparse: un KIND mayor que cero, o no negativo."""
+    """An argparse type: a KIND greater than zero, or not negative."""
     def parse(text):
         value = kind(text)
         if value < 0 or (minimum_excluded and value == 0):
@@ -533,29 +536,29 @@ def positive(kind, minimum_excluded=True):
 
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(
-        description="Compara el coste de dos árboles del paquete.")
-    parser.add_argument("base", help="carpeta o referencia de git")
-    parser.add_argument("new", help="carpeta o referencia de git")
+        description="Compare the cost of two trees of the package.")
+    parser.add_argument("base", help="folder or git reference")
+    parser.add_argument("new", help="folder or git reference")
     parser.add_argument("--rounds", type=positive(int), default=6,
-                        help="rondas válidas (por defecto %(default)s)")
+                        help="valid rounds (default: %(default)s)")
     parser.add_argument("--max-invalid", type=positive(int, False), default=3,
-                        help="rondas inválidas que se repiten en toda la "
-                             "ejecución (por defecto %(default)s)")
+                        help="invalid rounds repeated over the whole run "
+                             "(default: %(default)s)")
     parser.add_argument("--seconds", type=positive(float), default=3.0,
-                        help="duración de cada medición de CPU "
-                             "(por defecto %(default)s)")
+                        help="duration of each CPU measurement "
+                             "(default: %(default)s)")
     parser.add_argument("--scenario", action="append", choices=SCENARIOS,
-                        help="solo este escenario; se puede repetir")
+                        help="only this scenario; can be repeated")
     parser.add_argument("--fail-on-regression", action="store_true",
-                        help=f"sale con {REGRESSION} si algún escenario "
-                             "empeora")
-    parser.add_argument("--json", metavar="ARCHIVO",
-                        help="escribe también el resultado como JSON")
+                        help=f"exit with {REGRESSION} if any scenario gets "
+                             "worse")
+    parser.add_argument("--json", metavar="FILE",
+                        help="also write the result as JSON")
     return parser.parse_args(argv)
 
 
 def compare(args, measure, directory):
-    """Las filas de la comparación que piden ARGS, trabajando en DIRECTORY."""
+    """The rows of the comparison that ARGS ask for, working in DIRECTORY."""
     names = [n for n in SCENARIOS if n in (args.scenario or SCENARIOS)]
     trees = {tree: directory / tree for tree in TREES}
     for tree, dest in trees.items():
@@ -568,18 +571,18 @@ def compare(args, measure, directory):
     if measure is None:
         emacs = shutil.which(os.environ.get("EMACS") or "emacs")
         if not emacs:
-            raise BenchBroken("no se encuentra Emacs (variable EMACS)")
+            raise BenchBroken("Emacs not found (variable EMACS)")
         emacs = os.path.abspath(emacs)
         for tree, dest in trees.items():
             try:
                 compile_tree(emacs, dest, directory / f"{tree}.log")
             except BenchBroken as error:
                 raise BenchBroken(
-                    f"el árbol {TREES[tree]} ({getattr(args, tree)}) no "
-                    f"compila:\n{error}") from error
+                    f"the {TREES[tree]} tree ({getattr(args, tree)}) does not "
+                    f"compile:\n{error}") from error
 
         def measure(tree):
-            log(f" árbol {TREES[tree]}")
+            log(f" {TREES[tree]} tree")
             with tempfile.TemporaryDirectory(dir=directory) as work:
                 return measure_tree(emacs, trees[tree], names, args.seconds,
                                     pathlib.Path(work))
@@ -590,16 +593,16 @@ def compare(args, measure, directory):
 
 
 def main(argv=None, measure=None):
-    """Compara los árboles de ARGV y devuelve el código de salida.
+    """Compare the trees of ARGV and return the exit code.
 
-    MEASURE sustituye a la medición: recibe "base" o "new" y devuelve
-    {escenario: {"value", "reads", "draws"}}.
+    MEASURE replaces the measurement: it receives "base" or "new" and returns
+    {scenario: {"value", "reads", "draws"}}.
     """
     args = parse_arguments(argv)
     try:
         with interruptible(), \
              tempfile.TemporaryDirectory(prefix="cmb-") as directory:
-            # Un resultado anterior no debe pasar por el de esta ejecución.
+            # An earlier result must not pass for that of this run.
             if args.json:
                 pathlib.Path(args.json).unlink(missing_ok=True)
             rows = compare(args, measure, pathlib.Path(directory))
@@ -607,16 +610,16 @@ def main(argv=None, measure=None):
             if args.json:
                 write_result(args.json, rows)
     except Interrupted as interruption:
-        log("interrumpido")
+        log("interrupted")
         return 128 + interruption.args[0]
     except Unmeasurable as error:
-        log(f"no se puede medir la versión nueva, posible regresión: {error}")
+        log(f"the new version cannot be measured, possible regression: {error}")
         return UNMEASURABLE
     except BenchBroken as error:
-        log(f"banco roto: {error}")
+        log(f"broken benchmark: {error}")
         return 1
     except Exception as error:
-        log(f"{traceback.format_exc()}banco roto: {error}")
+        log(f"{traceback.format_exc()}broken benchmark: {error}")
         return 1
     if args.fail_on_regression and any(row.worse for row in rows):
         return REGRESSION
