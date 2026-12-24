@@ -77,13 +77,15 @@
 ## 5. Verificación integral
 
 - [x] 5.1 Correr `make compile && make lint && make test` bajo `guix shell --pure -m manifest.scm`. Verificar que no hay fallos y que no aparecen skips fuera de `.github/ci-allowed-skips` (con `check-skips`).
-- [ ] 5.2 Prueba manual en el Emacs del usuario:
+- [x] 5.2 Prueba manual en el Emacs del usuario:
   - una sesión local con `claude --worktree` muestra `1 <tamaño>*`;
   - otra sesión del mismo repo muestra el mismo valor sin `*`;
   - una sesión remota en `mac` muestra su valor;
   - `g` recalcula.
 
   Anotar el resultado en el PR.
+
+  Resultado (2026-12-24, Emacs aislado, sesiones reales): la primera pasada falló en `mac`, que mostraba `?`, porque el `/bin/sh` de macOS (bash 3.2) no acepta los `case` con patrones sin `(` dentro de `$(...)`. Con el arreglo pasan los cuatro puntos: `1 2.9M*` y `1 2.9M`, tanto en local como en `mac`, y `1 4.8M` tras añadir 2 MB y pulsar `g`. El worktree se creó con `claude --worktree` y la sesión se abrió dentro desde el panel.
 
 ## Workflow follow-up
 
