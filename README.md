@@ -811,33 +811,33 @@ guix shell --pure -m bench/manifest.scm -- \
 |----------------|-----------------------------------------------------------------|
 | `visible`      | CPU with one visible terminal, animated 20 times per second     |
 | `4, 1 visible` | CPU with four animated terminals and one in view                |
-| `oculta 5000`  | CPU with one hidden terminal and 5000 lines of history          |
-| `quieto`       | CPU with a terminal that does not change                        |
-| `eco reposo`   | Milliseconds until the echo of a key pressed after idling shows |
-| `eco seguido`  | The same while typing continuously                              |
+| `hidden 5000`  | CPU with one hidden terminal and 5000 lines of history          |
+| `still`        | CPU with a terminal that does not change                        |
+| `echo idle`    | Milliseconds until the echo of a key pressed after idling shows |
+| `echo typing`  | The same while typing continuously                              |
 
 The CPU is that of Emacs, as a percentage of one core. In every scenario, more is
-worse: a positive `diferencia` means that your tree costs more.
+worse: a positive `difference` means that your tree costs more.
 
-- `base` and `nuevo`: the median of the rounds of `REF` and of your tree.
-- `diferencia`: each round measures both versions; it is the median of `nuevo` minus
+- `base` and `new`: the median of the rounds of `REF` and of your tree.
+- `difference`: each round measures both versions; it is the median of `new` minus
   `base` in each round.
-- `mínimo` and `máximo`: the smallest and the largest difference in a round.
-- `lecturas/s` and `dibujos/s`: how many times per second Emacs read the output of the
+- `min` and `max`: the smallest and the largest difference in a round.
+- `reads/s` and `draws/s`: how many times per second Emacs read the output of the
   terminals and `eat` redrew them, in your tree. They are not measured in the echo
   scenarios.
-- `resultado`: `empeora` if the difference reaches the margin: 1 point of CPU (0.5 in
-  `quieto`) or 1 ms of echo.
+- `result`: `worse` if the difference reaches the margin: 1 point of CPU (0.5 in
+  `still`) or 1 ms of echo.
 
 The margins come from the noise measured in CI. A laptop is noisier: before believing
-an `empeora`, also look at `mínimo` and `máximo`. The numbers of two machines are not
+a `worse`, also look at `min` and `max`. The numbers of two machines are not
 comparable with each other.
 
 A slowdown is only marked in the table; `make bench` ends successfully. If it fails
-with `banco roto`, it could not measure (for example, the code does not compile or
+with `broken benchmark`, it could not measure (for example, the code does not compile or
 there were too many invalid rounds): it says nothing about performance.
 
-`posible regresión` (`make` shows `Error 4`) is something else: the invalid rounds
+`possible regression` (`make` shows `Error 4`) is something else: the invalid rounds
 failed only in the new version. Usually the code is so slow that it cannot be measured;
 it is not a broken benchmark.
 
@@ -864,11 +864,13 @@ estimate). The result can be:
   it against all its parents.
 - **Suspect commit**: the search reaches it, but the comparison with its parent does not
   confirm it or could not be done. Measure it again before acting.
-- **Candidates**: some commits cannot be measured and a list is left.
-- **Inconclusive**: no commit gets to lose half; it may be noise.
+- **No single commit: these candidates are left**: some commits cannot be measured and a
+  list is left.
+- **Inconclusive result**: no commit gets to lose half; it may be noise.
 
-It can also answer that there is no regression, that the sources do not change, that the
-benchmark is broken or that the new version cannot be measured (possible regression).
+It can also answer **No regression**, **No changes in the sources** or **Search
+aborted** (the benchmark is broken, or the new version cannot be measured: possible
+regression).
 
 #### Benchmark tests
 
@@ -977,7 +979,7 @@ stays intact:
    ```
 
 2. In Emacs: `M-x claude-manager`, `c`, choose a directory. The session opens.
-3. Type `hola` and send it. In the panel, the row moves to `WORKING` and, when the
+3. Type `hello` and send it. In the panel, the row moves to `WORKING` and, when the
    turn ends, to `DONE` (or to `IDLE` if you are viewing its buffer). Claude must
    not notice any wait because of Emacs.
 4. Repeat `sha256sum ~/.claude/settings.json`: the hash must be identical to the one in
