@@ -4,7 +4,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;; Package-Requires: ((emacs "30.1") (transient "0.7") (eat "0.9"))
-;; Version: 0.1.0
+;; Version: 0.1.1
 ;; URL: https://github.com/horellana/emacs-claude-manager
 ;; Keywords: tools, processes
 
