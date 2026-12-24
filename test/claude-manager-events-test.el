@@ -1962,7 +1962,7 @@ the conversation id of SESSION."
       (should (equal (append (make-list 10 'working) '(done done))
                      (nreverse states))))))
 
-(ert-deftest claude-manager-events-an-idle-claude-code-ends-the-turn-its-subagents-left-working ()
+(ert-deftest claude-manager-events-an-idle-claude-ends-the-turn-its-subagents-left-working ()
   "B12: DONE, or IDLE when the user is looking."
   (dolist (case '((nil done) (t idle)))
     (pcase-let ((`(,visible ,state) case))
@@ -1977,7 +1977,7 @@ the conversation id of SESSION."
             (claude-manager-events-test--idle-prompt s)
             (should (eq state (claude-manager-session-state s)))))))))
 
-(ert-deftest claude-manager-events-an-idle-claude-code-changes-no-state-but-working ()
+(ert-deftest claude-manager-events-an-idle-claude-changes-no-state-but-working ()
   "B13: guard."
   (dolist (visible '(nil t))
     (dolist (state '(done idle dead needs-permission))

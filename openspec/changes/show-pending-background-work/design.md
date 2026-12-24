@@ -11,7 +11,7 @@ The notification `idle_prompt` arrives about 60 s after Claude Code finishes, on
 
 ## Decisions
 
-1. **The script sends two numbers instead of the list**: `pending_agents`, with the tasks of type `subagent` or `workflow`, and `pending_tasks`, with the rest. The texts of the tasks (commands, descriptions) do not leave Claude Code, and the line stays short. If `background_tasks` is not a list, neither is sent and the event goes out all the same.
+1. **The script sends two numbers instead of the list**: `pending_agents`, with the tasks of type `subagent` or `workflow`, and `pending_tasks`, with the rest. The texts of the tasks (commands, descriptions) do not leave the hook script, and the line stays short. If `background_tasks` is not a list, neither is sent and the event goes out all the same.
    - `subagent` and `workflow` end by themselves. A command may be a server that never ends, and a teammate or a monitor may wait for hours: with those WORKING would be a lie.
 2. **Emacs accepts integers from 0 to 10000**; another value counts as absent.
 3. **Only `Stop` and `StopFailure` use them.** `SubagentStop` also carries the list, but with the subagent that ends in it.
