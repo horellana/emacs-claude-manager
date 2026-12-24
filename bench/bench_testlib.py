@@ -1,8 +1,12 @@
-"""Utilidades comunes de test_bench.py y test_bench_integration.py."""
+"""Utilidades comunes de los tests del banco."""
+import hashlib
+import io
 import os
 import pathlib
 import re
 import subprocess
+import tarfile
+import tempfile
 
 BENCH_DIR = pathlib.Path(__file__).resolve().parent
 ROOT = BENCH_DIR.parent
@@ -39,6 +43,29 @@ def make_repo(directory, files):
     git(directory, "add", "-A")
     git(directory, "commit", "-qm", "inicial")
     return directory
+
+
+def tree_fingerprint(directory):
+    """Una huella del contenido de todos los archivos de DIRECTORY."""
+    directory = pathlib.Path(directory)
+    digest = hashlib.sha256()
+    for path in sorted(directory.rglob("*")):
+        if path.is_file():
+            digest.update(os.fsencode(path.relative_to(directory)) + b"\0")
+            digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def commit_fingerprint(repo, commit):
+    """La huella del árbol del commit COMMIT de REPO."""
+    archive = subprocess.run(
+        ["git", "-C", str(repo), "archive", "--format=tar", commit],
+        check=True, capture_output=True, timeout=30,
+        env={**os.environ, **GIT_ENV}).stdout
+    with tempfile.TemporaryDirectory(prefix="cmbh-") as directory:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(directory, filter="data")
+        return tree_fingerprint(directory)
 
 
 def table(text):

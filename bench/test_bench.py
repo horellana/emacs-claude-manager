@@ -5,6 +5,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import re
@@ -400,6 +401,92 @@ class ExitCodeTest(MainCase):
         self.assertIn("se llenó el disco", err)
 
 
+class FailOnRegressionTest(MainCase):
+    def test_exit_code_three_only_for_a_regression_with_the_same_table(self):
+        for name, base, new, expected in (("empeora", 10, 1000, 3),
+                                          ("igual", 10, 10, 0),
+                                          ("mejora mucho", 1000, 10, 0)):
+            with self.subTest(name):
+                code, plain, err = self.main("--rounds", "2",
+                                             measure=self.fake(base, new))
+                self.assertEqual(0, code, err)
+                code, out, err = self.main("--rounds", "2",
+                                           "--fail-on-regression",
+                                           measure=self.fake(base, new))
+                self.assertEqual(expected, code, err)
+                self.assertEqual(plain, out)
+
+    def test_broken_bench_still_exits_with_one_when_failing_on_regressions(
+            self):
+        code, out, err = self.main(
+            "--fail-on-regression",
+            measure=Measure([self.bench.BenchBroken("el compositor murió")]))
+        self.assertEqual(1, code, err)
+        self.assertIn("banco roto", err)
+
+
+class JsonResultTest(MainCase):
+    def measure(self):
+        """Tres rondas en las que solo `visible' sube: 2, 3 y 7."""
+        news = iter((12, 13, 17))
+
+        def measure(tree):
+            new = next(news) if tree == "new" else None
+            samples = {}
+            for name in self.bench.SCENARIOS:
+                value = new if tree == "new" and name == "visible" else 10
+                reads, draws = (41, 27) if tree == "new" else (88, 77)
+                samples[name] = self.sample(value, name, reads, draws)
+            return samples
+
+        return measure
+
+    def test_json_file_has_one_row_per_scenario_with_the_measured_values(self):
+        path = self.tmp / "resultado.json"
+        code, plain, err = self.main("--rounds", "3", measure=self.measure())
+        self.assertEqual(0, code, err)
+        code, out, err = self.main("--rounds", "3", "--json", str(path),
+                                   measure=self.measure())
+        self.assertEqual(0, code, err)
+        self.assertEqual(plain, out)
+
+        rows = json.loads(path.read_text(encoding="utf-8"))["rows"]
+        self.assertEqual(list(self.bench.SCENARIOS),
+                         [row["scenario"] for row in rows])
+        by_name = {row["scenario"]: row for row in rows}
+        for name, row in by_name.items():
+            with self.subTest(name):
+                scenario = self.bench.SCENARIOS[name]
+                self.assertEqual((scenario.unit, scenario.margin),
+                                 (row["unit"], row["margin"]))
+        expected = {
+            "visible": (10, 13, 3, 2, 7, 41, 27, True),
+            "quieto": (10, 10, 0, 0, 0, 41, 27, False),
+            "eco reposo": (10, 10, 0, 0, 0, None, None, False),
+        }
+        for name, values in expected.items():
+            with self.subTest(name):
+                self.assertEqual(values, tuple(
+                    by_name[name][key]
+                    for key in ("base", "new", "diff", "low", "high", "reads",
+                                "draws", "worse")))
+
+    def test_broken_bench_leaves_no_json_file_not_even_an_older_one(self):
+        for name, old in (("sin archivo previo", None),
+                          ("con un resultado anterior", '{"rows": []}')):
+            with self.subTest(name):
+                path = self.tmp / f"{name}.json"
+                if old:
+                    path.write_text(old, encoding="utf-8")
+                # La primera ronda mide bien; el banco se rompe después.
+                measure = Measure([None, None,
+                                   self.bench.BenchBroken("weston murió")])
+                code, out, err = self.main("--rounds", "3", "--json",
+                                           str(path), measure=measure)
+                self.assertEqual(1, code, err)
+                self.assertFalse(path.exists())
+
+
 class TableTest(MainCase):
     def rows(self):
         """La tabla de tres rondas: visible sube, quieto baja."""
@@ -574,6 +661,39 @@ class RepositoryTest(unittest.TestCase):
         self.assertIn("bench.py", out)
         self.assertIn("ref-de-prueba", out)
         self.assertIn("/opt/emacs-de-prueba", out)
+
+    def test_bisect_target_passes_both_commits_the_emacs_and_the_options(self):
+        out = self.dry_run("bench-bisect", "GOOD=ref-buena",
+                           "EMACS=/opt/emacs-de-prueba",
+                           "BENCH_ARGS=--rounds 2")
+        self.assertRegex(
+            out, r"bisect_regression\.py['\"]? +['\"]?ref-buena['\"]? "
+                 r"+['\"]?HEAD\b")
+        self.assertIn("/opt/emacs-de-prueba", out)
+        self.assertIn("--rounds 2", out)
+        out = self.dry_run("bench-bisect", "GOOD=ref-buena", "BAD=ref-mala")
+        self.assertRegex(out, r"ref-buena['\"]? +['\"]?ref-mala")
+
+    def test_bisect_target_without_the_good_commit_fails_showing_its_usage(
+            self):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "GOOD",
+                            "BAD", "BENCH_ARGS")}
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        result = subprocess.run(
+            ["make", "-C", str(ROOT), "bench-bisect", "EMACS=/no/hay/emacs"],
+            capture_output=True, text=True, timeout=30, env=env)
+        output = result.stdout + result.stderr
+        self.assertNotEqual(0, result.returncode, output)
+        self.assertIn("GOOD=", output)
+        self.assertRegex(output, r"(?i)\buso\b")
+
+    def test_bench_test_target_runs_the_search_tests_and_not_the_integration(
+            self):
+        out = self.dry_run("bench-test")
+        self.assertIn("test_bench.py", out)
+        self.assertIn("test_bisect_regression", out)
+        self.assertNotIn("test_bench_integration", out)
 
     def test_test_target_does_not_run_the_benchmarks(self):
         out = self.dry_run("test")
