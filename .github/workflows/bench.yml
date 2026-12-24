@@ -48,9 +48,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ inputs.base }}
         run: |
-          gh run list --workflow bench.yml --branch main --status success --limit 20 \
-            --json databaseId,headSha,headBranch,status,conclusion,createdAt |
-            .github/scripts/bench-base HEAD "$BASE" | tee -a "$GITHUB_OUTPUT"
+          # Sin tubería: con una base manual, bench-base no lee la lista y gh
+          # fallaría al escribir.
+          runs=$(gh run list --workflow bench.yml --branch main --status success --limit 20 \
+            --json databaseId,headSha,headBranch,status,conclusion,createdAt)
+          .github/scripts/bench-base HEAD "$BASE" <<< "$runs" | tee -a "$GITHUB_OUTPUT"
 
       - name: Nothing to measure
         if: ${{ steps.base.outputs.measure == 'false' }}
