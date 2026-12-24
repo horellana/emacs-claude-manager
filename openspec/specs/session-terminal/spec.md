@@ -2,279 +2,279 @@
 
 ## Purpose
 
-Define la terminal de Emacs donde corre cada sesión de Claude Code, local o remota: que Claude Code dibuje exactamente en el espacio que la ventana le da, las teclas propias del buffer y cómo se llama ese buffer.
+Defines the Emacs terminal where each Claude Code session runs, local or remote: that Claude Code draws in exactly the space the window gives it, the buffer's own keys and how that buffer is named.
 
 ## Requirements
 
-### Requirement: Tamaño de la terminal igual al de la ventana
-El número de filas y columnas que ve el proceso de Claude Code SHALL ser igual al de la terminal de Emacs que lo dibuja, y este SHALL ajustarse a la ventana que muestra el buffer de la sesión, también cuando solo cambia el alto. En una sesión remota, el tamaño SHALL llegar al proceso en el host remoto. Cuando el buffer de una sesión no se muestra en ninguna ventana, el proceso MAY conservar el último tamaño.
+### Requirement: Terminal size equal to the window size
+The number of rows and columns seen by the Claude Code process SHALL be equal to that of the Emacs terminal that draws it, and this terminal SHALL adjust to the window that shows the session buffer, also when only the height changes. In a remote session, the size SHALL reach the process on the remote host. When a session's buffer is not shown in any window, the process MAY keep the last size.
 
-#### Scenario: Cambiar solo el alto de la ventana
-- **GIVEN** una sesión viva mostrada en una ventana
-- **WHEN** el usuario divide la ventana horizontalmente o la vuelve a unir, sin cambiar su ancho
-- **THEN** el proceso de Claude Code ve el nuevo número de filas
-- **AND** el número de filas que ve el proceso es igual al de la terminal de Emacs
+#### Scenario: Change only the height of the window
+- **GIVEN** a live session shown in a window
+- **WHEN** the user splits the window horizontally or joins it again, without changing its width
+- **THEN** the Claude Code process sees the new number of rows
+- **AND** the number of rows the process sees is equal to that of the Emacs terminal
 
-#### Scenario: Sesión remota
-- **GIVEN** una sesión viva en `/ssh:mac:/Users/hector/proyecto` mostrada en una ventana
-- **WHEN** cambia el alto o el ancho de esa ventana
-- **THEN** el proceso de Claude Code en `mac` ve las mismas filas y columnas que la terminal de Emacs
+#### Scenario: Remote session
+- **GIVEN** a live session in `/ssh:mac:/Users/hector/proyecto` shown in a window
+- **WHEN** the height or width of that window changes
+- **THEN** the Claude Code process on `mac` sees the same rows and columns as the Emacs terminal
 
-#### Scenario: Primera vez que se muestra una sesión creada sin mostrar
-- **GIVEN** una sesión creada desde el panel cuyo buffer todavía no se ha mostrado
-- **WHEN** el usuario abre su buffer en una ventana
-- **THEN** el proceso de Claude Code ve el tamaño de esa ventana, sin que el usuario tenga que redimensionarla
+#### Scenario: First time a session created without being shown is shown
+- **GIVEN** a session created from the panel whose buffer has not been shown yet
+- **WHEN** the user opens its buffer in a window
+- **THEN** the Claude Code process sees the size of that window, without the user having to resize it
 
-#### Scenario: La línea de estado queda visible
-- **GIVEN** una sesión mostrada en una ventana
-- **WHEN** Claude Code dibuja su input y la línea de estado debajo
-- **THEN** ambas quedan dentro de la ventana, en las últimas filas
+#### Scenario: The status line stays visible
+- **GIVEN** a session shown in a window
+- **WHEN** Claude Code draws its input and the status line below it
+- **THEN** both are inside the window, in the last rows
 
-### Requirement: Teclas propias del buffer de una sesión
-En el buffer de una sesión, `S-RET` SHALL insertar un salto de línea en el input de Claude Code sin enviarlo, y `C-g` SHALL enviar Esc a Claude Code. Las demás teclas SHALL llegar a Claude Code como en la terminal.
+### Requirement: Own keys of a session buffer
+In a session buffer, `S-RET` SHALL insert a newline in Claude Code's input without sending it, and `C-g` SHALL send Esc to Claude Code. All other keys SHALL reach Claude Code as in the terminal.
 
-#### Scenario: Salto de línea con S-RET
-- **GIVEN** el buffer de una sesión viva con texto escrito en el input de Claude Code
-- **WHEN** el usuario pulsa `S-RET` y luego escribe más texto
-- **THEN** el input contiene ambas líneas y no se ha enviado
-- **AND** la sesión no pasa a TRABAJANDO
+#### Scenario: Newline with S-RET
+- **GIVEN** the buffer of a live session with text typed in Claude Code's input
+- **WHEN** the user presses `S-RET` and then types more text
+- **THEN** the input contains both lines and has not been sent
+- **AND** the session does not move to TRABAJANDO
 
-#### Scenario: RET envía el input
-- **GIVEN** el buffer de una sesión viva con texto escrito en el input
-- **WHEN** el usuario pulsa `RET`
-- **THEN** Claude Code recibe el prompt y la sesión pasa a TRABAJANDO
+#### Scenario: RET sends the input
+- **GIVEN** the buffer of a live session with text typed in the input
+- **WHEN** the user presses `RET`
+- **THEN** Claude Code receives the prompt and the session moves to TRABAJANDO
 
-#### Scenario: C-g envía Esc
-- **GIVEN** una sesión viva en TRABAJANDO cuyo buffer está seleccionado
-- **WHEN** el usuario pulsa `C-g`
-- **THEN** Claude Code recibe Esc e interrumpe el turno
+#### Scenario: C-g sends Esc
+- **GIVEN** a live session in TRABAJANDO whose buffer is selected
+- **WHEN** the user presses `C-g`
+- **THEN** Claude Code receives Esc and interrupts the turn
 
-### Requirement: Nombre del buffer de una sesión
-El nombre del buffer de una sesión SHALL empezar por `*claude-manager:<lugar>*`, donde `<lugar>` es el nombre del directorio de la sesión, precedido de `<host>:` si es remota. Si ya existe un buffer con ese nombre, el sistema SHALL distinguir el nuevo con un sufijo, sin preguntar al usuario. El nombre MUST NOT depender del directorio actual de Emacs, y MUST NOT ser uno que claude-code.el reconozca como buffer propio.
+### Requirement: Name of a session buffer
+The name of a session buffer SHALL start with `*claude-manager:<place>*`, where `<place>` is the name of the session's directory, preceded by `<host>:` if it is remote. If a buffer with that name already exists, the system SHALL distinguish the new one with a suffix, without asking the user. The name MUST NOT depend on the current directory of Emacs, and MUST NOT be one that claude-code.el recognizes as its own buffer.
 
-#### Scenario: Sesión local
-- **WHEN** el usuario crea una sesión en `~/work/cv-maker`
-- **THEN** su buffer se llama `*claude-manager:cv-maker*`
+#### Scenario: Local session
+- **WHEN** the user creates a session in `~/work/cv-maker`
+- **THEN** its buffer is named `*claude-manager:cv-maker*`
 
-#### Scenario: Sesión remota
-- **WHEN** el usuario crea una sesión en `/ssh:mac:/Users/hector/work/synapse-platform`
-- **THEN** su buffer se llama `*claude-manager:mac:synapse-platform*`
+#### Scenario: Remote session
+- **WHEN** the user creates a session in `/ssh:mac:/Users/hector/work/synapse-platform`
+- **THEN** its buffer is named `*claude-manager:mac:synapse-platform*`
 
-#### Scenario: Dos sesiones en el mismo directorio
-- **GIVEN** una sesión viva en `~/work/cv-maker`
-- **WHEN** el usuario crea otra sesión en el mismo directorio
-- **THEN** el buffer nuevo tiene un nombre distinto que empieza por `*claude-manager:cv-maker`
-- **AND** el sistema no le pide al usuario ningún nombre
+#### Scenario: Two sessions in the same directory
+- **GIVEN** a live session in `~/work/cv-maker`
+- **WHEN** the user creates another session in the same directory
+- **THEN** the new buffer has a different name that starts with `*claude-manager:cv-maker`
+- **AND** the system does not ask the user for any name
 
-### Requirement: Terminal sin dependencia de claude-code.el
-El sistema SHALL crear, mostrar y terminar la terminal de cada sesión sin necesitar el paquete claude-code.el. Las sesiones creadas por claude-manager MUST NOT verse afectadas por la configuración ni por el estado de claude-code.el si el usuario lo tiene instalado.
+### Requirement: Terminal without dependency on claude-code.el
+The system SHALL create, show and end the terminal of each session without needing the claude-code.el package. Sessions created by claude-manager MUST NOT be affected by the configuration or state of claude-code.el if the user has it installed.
 
-#### Scenario: Emacs sin claude-code.el
-- **GIVEN** un Emacs con claude-manager y eat, sin claude-code.el instalado
-- **WHEN** el usuario crea, abre, termina y retoma una sesión
-- **THEN** todo funciona igual que con claude-code.el instalado
+#### Scenario: Emacs without claude-code.el
+- **GIVEN** an Emacs with claude-manager and eat, without claude-code.el installed
+- **WHEN** the user creates, opens, kills and resumes a session
+- **THEN** everything works the same as with claude-code.el installed
 
-#### Scenario: claude-code.el instalado y en uso
-- **GIVEN** claude-code.el instalado con `claude-code-optimize-window-resize` activa y una sesión de claude-code.el abierta
-- **WHEN** el usuario cambia solo el alto de la ventana de una sesión de claude-manager
-- **THEN** el proceso de esa sesión ve el nuevo número de filas
+#### Scenario: claude-code.el installed and in use
+- **GIVEN** claude-code.el installed with `claude-code-optimize-window-resize` enabled and a claude-code.el session open
+- **WHEN** the user changes only the height of the window of a claude-manager session
+- **THEN** the process of that session sees the new number of rows
 
-### Requirement: Historial completo de la terminal
-La terminal de una sesión SHALL conservar todo lo que Claude Code ha escrito desde que arrancó, sin descartar líneas antiguas, mientras el buffer exista.
+### Requirement: Complete terminal history
+The terminal of a session SHALL keep everything Claude Code has written since it started, without discarding old lines, as long as the buffer exists.
 
-#### Scenario: Conversación larga
-- **GIVEN** una sesión cuya salida supera varias veces el alto de la ventana
-- **WHEN** el usuario sube hasta el principio del buffer
-- **THEN** ve la primera salida de Claude Code de esa sesión
+#### Scenario: Long conversation
+- **GIVEN** a session whose output is several times the height of the window
+- **WHEN** the user scrolls up to the beginning of the buffer
+- **THEN** they see the first Claude Code output of that session
 
-### Requirement: Sin trabajo de dibujo sobrante
-La terminal de una sesión SHALL mostrar cada salida de Claude Code en cuanto Emacs la lee o, si está en reposo, junto con las demás de un mismo intervalo de agrupación. MUST NOT dejar programado trabajo posterior que vuelva a dibujar Emacs sin que haya salida nueva, tanto si el buffer de la sesión se ve como si no. El sistema MUST NOT cambiar el comportamiento de las terminales eat que no son sesiones de claude-manager.
+### Requirement: No leftover drawing work
+The terminal of a session SHALL show each Claude Code output as soon as Emacs reads it or, if it is idle, together with the others of the same batching interval. It MUST NOT leave later work scheduled that redraws Emacs without new output, whether or not the session buffer is visible. The system MUST NOT change the behavior of eat terminals that are not claude-manager sessions.
 
-#### Scenario: Salida que se dibuja al leerla
-- **GIVEN** una sesión viva con la que el usuario está interactuando, o con la agrupación desactivada
-- **WHEN** Emacs lee una salida de Claude Code
-- **THEN** el buffer de la sesión ya contiene esa salida al terminar la lectura
-- **AND** no queda pendiente ningún trabajo de dibujo para esa salida
+#### Scenario: Output drawn when read
+- **GIVEN** a live session that the user is interacting with, or with batching disabled
+- **WHEN** Emacs reads an output from Claude Code
+- **THEN** the session buffer already contains that output when the read ends
+- **AND** no drawing work is left pending for that output
 
-#### Scenario: Sesión quieta tras una salida
-- **GIVEN** una sesión viva que acaba de recibir una salida
-- **WHEN** pasan varios segundos sin salida nueva
-- **THEN** la terminal de la sesión no hace que Emacs se vuelva a dibujar
+#### Scenario: Quiet session after an output
+- **GIVEN** a live session that has just received an output
+- **WHEN** several seconds pass without new output
+- **THEN** the session terminal does not cause Emacs to redraw
 
-#### Scenario: Sesión que no se ve
-- **GIVEN** una sesión viva cuyo buffer no se muestra en ninguna ventana
-- **WHEN** Claude Code escribe una salida y pasa el intervalo de agrupación
-- **THEN** el buffer queda actualizado y no queda pendiente ningún trabajo de dibujo
+#### Scenario: Session that is not visible
+- **GIVEN** a live session whose buffer is not shown in any window
+- **WHEN** Claude Code writes an output and the batching interval passes
+- **THEN** the buffer is up to date and no drawing work is left pending
 
-#### Scenario: Salida repartida en varias lecturas
-- **GIVEN** una sesión viva
-- **WHEN** una salida larga llega a Emacs en varios trozos
-- **THEN** el contenido final del buffer es el mismo que si hubiera llegado entera
+#### Scenario: Output spread over several reads
+- **GIVEN** a live session
+- **WHEN** a long output reaches Emacs in several chunks
+- **THEN** the final content of the buffer is the same as if it had arrived whole
 
-#### Scenario: Otras terminales del usuario
-- **GIVEN** una terminal eat abierta por el usuario fuera de claude-manager
-- **WHEN** hay sesiones de claude-manager vivas
-- **THEN** esa terminal conserva los tiempos de dibujo configurados por el usuario
+#### Scenario: Other terminals of the user
+- **GIVEN** an eat terminal opened by the user outside claude-manager
+- **WHEN** there are live claude-manager sessions
+- **THEN** that terminal keeps the drawing timings configured by the user
 
-### Requirement: El buffer sigue al nombre de la sesión
-Cuando la sesión tiene un nombre manual o un título generado, su buffer SHALL llamarse `*claude-manager:<lugar>* <nombre>`, con el nombre de la sesión en una sola línea y recortado a un largo máximo, y SHALL renombrarse cada vez que ese nombre cambie, sin afectar al proceso de Claude Code. Sin nombre manual ni título, el buffer SHALL llamarse `*claude-manager:<lugar>*`.
+### Requirement: The buffer follows the session name
+When the session has a manual name or a generated title, its buffer SHALL be named `*claude-manager:<place>* <name>`, with the session name on a single line and truncated to a maximum length, and it SHALL be renamed every time that name changes, without affecting the Claude Code process. Without a manual name or a title, the buffer SHALL be named `*claude-manager:<place>*`.
 
-#### Scenario: El buffer sigue al título generado
-- **GIVEN** una sesión viva sin nombre manual en `/ssh:mac:/Users/hector/work/synapse-platform`
-- **WHEN** Claude Code genera el título "Lentitud del CI en synapse"
-- **THEN** su buffer se llama `*claude-manager:mac:synapse-platform* Lentitud del CI en synapse`
-- **AND** el proceso de Claude Code sigue vivo y la terminal sigue funcionando
+#### Scenario: The buffer follows the generated title
+- **GIVEN** a live session without a manual name in `/ssh:mac:/Users/hector/work/synapse-platform`
+- **WHEN** Claude Code generates the title "Lentitud del CI en synapse"
+- **THEN** its buffer is named `*claude-manager:mac:synapse-platform* Lentitud del CI en synapse`
+- **AND** the Claude Code process is still alive and the terminal keeps working
 
-#### Scenario: El buffer sigue al nombre manual
-- **GIVEN** una sesión viva en `~/work/cv-maker` con el título generado "Fix parser"
-- **WHEN** el usuario la renombra a "diseño-estados"
-- **THEN** su buffer se llama `*claude-manager:cv-maker* diseño-estados`
-- **WHEN** el usuario la renombra con un texto vacío
-- **THEN** su buffer se llama `*claude-manager:cv-maker* Fix parser`
+#### Scenario: The buffer follows the manual name
+- **GIVEN** a live session in `~/work/cv-maker` with the generated title "Fix parser"
+- **WHEN** the user renames it to "diseño-estados"
+- **THEN** its buffer is named `*claude-manager:cv-maker* diseño-estados`
+- **WHEN** the user renames it with an empty text
+- **THEN** its buffer is named `*claude-manager:cv-maker* Fix parser`
 
-#### Scenario: Dos sesiones con el mismo nombre
-- **GIVEN** una sesión viva en `~/work/cv-maker` cuyo buffer es `*claude-manager:cv-maker* Fix parser`
-- **WHEN** otra sesión en el mismo directorio recibe también el título "Fix parser"
-- **THEN** los dos buffers tienen nombres distintos que empiezan por `*claude-manager:cv-maker* Fix parser`
-- **AND** el sistema no le pide al usuario ningún nombre
+#### Scenario: Two sessions with the same name
+- **GIVEN** a live session in `~/work/cv-maker` whose buffer is `*claude-manager:cv-maker* Fix parser`
+- **WHEN** another session in the same directory also receives the title "Fix parser"
+- **THEN** the two buffers have different names that start with `*claude-manager:cv-maker* Fix parser`
+- **AND** the system does not ask the user for any name
 
-#### Scenario: Nombre largo o con saltos de línea
-- **GIVEN** una sesión viva en `~/work/cv-maker`
-- **WHEN** su nombre tiene saltos de línea o supera el largo máximo
-- **THEN** el nombre de su buffer ocupa una sola línea y no supera `*claude-manager:cv-maker* ` más el largo máximo
+#### Scenario: Long name or with newlines
+- **GIVEN** a live session in `~/work/cv-maker`
+- **WHEN** its name has newlines or exceeds the maximum length
+- **THEN** the name of its buffer takes a single line and does not exceed `*claude-manager:cv-maker* ` plus the maximum length
 
-#### Scenario: El usuario renombró el buffer a mano
-- **GIVEN** una sesión viva cuyo buffer el usuario renombró con `M-x rename-buffer`
-- **WHEN** el nombre de la sesión cambia
-- **THEN** el buffer pasa a llamarse según el nombre de la sesión, como cualquier otro
+#### Scenario: The user renamed the buffer by hand
+- **GIVEN** a live session whose buffer the user renamed with `M-x rename-buffer`
+- **WHEN** the session name changes
+- **THEN** the buffer is renamed after the session name, like any other
 
-### Requirement: Posición del cursor con solo la fila
-Cuando Claude Code mueve el cursor indicando solo la fila, la terminal de la sesión SHALL llevarlo a la primera columna de esa fila, en sesiones locales y remotas y sin importar cómo llegue dividida la salida. El sistema MUST NOT cambiar el comportamiento de las terminales eat que no son sesiones de claude-manager.
+### Requirement: Cursor position with only the row
+When Claude Code moves the cursor giving only the row, the session terminal SHALL take it to the first column of that row, in local and remote sessions and regardless of how the output arrives split. The system MUST NOT change the behavior of eat terminals that are not claude-manager sessions.
 
-#### Scenario: Programa que mueve el cursor indicando solo la fila
-- **GIVEN** una sesión viva cuya terminal tiene al menos 50 filas
-- **WHEN** Claude Code mueve el cursor a la fila 50 sin indicar la columna y escribe un texto
-- **THEN** el texto aparece en la fila 50, desde la primera columna
-- **AND** las demás filas no cambian
+#### Scenario: Program that moves the cursor giving only the row
+- **GIVEN** a live session whose terminal has at least 50 rows
+- **WHEN** Claude Code moves the cursor to row 50 without giving the column and writes a text
+- **THEN** the text appears in row 50, from the first column
+- **AND** the other rows do not change
 
-#### Scenario: Secuencia dividida entre dos lecturas
-- **GIVEN** una sesión viva
-- **WHEN** la orden de mover el cursor llega a Emacs partida en dos trozos
-- **THEN** el texto aparece en la misma posición que si hubiera llegado entera
+#### Scenario: Sequence split between two reads
+- **GIVEN** a live session
+- **WHEN** the command to move the cursor reaches Emacs split into two chunks
+- **THEN** the text appears in the same position as if it had arrived whole
 
-#### Scenario: Otras terminales del usuario
-- **GIVEN** una terminal eat abierta por el usuario fuera de claude-manager
-- **WHEN** hay sesiones de claude-manager vivas
-- **THEN** esa terminal procesa su salida igual que sin claude-manager
+#### Scenario: Other terminals of the user
+- **GIVEN** an eat terminal opened by the user outside claude-manager
+- **WHEN** there are live claude-manager sessions
+- **THEN** that terminal processes its output the same as without claude-manager
 
-### Requirement: Velocidad de la rueda
-El usuario SHALL poder elegir cuántas líneas avanza Claude Code por cada muesca de la rueda en las sesiones a pantalla completa, locales y remotas. Por defecto SHALL ser 3. El valor SHALL aplicarse al crear o retomar una sesión, sin modificar la configuración global de Claude Code. Un valor que no sea un entero positivo SHALL tratarse como no fijar ninguna velocidad.
+### Requirement: Wheel speed
+The user SHALL be able to choose how many lines Claude Code scrolls per notch of the wheel in full-screen sessions, local and remote. The default SHALL be 3. The value SHALL be applied when a session is created or resumed, without modifying the global Claude Code configuration. A value that is not a positive integer SHALL be treated as not setting any speed.
 
-#### Scenario: Valor por defecto
-- **GIVEN** un usuario que no ha configurado la velocidad de la rueda
-- **WHEN** crea una sesión y gira la rueda una muesca sobre una conversación más larga que la ventana
-- **THEN** la conversación avanza 3 líneas
+#### Scenario: Default value
+- **GIVEN** a user who has not configured the wheel speed
+- **WHEN** they create a session and turn the wheel one notch over a conversation longer than the window
+- **THEN** the conversation scrolls 3 lines
 
-#### Scenario: Valor elegido por el usuario
-- **GIVEN** la velocidad de la rueda configurada en 5
-- **WHEN** el usuario crea una sesión
-- **THEN** Claude Code recibe la velocidad 5 para esa sesión
+#### Scenario: Value chosen by the user
+- **GIVEN** the wheel speed configured to 5
+- **WHEN** the user creates a session
+- **THEN** Claude Code receives speed 5 for that session
 
-#### Scenario: Sesión remota
-- **GIVEN** la velocidad de la rueda configurada en 5
-- **WHEN** el usuario crea una sesión en `/ssh:mac:/Users/hector/proyecto`
-- **THEN** el proceso de Claude Code en `mac` recibe la velocidad 5
-- **AND** la configuración global de Claude Code en `mac` no cambia
+#### Scenario: Remote session
+- **GIVEN** the wheel speed configured to 5
+- **WHEN** the user creates a session in `/ssh:mac:/Users/hector/proyecto`
+- **THEN** the Claude Code process on `mac` receives speed 5
+- **AND** the global Claude Code configuration on `mac` does not change
 
-#### Scenario: Retomar una sesión
-- **GIVEN** una sesión MUERTA creada con la velocidad 3
-- **WHEN** el usuario cambia la velocidad a 5 y retoma la sesión
-- **THEN** Claude Code recibe la velocidad 5
+#### Scenario: Resume a session
+- **GIVEN** a MUERTA session created with speed 3
+- **WHEN** the user changes the speed to 5 and resumes the session
+- **THEN** Claude Code receives speed 5
 
-#### Scenario: Sin velocidad fijada
-- **GIVEN** la velocidad de la rueda configurada en `nil`
-- **WHEN** el usuario crea una sesión
-- **THEN** claude-manager no pasa ninguna velocidad a Claude Code
-- **AND** vale la que el usuario tenga en su configuración de Claude Code, si la tiene
+#### Scenario: No speed set
+- **GIVEN** the wheel speed configured to `nil`
+- **WHEN** the user creates a session
+- **THEN** claude-manager does not pass any speed to Claude Code
+- **AND** the one the user has in their Claude Code configuration applies, if any
 
-#### Scenario: Valor no válido
-- **GIVEN** la velocidad de la rueda configurada en `0`, `-1`, `1.5` o `"3"`
-- **WHEN** el usuario crea una sesión
-- **THEN** la sesión se lanza sin que claude-manager pase ninguna velocidad
+#### Scenario: Invalid value
+- **GIVEN** the wheel speed configured to `0`, `-1`, `1.5` or `"3"`
+- **WHEN** the user creates a session
+- **THEN** the session is launched without claude-manager passing any speed
 
-### Requirement: Salida agrupada en reposo
-Cuando el usuario no ha interactuado hace poco con la terminal de una sesión, el sistema SHALL agrupar su salida y mostrarla como mucho una vez por intervalo, se vea o no su buffer. Ninguna salida SHALL esperar más de un intervalo. El intervalo SHALL ser configurable, 0,2 s por defecto, y el usuario SHALL poder desactivar la agrupación. Un cambio de la opción SHALL valer también para las sesiones ya abiertas.
+### Requirement: Batched output when idle
+When the user has not recently interacted with a session's terminal, the system SHALL batch its output and show it at most once per interval, whether or not its buffer is visible. No output SHALL wait more than one interval. The interval SHALL be configurable, 0.2 s by default, and the user SHALL be able to disable batching. A change of the option SHALL also apply to sessions that are already open.
 
-#### Scenario: Indicador animado
-- **GIVEN** una sesión en reposo con el intervalo por defecto
-- **WHEN** Claude Code escribe un fotograma pequeño 20 veces por segundo
-- **THEN** la terminal se actualiza unas 5 veces por segundo
-- **AND** muestra siempre un fotograma con no más de 0,2 s de retraso
+#### Scenario: Animated indicator
+- **GIVEN** an idle session with the default interval
+- **WHEN** Claude Code writes a small frame 20 times per second
+- **THEN** the terminal updates about 5 times per second
+- **AND** it always shows a frame no more than 0.2 s late
 
-#### Scenario: Agrupación desactivada
-- **GIVEN** una sesión abierta y en reposo
-- **WHEN** el usuario desactiva la agrupación y Claude Code escribe
-- **THEN** la salida se muestra en cuanto Emacs la lee, sin reiniciar la sesión
+#### Scenario: Batching disabled
+- **GIVEN** an open, idle session
+- **WHEN** the user disables batching and Claude Code writes
+- **THEN** the output is shown as soon as Emacs reads it, without restarting the session
 
-### Requirement: Respuesta inmediata al interactuar
-Tras una tecla, un pegado o un clic que el usuario envía a la terminal de una sesión, el sistema SHALL mostrar la salida de esa sesión en cuanto Emacs la lee, hasta un segundo después de la última entrada. Interactuar con una sesión MUST NOT cambiar la agrupación de las demás.
+### Requirement: Immediate response when interacting
+After a key, a paste or a click that the user sends to a session's terminal, the system SHALL show that session's output as soon as Emacs reads it, until one second after the last input. Interacting with one session MUST NOT change the batching of the others.
 
-#### Scenario: Primera tecla con salida pendiente
-- **GIVEN** una sesión en reposo con salida leída que todavía no se muestra
-- **WHEN** el usuario pulsa una tecla y Claude Code responde con el eco
-- **THEN** al leer el eco se muestran la salida pendiente y el eco, en ese orden
+#### Scenario: First key with pending output
+- **GIVEN** an idle session with output that has been read but is not shown yet
+- **WHEN** the user presses a key and Claude Code responds with the echo
+- **THEN** when the echo is read, the pending output and the echo are shown, in that order
 
-#### Scenario: Pegar o hacer clic
-- **GIVEN** una sesión en reposo
-- **WHEN** el usuario pega texto o hace clic en su terminal y Claude Code responde
-- **THEN** la respuesta se muestra en cuanto Emacs la lee
+#### Scenario: Paste or click
+- **GIVEN** an idle session
+- **WHEN** the user pastes text or clicks in its terminal and Claude Code responds
+- **THEN** the response is shown as soon as Emacs reads it
 
-#### Scenario: Vuelta al reposo
-- **GIVEN** una sesión en la que el usuario acaba de escribir
-- **WHEN** pasa más de un segundo sin entrada y Claude Code sigue escribiendo
-- **THEN** la salida se vuelve a agrupar
+#### Scenario: Back to idle
+- **GIVEN** a session in which the user has just typed
+- **WHEN** more than one second passes without input and Claude Code keeps writing
+- **THEN** the output is batched again
 
-#### Scenario: Otra sesión en reposo
-- **GIVEN** dos sesiones con salida continua
-- **WHEN** el usuario escribe en una
-- **THEN** la salida de la otra sigue agrupada
+#### Scenario: Another idle session
+- **GIVEN** two sessions with continuous output
+- **WHEN** the user types in one
+- **THEN** the output of the other is still batched
 
-### Requirement: Consultas de la terminal sin espera
-Cuando Claude Code pide un dato a la terminal, como la posición del cursor o sus capacidades, el sistema SHALL contestar en cuanto Emacs lee la consulta, también en reposo y aunque la consulta llegue partida en dos lecturas.
+### Requirement: Terminal queries without waiting
+When Claude Code asks the terminal for data, such as the cursor position or its capabilities, the system SHALL answer as soon as Emacs reads the query, also when idle and even if the query arrives split over two reads.
 
-#### Scenario: Consulta en reposo
-- **GIVEN** una sesión en reposo con salida pendiente
-- **WHEN** Claude Code pide la posición del cursor
-- **THEN** recibe la respuesta sin esperar al intervalo
-- **AND** la posición tiene en cuenta la salida pendiente
+#### Scenario: Query when idle
+- **GIVEN** an idle session with pending output
+- **WHEN** Claude Code asks for the cursor position
+- **THEN** it receives the answer without waiting for the interval
+- **AND** the position takes the pending output into account
 
-#### Scenario: Consulta partida
-- **GIVEN** una sesión en reposo
-- **WHEN** una consulta llega a Emacs en dos lecturas
-- **THEN** se contesta al leer la segunda
+#### Scenario: Split query
+- **GIVEN** an idle session
+- **WHEN** a query reaches Emacs in two reads
+- **THEN** it is answered when the second one is read
 
-### Requirement: Salida íntegra al agrupar
-Agrupar la salida MUST NOT perder, duplicar ni reordenar nada de lo que Claude Code escribe, incluidos los títulos y las secuencias de escape o los caracteres partidos entre dos lecturas. Cuando el proceso termina, el buffer SHALL contener toda su salida.
+### Requirement: Output intact when batching
+Batching the output MUST NOT lose, duplicate or reorder anything Claude Code writes, including titles and escape sequences or characters split between two reads. When the process ends, the buffer SHALL contain all its output.
 
-#### Scenario: Mismo resultado con y sin agrupación
-- **GIVEN** una salida con texto, colores, movimientos de cursor y títulos, cortada en puntos cualesquiera
-- **WHEN** la misma salida llega a una sesión en reposo y a otra con la agrupación desactivada
-- **THEN** el texto, los colores y los títulos recibidos son los mismos en las dos
+#### Scenario: Same result with and without batching
+- **GIVEN** an output with text, colors, cursor movements and titles, cut at arbitrary points
+- **WHEN** the same output reaches an idle session and another one with batching disabled
+- **THEN** the text, colors and titles received are the same in both
 
-#### Scenario: El proceso termina con salida pendiente
-- **GIVEN** una sesión en reposo
-- **WHEN** Claude Code escribe un último mensaje y termina en el acto
-- **THEN** el buffer contiene ese mensaje
+#### Scenario: The process ends with pending output
+- **GIVEN** an idle session
+- **WHEN** Claude Code writes a last message and exits immediately
+- **THEN** the buffer contains that message
 
-### Requirement: Sin temporizadores tras terminar
-Cuando el proceso de una sesión termina o su buffer se mata, por cualquier vía y con o sin salida pendiente, el sistema MUST NOT dejar programado ningún trabajo de su terminal.
+### Requirement: No timers after ending
+When a session's process ends or its buffer is killed, by any route and with or without pending output, the system MUST NOT leave any work of its terminal scheduled.
 
-#### Scenario: Matar el buffer con salida pendiente
-- **GIVEN** una sesión en reposo con salida leída que todavía no se muestra
-- **WHEN** el usuario mata su buffer
-- **THEN** no queda ningún temporizador de esa terminal
+#### Scenario: Kill the buffer with pending output
+- **GIVEN** an idle session with output that has been read but is not shown yet
+- **WHEN** the user kills its buffer
+- **THEN** no timer of that terminal remains
 
-#### Scenario: Terminar la sesión sin salida pendiente
-- **GIVEN** una sesión cuya salida ya se mostró toda
-- **WHEN** el usuario la termina desde el panel, o Claude Code sale por su cuenta
-- **THEN** no queda ningún temporizador de esa terminal
+#### Scenario: End the session without pending output
+- **GIVEN** a session whose output has all been shown already
+- **WHEN** the user kills it from the panel, or Claude Code exits on its own
+- **THEN** no timer of that terminal remains
