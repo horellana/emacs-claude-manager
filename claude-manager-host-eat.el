@@ -325,8 +325,9 @@ the buffer leaves the one of pending output."
   (claude-manager-host-eat-handle-exit-code h))
 
 (defvar claude-manager-default-backend-function)
-(setq claude-manager-default-backend-function
-      #'claude-manager-host-eat-create)
+(unless (bound-and-true-p claude-manager-default-backend-function)
+  (setq claude-manager-default-backend-function
+        #'claude-manager-host-eat-create))
 
 (provide 'claude-manager-host-eat)
 ;;; claude-manager-host-eat.el ends here

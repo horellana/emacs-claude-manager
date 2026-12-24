@@ -47,7 +47,7 @@ asking; nil never stops it and refuses the resume.  Any other value asks."
 Called with no arguments, or with the keywords `:program', the command to run
 instead of claude (remote sessions run ssh), and `:label', the name of the
 terminal buffer in place of the directory name.  The default adapter sets
-it when it is loaded.")
+it when it is loaded, if it is nil.")
 
 (defvar claude-manager-core--started nil
   "Non-nil once `claude-manager-startup' has run.")
@@ -1212,7 +1212,6 @@ At most one read per session is in flight; failures leave the session as is."
     (claude-manager-core--drop-operations)
     (dolist (s (claude-manager-registry-load))
       (claude-manager-session-register s))
-    (setq claude-manager-panel-name-function #'claude-manager-naming-effective-name)
     (add-hook 'claude-manager-session-event-functions #'claude-manager-core--on-event)
     (claude-manager-events-install)))
 

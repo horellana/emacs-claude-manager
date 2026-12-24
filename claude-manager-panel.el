@@ -16,12 +16,13 @@
 (require 'tabulated-list)
 (require 'claude-manager-model)
 (require 'claude-manager-faces)
+(require 'claude-manager-naming)
 (require 'claude-manager-worktrees)
 
 (defconst claude-manager-panel-buffer-name "*claude-manager*"
   "Name of the panel buffer.")
 
-(defcustom claude-manager-panel-name-function #'claude-manager-panel-default-name
+(defcustom claude-manager-panel-name-function #'claude-manager-naming-effective-name
   "Function taking a session and returning the text of its name column."
   :type 'function
   :group 'claude-manager)
