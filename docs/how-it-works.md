@@ -46,6 +46,8 @@ server (`server.el`), which is no longer started or needed:
   and ends in `.jsonl`; otherwise the path is ignored and the rest of the event
   applies. Emacs opens a local transcript only if it is a regular file (symbolic
   links are followed), and never treats the path as a remote file name.
+- The context window size of an event is used only if it is an integer between 1
+  and 100,000,000; otherwise it is ignored and the rest of the event applies.
 - The macOS keychain password is delivered only once per nonce.
 
 Accepted risk: any process of your own user, including the agent itself (it sees

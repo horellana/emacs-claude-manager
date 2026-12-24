@@ -34,6 +34,20 @@ store labels.
 | `INICIANDO`, `RETOMANDO`, `DETENIENDO`, `CONFIRMAR`    | `STARTING`, `RESUMING`, `STOPPING`, `CONFIRM`   |
 | `Estado`, `Nombre`, `Tiempo`, `Herr.`                  | `State`, `Name`, `Time`, `Tool`                 |
 
+## Version 0.1.1
+
+`Ctx` now uses the context window that Claude Code (2.1.345 or later) reports, so
+`claude-manager-context-windows` and `claude-manager-context-window-default` only
+apply when it is not reported. Their defaults changed: the window is now
+`1000000` (it was `200000`), and the older models with `200000` are listed (see
+[Columns](usage.md#columns)). Values you set yourself are kept; if you set the
+list, it replaces the default one, so include the older models you use.
+
+Restart Emacs after upgrading and resume your sessions with `R`. Reloading the
+package is not enough: sessions already running, and new remote ones, may keep the
+old hook script, which does not send the window, and their `Ctx` uses the options
+above.
+
 ## Breaking change: own backend instead of `claude-code.el`
 
 Sessions used to run through `claude-code.el`; now the package has its own

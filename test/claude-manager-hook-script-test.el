@@ -122,6 +122,119 @@ Used as the control that a silent no-delivery case could deliver."
                     (should (equal claude-manager-hook-test-id
                                    (plist-get decoded :emacs-id)))))))))))))
 
+;;; Context window size
+
+(defun claude-manager-hook-script-test--send (socket payload)
+  "Run the script with PAYLOAD towards SOCKET; return the one new recorded line."
+  (let ((n (1+ (length claude-manager-hook-test-lines))))
+    (claude-manager-hook-test-should-be-silent
+     (claude-manager-hook-test-run-script
+      claude-manager-hook-test-id socket payload))
+    (should (= n (length (claude-manager-hook-test-wait-lines n))))
+    (car (last claude-manager-hook-test-lines))))
+
+(defun claude-manager-hook-script-test--stop-with-window (window-json)
+  "A Stop payload whose `context_window' is the JSON text WINDOW-JSON."
+  (format "{\"hook_event_name\":\"Stop\",\"session_id\":\"%s\",\"context_window\":%s}"
+          claude-manager-hook-script-test--uuid-session window-json))
+
+(defun claude-manager-hook-script-test--sends-no-size (socket window-json)
+  "Check that a Stop with WINDOW-JSON arrives at SOCKET, without a size."
+  (let* ((line (claude-manager-hook-script-test--send
+                socket
+                (claude-manager-hook-script-test--stop-with-window window-json)))
+         (ev (claude-manager-hook-script-test--event line))
+         (decoded (claude-manager-events-decode
+                   (claude-manager-hook-test-line-text line))))
+    (should (equal "Stop" (alist-get 'hook_event_name ev)))
+    (should-not (assq 'context_window_size ev))
+    (should-not (assq 'context_window ev))
+    (should decoded)
+    (should-not (plist-get (plist-get decoded :event) :context-window-size))))
+
+(defun claude-manager-hook-script-test--sends-the-fixture-size (socket)
+  "Control: the stop fixture does send its window size to SOCKET."
+  (should (eql 1000000
+               (alist-get 'context_window_size
+                          (claude-manager-hook-script-test--event
+                           (claude-manager-hook-script-test--send
+                            socket (claude-manager-test-fixture "stop")))))))
+
+(ert-deftest claude-manager-hook-script-forwards-the-window-size-flat ()
+  "C1: a captured event with a window sends its size flat and no window object."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (dolist (name '("stop" "permission-request" "pre-tool-use" "post-tool-use"
+                      "interrupt-stop" "interrupt-permission-denied"))
+        (ert-info (name)
+          (let ((ev (claude-manager-hook-script-test--event
+                     (claude-manager-hook-script-test--send
+                      socket (claude-manager-test-fixture name)))))
+            (should (eql 1000000 (alist-get 'context_window_size ev)))
+            (should-not (assq 'context_window ev))))))))
+
+(ert-deftest claude-manager-hook-script-omits-a-window-size-that-is-not-a-number ()
+  "C2: a size that is not a number is left out and the event still goes out."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (claude-manager-hook-script-test--sends-the-fixture-size socket)
+      (dolist (size '("\"1000000\"" "true" "null" "[1]" "{}"))
+        (ert-info (size)
+          (claude-manager-hook-script-test--sends-no-size
+           socket (format "{\"context_window_size\":%s}" size)))))))
+
+(ert-deftest claude-manager-hook-script-still-sends-the-event-when-the-window-is-not-an-object ()
+  "C3: a `context_window' of another type, or an empty one, does not lose the event."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (claude-manager-hook-script-test--sends-the-fixture-size socket)
+      (dolist (window '("\"x\"" "[1]" "5" "null" "false" "{}"))
+        (ert-info (window)
+          (claude-manager-hook-script-test--sends-no-size socket window))))))
+
+(ert-deftest claude-manager-hook-script-an-absurd-window-size-does-not-lose-the-event ()
+  "C4: a size too large for a float still gives a line Emacs can decode."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (claude-manager-hook-script-test--sends-the-fixture-size socket)
+      (let ((decoded (claude-manager-events-decode
+                      (claude-manager-hook-test-line-text
+                       (claude-manager-hook-script-test--send
+                        socket
+                        (claude-manager-hook-script-test--stop-with-window
+                         "{\"context_window_size\":1e400}"))))))
+        (should decoded)
+        (should (equal "Stop" (plist-get (plist-get decoded :event) :name)))
+        (should-not (plist-get (plist-get decoded :event)
+                               :context-window-size))))))
+
+(ert-deftest claude-manager-hook-script-generated-remote-command-forwards-the-window-size ()
+  "C5: the hook command generated for remote sessions sends the window size."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (let* ((programs (claude-manager-hook-test-programs))
+             (settings (claude-manager-remote--settings
+                        claude-manager-hook-test-id socket
+                        (list :jq (nth 0 programs)
+                              :timeout (nth 1 programs)
+                              :nc (nth 2 programs))))
+             (obj (json-parse-string settings :object-type 'alist))
+             (stop (aref (alist-get 'Stop (alist-get 'hooks obj)) 0))
+             (cmd (alist-get 'command (aref (alist-get 'hooks stop) 0))))
+        (claude-manager-hook-test-should-be-silent
+         (claude-manager-hook-test-run
+          "sh" (list "-c" cmd) (claude-manager-test-fixture "stop")))
+        (should (claude-manager-hook-test-wait-lines 1))
+        (should (eql 1000000
+                     (alist-get 'context_window_size
+                                (claude-manager-hook-script-test--event
+                                 (car claude-manager-hook-test-lines)))))))))
+
 ;;; T65
 
 (ert-deftest claude-manager-hook-script-forwards-tool-name-and-agent-id-and-omits-nulls ()

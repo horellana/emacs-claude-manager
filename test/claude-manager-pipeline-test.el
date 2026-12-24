@@ -241,6 +241,36 @@ session id of the payload and defaults to ID."
       (claude-manager-pipeline-test--touch "exit")
       (should (claude-manager-core-test-wait-state s 'dead 10)))))
 
+;;; Context window from the captured Stop
+
+(ert-deftest claude-manager-pipeline-shows-the-context-against-the-window-of-the-captured-stop ()
+  "C20: the captured Stop, through the real script and channel, gives 5% of 1M."
+  :tags '(:integration)
+  (let ((claude-manager-context-window-default 200000))
+    (claude-manager-core-test-with
+      (claude-manager-startup)
+      (claude-manager-panel-open)
+      (let* ((claude-manager-events-visible-function (lambda (_s) nil))
+             (s (claude-manager-core-test-create "proj"))
+             (id (claude-manager-session-id s))
+             (socket (claude-manager-channel-ensure))
+             (payload (replace-regexp-in-string
+                       "\"transcript_path\": *\"[^\"]*\""
+                       (concat "\"transcript_path\": "
+                               (json-serialize
+                                claude-manager-core-test-usage-transcript))
+                       (claude-manager-test-fixture "stop" id)
+                       t t)))
+        (should (string-search claude-manager-core-test-usage-transcript payload))
+        (should (eql 0 (plist-get (claude-manager-hook-test-run-script
+                                   id socket payload)
+                                  :code)))
+        (should (claude-manager-test-wait-until
+                 (lambda ()
+                   (claude-manager-core-test-flush 1)
+                   (equal "5%" (nth 6 (claude-manager-core-test-row id))))
+                 5))))))
+
 ;;; T34 terminal buffer name
 
 (ert-deftest claude-manager-local-session-terminal-buffer-is-named-after-its-directory-and-visit-shows-it ()

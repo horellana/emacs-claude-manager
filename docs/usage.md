@@ -112,8 +112,9 @@ The colors of the columns are explained in [Colors](#colors).
 `Ctx` is best effort: it is read from the Claude Code transcript at the end of a
 turn (`Stop`), from the last token usage of the main thread (input, cache created
 and cache read; the synthetic entries Claude writes after an API error are
-skipped). If it cannot be read, it keeps the last known value. It is not saved in
-the registry, so after restarting Emacs it shows `—` until the next end of turn.
+skipped), as a share of the model's context window. If it cannot be read, it
+keeps the last known value. It is not saved in the registry, so after restarting
+Emacs it shows `—` until the next end of turn.
 `Tool` and `Sub` are not saved either.
 
 `WT` counts the git worktrees registered under `<repo>/.claude/worktrees/` (where
@@ -142,23 +143,27 @@ where the repo is; they are optional: without them, `WT` shows `?`. It is not
 saved in the registry, so after restarting Emacs it is empty until the next
 computation.
 
-The size of the window does not appear in the transcript and changes with the
-model, so it is configured:
+The size of the window does not appear in the transcript. It comes from Claude
+Code (2.1.345 or later), which reports it in its hook events, and that value
+always wins. Only when it is not reported do these options apply:
 
 - `claude-manager-context-windows`: list of `(REGEXP . TOKENS)` pairs. Each
   expression is compared with the requested model (`requestedModel`) and, if there
-  is none, with the model; the first match wins. Defaults to
-  `(("\\[1m\\]" . 1000000))`.
+  is none, with the model; the first match wins. By default, models with `[1m]`
+  get `1000000`, and the older ones get `200000`: Claude 3, Haiku 4.5, and Opus
+  and Sonnet 4, 4.1 and 4.5.
 - `claude-manager-context-window-default`: the window if no expression matches.
-  Defaults to `200000`.
+  Defaults to `1000000`.
 
 ```elisp
-(setopt claude-manager-context-windows
-        '(("\\[1m\\]" . 1000000)))
-(setopt claude-manager-context-window-default 200000)
+;; For a Claude Code that does not report the window.
+(with-eval-after-load 'claude-manager
+  (add-to-list 'claude-manager-context-windows '("my-model" . 200000)))
+(setopt claude-manager-context-window-default 1000000)
 ```
 
-If the configured window is not the real one, the percentage is misleading.
+In that case, if the configured window is not the real one, the percentage is
+misleading.
 
 ## Colors
 

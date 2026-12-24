@@ -95,16 +95,22 @@ to `claude-manager-buffer-name-max-length'."
            (concat base " " (string-trim-right (substring name 0 (max 0 (1- max)))) "…"))
           (t (concat base " " name)))))
 
-(defcustom claude-manager-context-windows '(("\\[1m\\]" . 1000000))
+(defcustom claude-manager-context-windows
+  '(("\\[1m\\]" . 1000000)
+    ("claude-3-" . 200000)
+    ("claude-haiku-4-5" . 200000)
+    ("claude-\\(?:opus\\|sonnet\\)-4\\(?:-[015]\\)?\\(?:-[0-9]\\{8\\}\\)?\\'" . 200000))
   "Context window sizes by model, as a list of (REGEXP . TOKENS).
+Used only when Claude Code has not reported the window of the session.
 REGEXP is matched against the requested model of the transcript, or against
 the model when there is none; the first match wins."
   :type '(alist :key-type regexp :value-type integer)
   :group 'claude-manager)
 
-(defcustom claude-manager-context-window-default 200000
+(defcustom claude-manager-context-window-default 1000000
   "Context window in tokens for a model matching no entry of the list.
-The list is `claude-manager-context-windows'."
+The list is `claude-manager-context-windows'.  Like the list, it is used only
+when Claude Code has not reported the window of the session."
   :type 'integer
   :group 'claude-manager)
 
@@ -290,11 +296,13 @@ id that is not a UUID is its own chain."
                       claude-manager-context-windows))
         claude-manager-context-window-default)))
 
-(defun claude-manager-naming-context-percent (usage)
-  "Return the percentage of the context window USAGE fills, 0 to 100, or nil."
+(defun claude-manager-naming-context-percent (usage &optional window)
+  "Return the percentage of the context window USAGE fills, 0 to 100, or nil.
+WINDOW is the size in tokens reported by Claude Code; nil takes the one
+configured for the model of USAGE."
   (ignore-errors
     (let ((tokens (plist-get usage :tokens))
-          (window (claude-manager-naming-context-window usage)))
+          (window (or window (claude-manager-naming-context-window usage))))
       (and (numberp tokens) (numberp window) (> window 0)
            (max 0 (min 100 (round (* 100.0 (/ (float tokens) window)))))))))
 
