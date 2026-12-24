@@ -75,6 +75,13 @@ and bidi characters."
      (replace-regexp-in-string
       "\\`[^[:alnum:][:space:]]\\( \\|\\'\\)" "" text))))
 
+(defun claude-manager-naming-title-mark (title)
+  "Return the status TITLE, a terminal title, is marked with by Claude Code.
+`idle', `working', or nil without a known mark."
+  (when-let* ((text (claude-manager-naming--sanitize title)))
+    (cond ((string-match-p "\\`✳\\( \\|\\'\\)" text) 'idle)
+          ((string-match-p "\\`[◐◑◒◓]\\( \\|\\'\\)" text) 'working))))
+
 (defun claude-manager-naming-buffer-name (place name)
   "Return the buffer name of a session in PLACE with display name NAME.
 PLACE is the host label or directory name.  NAME is nil or empty for the

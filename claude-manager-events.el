@@ -75,22 +75,66 @@ process exit."
               (claude-manager-session-subagents session) agents)
         t))))
 
+(defun claude-manager-events--next (session event visible)
+  "Return the state of SESSION after EVENT, keeping track of who is asking.
+The session stays in `needs-permission' while anybody is; behind that, its
+state follows `claude-manager-state-next' (VISIBLE as there)."
+  (let* ((name (plist-get event :name))
+         (agent (plist-get event :agent-id))
+         (old (claude-manager-session-state session))
+         (waiting (eq old 'needs-permission))
+         (askers (and waiting
+                      (not (plist-get event :claude-id-changed))
+                      (or (claude-manager-session-askers session) '(unknown))))
+         (behind (or (and waiting (claude-manager-session-behind session)) old))
+         (next
+          (cond
+           ((eq old 'dead) (claude-manager-state-next old event))
+           ((eq name 'work-resumed)
+            (setq askers nil)
+            (claude-manager-state-next old event))
+           ((equal name "PermissionRequest")
+            (cl-pushnew (or agent 'main) askers :test #'equal)
+            'needs-permission)
+           ;; The notification does not say who asks.
+           ((and (equal name "Notification")
+                 (equal (plist-get event :notification-type) "permission_prompt"))
+            (setq askers (or askers '(unknown)))
+            'needs-permission)
+           (t
+            (pcase name
+              ((or "Interrupt" 'process-exit 'resume) (setq askers nil))
+              ((or "PreToolUse" "PostToolUse" "PostToolUseFailure")
+               (setq askers (remove 'unknown (remove (or agent 'main) askers))))
+              ((or "Stop" "StopFailure" "UserPromptSubmit")
+               (setq askers (remq 'unknown (remq 'main askers))))
+              ("SubagentStop" (setq askers (remove agent askers))))
+            (setq behind (claude-manager-state-next behind event visible))
+            (if askers 'needs-permission behind)))))
+    (setf (claude-manager-session-askers session) askers
+          (claude-manager-session-behind session) behind)
+    next))
+
 (defun claude-manager-events-apply (session event)
   "Apply EVENT (a plist, see `claude-manager-state') to SESSION.
 On a real state change, stamp it, notify subscribers and schedule a redraw.
 An EVENT with a non-nil `:claude-id-changed' notifies subscribers even
-without a state change.  A change of tool or subagents only redraws."
+without a state change, as does a Stop or StopFailure that leaves the session
+in `needs-permission'.  A change of tool or subagents only redraws."
   (let* ((old (claude-manager-session-state session))
          (visible (and (member (plist-get event :name) '("Stop" "StopFailure"))
                        (funcall claude-manager-events-visible-function session)))
-         (new (claude-manager-state-next old event visible))
+         (new (claude-manager-events--next session event visible))
          (tracked (claude-manager-events--track session event)))
     (unless (eq old new)
       (setf (claude-manager-session-state session) new
             (claude-manager-session-changed-at session) (claude-manager-now)))
     (when (member (plist-get event :name) '("Stop" "SubagentStop" "SessionEnd"))
       (claude-manager-worktrees-note-event session))
-    (when (or (not (eq old new)) (plist-get event :claude-id-changed))
+    (when (or (not (eq old new)) (plist-get event :claude-id-changed)
+              ;; The turn ended all the same: its transcript is to be read.
+              (and (eq new 'needs-permission)
+                   (member (plist-get event :name) '("Stop" "StopFailure"))))
       (run-hook-wrapped 'claude-manager-session-event-functions
                         (lambda (fn)
                           (ignore-errors (funcall fn session event))
@@ -213,7 +257,8 @@ Unknown sessions and invalid input are dropped.  Never signals; return nil."
 For `window-buffer-change-functions' and `window-selection-change-functions'."
   (ignore-errors
     (dolist (session (claude-manager-sessions))
-      (when (and (eq (claude-manager-session-state session) 'done)
+      (when (and (memq (claude-manager-session-state session)
+                       '(done needs-permission))
                  (funcall claude-manager-events-visible-function session))
         (claude-manager-events-apply session (list :name 'visit))))))
 
