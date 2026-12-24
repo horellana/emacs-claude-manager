@@ -1,116 +1,116 @@
 ## MODIFIED Requirements
 
-### Requirement: Emacs no se bloquea
-Recibir eventos de las sesiones, actualizar el panel y ejecutar las acciones del usuario sobre las sesiones (crear, retomar, terminar) MUST NOT bloquear la interacción del usuario con Emacs de forma perceptible, y el procesamiento de cada evento MUST NOT demorar a Claude Code más de 50 ms. Las esperas a procesos externos (`claude`, `ssh`) y los plazos MUST correr sin que Emacs espere activamente.
+### Requirement: Emacs does not block
+Receiving session events, updating the panel and running the user's actions on sessions (create, resume, kill) MUST NOT perceptibly block the user's interaction with Emacs, and processing each event MUST NOT delay Claude Code more than 50 ms. Waits for external processes (`claude`, `ssh`) and time limits MUST run without Emacs actively waiting.
 
-#### Scenario: Varias sesiones trabajando a la vez
-- **GIVEN** cuatro sesiones en TRABAJANDO que generan eventos continuamente
-- **WHEN** el usuario edita un archivo en otro buffer
-- **THEN** la edición responde sin pausas perceptibles
+#### Scenario: Several sessions working at once
+- **GIVEN** four sessions in TRABAJANDO that generate events continuously
+- **WHEN** the user edits a file in another buffer
+- **THEN** editing responds without perceptible pauses
 
-#### Scenario: Retomar una sesión con `claude` lento
-- **GIVEN** una sesión MUERTA local y un `claude` que tarda varios segundos en responder a la consulta de sesiones en segundo plano
-- **WHEN** el usuario la retoma desde el panel
-- **THEN** el comando vuelve al instante y el usuario puede seguir editando en otro buffer sin pausas perceptibles mientras dura la consulta
+#### Scenario: Resume a session with a slow `claude`
+- **GIVEN** a local MUERTA session and a `claude` that takes several seconds to answer the background sessions query
+- **WHEN** the user resumes it from the panel
+- **THEN** the command returns instantly and the user can keep editing in another buffer without perceptible pauses while the query lasts
 
-### Requirement: Orden por atención
-El panel SHALL ordenar las sesiones por estado en este orden: NECESITA-PERMISO, TERMINÓ, TRABAJANDO, ESPERA, MUERTA; y, dentro de un mismo estado, por el cambio de estado más antiguo primero. Una sesión cuya operación espera una confirmación del usuario SHALL ordenarse junto a las de NECESITA-PERMISO.
+### Requirement: Order by attention
+The panel SHALL sort sessions by state in this order: NECESITA-PERMISO, TERMINÓ, TRABAJANDO, ESPERA, MUERTA; and, within the same state, by the oldest state change first. A session whose operation is waiting for a confirmation from the user SHALL be sorted together with those in NECESITA-PERMISO.
 
-#### Scenario: Una sesión pide permiso
-- **GIVEN** el panel muestra sesiones en TRABAJANDO y ESPERA
-- **WHEN** una sesión pasa a NECESITA-PERMISO
-- **THEN** esa sesión aparece primera en el panel
+#### Scenario: A session asks for permission
+- **GIVEN** the panel shows sessions in TRABAJANDO and ESPERA
+- **WHEN** a session moves to NECESITA-PERMISO
+- **THEN** that session appears first in the panel
 
-#### Scenario: Empate de estado
-- **GIVEN** dos sesiones en TERMINÓ, una desde hace 10 minutos y otra desde hace 1 minuto
-- **WHEN** el usuario mira el panel
-- **THEN** la de hace 10 minutos aparece antes
+#### Scenario: State tie
+- **GIVEN** two sessions in TERMINÓ, one for 10 minutes and the other for 1 minute
+- **WHEN** the user looks at the panel
+- **THEN** the one from 10 minutes ago appears first
 
-#### Scenario: Una operación espera confirmación
-- **GIVEN** el panel muestra sesiones en TRABAJANDO y una sesión MUERTA que se está retomando
-- **WHEN** la operación de esa sesión pasa a esperar una confirmación
-- **THEN** esa sesión aparece delante de las de TRABAJANDO
+#### Scenario: An operation waits for confirmation
+- **GIVEN** the panel shows sessions in TRABAJANDO and a MUERTA session that is being resumed
+- **WHEN** the operation of that session starts waiting for a confirmation
+- **THEN** that session appears ahead of those in TRABAJANDO
 
 ## ADDED Requirements
 
-### Requirement: Operación en curso visible
-Mientras se crea, retoma o termina una sesión, su fila SHALL mostrar la operación en curso (INICIANDO, RETOMANDO, DETENIENDO o CONFIRMAR) en lugar del estado, sin cambiar el estado de la sesión. La operación MUST NOT guardarse en el registro.
+### Requirement: Visible operation in progress
+While a session is being created, resumed or killed, its row SHALL show the operation in progress (INICIANDO, RETOMANDO, DETENIENDO or CONFIRMAR) instead of the state, without changing the state of the session. The operation MUST NOT be saved in the registry.
 
-#### Scenario: Retomar muestra la operación
-- **GIVEN** una sesión MUERTA
-- **WHEN** el usuario la retoma y el sistema aún consulta si la conversación sigue activa
-- **THEN** la fila muestra RETOMANDO
-- **AND** al lanzarse Claude Code la fila pasa a ESPERA
+#### Scenario: Resuming shows the operation
+- **GIVEN** a MUERTA session
+- **WHEN** the user resumes it and the system is still querying whether the conversation is still active
+- **THEN** the row shows RETOMANDO
+- **AND** when Claude Code is launched the row moves to ESPERA
 
-#### Scenario: Emacs se cierra a mitad de una operación
-- **GIVEN** una sesión MUERTA que se está retomando
-- **WHEN** Emacs se cierra antes de lanzar Claude Code y el usuario vuelve a abrir el panel
-- **THEN** la sesión aparece MUERTA y se puede retomar
+#### Scenario: Emacs is closed in the middle of an operation
+- **GIVEN** a MUERTA session that is being resumed
+- **WHEN** Emacs is closed before launching Claude Code and the user opens the panel again
+- **THEN** the session appears MUERTA and can be resumed
 
-### Requirement: Fila provisional al crear
-Al crear una sesión, el panel SHALL mostrar al instante una fila en INICIANDO. La sesión MUST guardarse en el registro solo cuando Claude Code se lanza. Si la creación falla o se cancela, la fila SHALL desaparecer.
+### Requirement: Provisional row when creating
+When a session is created, the panel SHALL instantly show a row in INICIANDO. The session MUST be saved in the registry only when Claude Code is launched. If the creation fails or is cancelled, the row SHALL disappear.
 
-#### Scenario: Creación correcta
-- **WHEN** el usuario crea una sesión en un directorio válido
-- **THEN** aparece una fila en INICIANDO al instante
-- **AND** al lanzarse Claude Code la fila pasa a ESPERA y la sesión queda en el registro
+#### Scenario: Successful creation
+- **WHEN** the user creates a session in a valid directory
+- **THEN** a row in INICIANDO appears instantly
+- **AND** when Claude Code is launched the row moves to ESPERA and the session is in the registry
 
-#### Scenario: La creación falla
-- **GIVEN** una creación en curso
-- **WHEN** la creación falla
-- **THEN** se muestra el error, la fila desaparece y el registro no contiene la sesión
+#### Scenario: The creation fails
+- **GIVEN** a creation in progress
+- **WHEN** the creation fails
+- **THEN** the error is shown, the row disappears and the registry does not contain the session
 
-### Requirement: Confirmación pausada
-Cuando una operación necesita una decisión del usuario que solo se conoce a mitad de camino, la operación SHALL pausarse en CONFIRMAR y avisar en el área de eco, sin abrir el minibuffer por sí sola. Retomar sobre esa fila SHALL hacer la pregunta en el minibuffer; terminar sobre ella SHALL cancelarla. Una pausa sin respuesta SHALL caducar y cancelar la operación.
+### Requirement: Paused confirmation
+When an operation needs a decision from the user that is only known midway, the operation SHALL pause in CONFIRMAR and give notice in the echo area, without opening the minibuffer on its own. Resuming on that row SHALL ask the question in the minibuffer; killing on it SHALL cancel the operation. A pause without an answer SHALL expire and cancel the operation.
 
-#### Scenario: La conversación sigue en segundo plano
-- **GIVEN** una sesión MUERTA cuya conversación sigue en segundo plano y la opción de detenerla al retomar en su valor por defecto
-- **WHEN** el usuario la retoma
-- **THEN** la fila pasa a CONFIRMAR y un mensaje en el área de eco dice qué se pide y con qué tecla se responde
-- **AND** el minibuffer no se abre hasta que el usuario pulsa la tecla de retomar sobre la fila
+#### Scenario: The conversation is still in the background
+- **GIVEN** a MUERTA session whose conversation is still in the background and the option to stop it when resuming at its default value
+- **WHEN** the user resumes it
+- **THEN** the row moves to CONFIRMAR and a message in the echo area says what is being asked and which key answers it
+- **AND** the minibuffer does not open until the user presses the resume key on the row
 
-#### Scenario: El usuario confirma
-- **GIVEN** una fila en CONFIRMAR
-- **WHEN** el usuario pulsa la tecla de retomar sobre ella y responde que sí
-- **THEN** la operación continúa desde donde se pausó
+#### Scenario: The user confirms
+- **GIVEN** a row in CONFIRMAR
+- **WHEN** the user presses the resume key on it and answers yes
+- **THEN** the operation continues from where it paused
 
-#### Scenario: El usuario rechaza
-- **GIVEN** una fila en CONFIRMAR
-- **WHEN** el usuario pulsa la tecla de retomar sobre ella y responde que no
-- **THEN** la operación termina con el mismo mensaje de rechazo que antes y la sesión sigue MUERTA
+#### Scenario: The user declines
+- **GIVEN** a row in CONFIRMAR
+- **WHEN** the user presses the resume key on it and answers no
+- **THEN** the operation ends with the same rejection message as before and the session is still MUERTA
 
-#### Scenario: La pausa caduca
-- **GIVEN** una fila en CONFIRMAR
-- **WHEN** pasa el tiempo de caducidad sin respuesta
-- **THEN** la operación se cancela, la fila vuelve a su estado y no se lanza nada
+#### Scenario: The pause expires
+- **GIVEN** a row in CONFIRMAR
+- **WHEN** the expiry time passes without an answer
+- **THEN** the operation is cancelled, the row goes back to its state and nothing is launched
 
-#### Scenario: La opción decide sin preguntar
-- **GIVEN** la opción de detener la conversación activa al retomar fijada en detener siempre o en no detener nunca
-- **WHEN** el usuario retoma una sesión cuya conversación sigue activa
-- **THEN** la operación no se pausa y sigue el valor de la opción
+#### Scenario: The option decides without asking
+- **GIVEN** the option to stop the active conversation when resuming set to always stop or never stop
+- **WHEN** the user resumes a session whose conversation is still active
+- **THEN** the operation does not pause and follows the value of the option
 
-### Requirement: Una operación por sesión
-El sistema MUST NOT ejecutar dos operaciones a la vez sobre la misma sesión. Una nueva petición sobre una sesión con una operación en curso SHALL rechazarse con un mensaje, salvo la de terminar, que SHALL cancelar la operación y detener sus procesos.
+### Requirement: One operation per session
+The system MUST NOT run two operations at once on the same session. A new request on a session with an operation in progress SHALL be rejected with a message, except the kill one, which SHALL cancel the operation and stop its processes.
 
-#### Scenario: Retomar dos veces
-- **GIVEN** una sesión que se está retomando
-- **WHEN** el usuario pide retomarla otra vez
-- **THEN** se muestra un mensaje que dice que la operación sigue en curso y no se lanza un segundo proceso
+#### Scenario: Resume twice
+- **GIVEN** a session that is being resumed
+- **WHEN** the user asks to resume it again
+- **THEN** a message is shown saying that the operation is still in progress and no second process is launched
 
-#### Scenario: Cancelar una operación en curso
-- **GIVEN** una sesión que se está retomando
-- **WHEN** el usuario pide terminarla
-- **THEN** la operación se cancela, sus procesos auxiliares terminan, no se lanza Claude Code y la sesión sigue MUERTA
+#### Scenario: Cancel an operation in progress
+- **GIVEN** a session that is being resumed
+- **WHEN** the user asks to kill it
+- **THEN** the operation is cancelled, its helper processes end, Claude Code is not launched and the session is still MUERTA
 
-### Requirement: Errores de operaciones asíncronas
-Un error que ocurra después de que el comando volvió SHALL mostrarse en el área de eco con el mismo texto que tenía cuando el error se señalaba de forma síncrona, y la fila SHALL mostrarlo en su tooltip hasta la siguiente acción sobre ella. Los errores detectables antes de empezar la operación SHALL seguir señalándose al instante.
+### Requirement: Errors of asynchronous operations
+An error that occurs after the command returned SHALL be shown in the echo area with the same text it had when the error was signaled synchronously, and the row SHALL show it in its tooltip until the next action on it. Errors detectable before the operation starts SHALL still be signaled instantly.
 
-#### Scenario: El host no responde al retomar
-- **GIVEN** una sesión remota MUERTA cuyo host no responde
-- **WHEN** el usuario la retoma y se agota el tiempo del preflight
-- **THEN** el área de eco muestra el mensaje de host que no respondió y la sesión sigue MUERTA
-- **AND** el tooltip de la fila muestra ese mensaje
+#### Scenario: The host does not respond when resuming
+- **GIVEN** a MUERTA remote session whose host does not respond
+- **WHEN** the user resumes it and the preflight time runs out
+- **THEN** the echo area shows the message of a host that did not respond and the session is still MUERTA
+- **AND** the row's tooltip shows that message
 
-#### Scenario: Error inmediato
-- **WHEN** el usuario pide retomar una sesión que no está MUERTA
-- **THEN** el error se señala al instante y no empieza ninguna operación
+#### Scenario: Immediate error
+- **WHEN** the user asks to resume a session that is not MUERTA
+- **THEN** the error is signaled instantly and no operation starts

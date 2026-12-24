@@ -2,30 +2,30 @@
 
 ## Why
 
-Mientras Claude Code trabaja, su indicador animado escribe poco pero unas 20 veces por segundo. Cada escritura hace que eat procese la terminal y que Emacs vuelva a dibujar la ventana. En un banco aislado, una sola sesión visible así gasta un 40 % de un núcleo, y una oculta con 5000 líneas de historial, un 24 %. Nadie necesita ver esa animación a 20 fotogramas por segundo.
+While Claude Code works, its animated indicator writes little but about 20 times per second. Each write makes eat process the terminal and Emacs draw the window again. In an isolated benchmark, a single visible session like that uses 40 % of one core, and a hidden one with 5000 lines of history, 24 %. Nobody needs to see that animation at 20 frames per second.
 
 ## What Changes
 
-- Cuando el usuario no está interactuando con la terminal de una sesión, su salida se agrupa y se muestra unas 5 veces por segundo.
-- Al teclear, pegar o hacer clic en ella, la terminal vuelve a mostrar cada salida en el acto, hasta un segundo después de la última entrada.
-- Las consultas que Claude Code hace a la terminal se contestan sin esperar.
-- Opción nueva `claude-manager-idle-output-interval` (0,2 s por defecto). Con `nil` se muestra siempre todo en el acto, como hasta ahora.
-- Al terminar una sesión o matar su buffer no queda vivo ningún temporizador de su terminal. Hoy queda uno de eat hasta una hora.
+- When the user is not interacting with a session's terminal, its output is batched and shown about 5 times per second.
+- On typing, pasting or clicking in it, the terminal shows each output at once again, until one second after the last input.
+- The queries that Claude Code makes to the terminal are answered without waiting.
+- New option `claude-manager-idle-output-interval` (0.2 s by default). With `nil` everything is always shown at once, as until now.
+- When a session ends or its buffer is killed, no timer of its terminal stays alive. Today one of eat's stays for up to an hour.
 
 ## Capabilities
 
 ### New Capabilities
 
-Ninguna.
+None.
 
 ### Modified Capabilities
 
-- `session-terminal`: el requisito "Sin trabajo de dibujo sobrante" deja de exigir que cada salida se muestre al leerla cuando la terminal está en reposo. Se añaden requisitos sobre la respuesta inmediata al interactuar, las consultas, la integridad de la salida y el fin de la sesión.
+- `session-terminal`: the requirement "No leftover drawing work" no longer requires each output to be shown on read when the terminal is idle. Requirements are added about the immediate response when interacting, queries, the integrity of the output and the end of the session.
 
 ## Impact
 
-- `claude-manager-host-eat.el`: latencias de eat según la actividad, y limpieza de temporizadores.
-- `test/claude-manager-host-eat-test.el`: cambian los tests que exigen el dibujo inmediato en reposo.
-- `README.md`: la opción nueva.
-- Mientras el usuario no escribe, el texto de Claude avanza a saltos de 0,2 s.
-- El título de la sesión puede llegar hasta 0,2 s más tarde. El estado llega por los hooks y no cambia.
+- `claude-manager-host-eat.el`: eat latencies according to activity, and timer cleanup.
+- `test/claude-manager-host-eat-test.el`: the tests that require immediate drawing when idle change.
+- `README.md`: the new option.
+- While the user is not typing, Claude's text advances in 0.2 s jumps.
+- The session title may arrive up to 0.2 s later. The state arrives through the hooks and does not change.

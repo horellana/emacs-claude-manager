@@ -1,46 +1,46 @@
 # Tasks
 
-## 1. Faces y opciones (D1, D5)
+## 1. Faces and options (D1, D5)
 
-- [x] 1.1 Definir el grupo `claude-manager-faces` y los faces de la tabla de D1, cada uno con `:inherit` de un face estándar y sin `:foreground` ni `:background`. Verificar con un test ERT que recorre todos los faces del grupo (`custom-group-members`): cada uno tiene herencia y ninguno fija colores en su spec por defecto.
-- [x] 1.2 Definir `claude-manager-panel-context-thresholds` `(70 . 90)` y `claude-manager-panel-attention-delay` 300, con `:type` que valida. Verificar con un test que los valores por defecto son esos y que `customize-group` muestra ambos en el grupo `claude-manager`.
-- [x] 1.3 Documentar en el README la sección "Colores": cómo personalizar con `M-x customize-group RET claude-manager-faces`, la lista de faces y los dos umbrales. Verificar que los nombres del README coinciden con los `defface` y `defcustom`.
+- [x] 1.1 Define the group `claude-manager-faces` and the faces of the D1 table, each with `:inherit` of a standard face and without `:foreground` or `:background`. Verify with an ERT test that goes over all the faces of the group (`custom-group-members`): each one has inheritance and none sets colors in its default spec.
+- [x] 1.2 Define `claude-manager-panel-context-thresholds` `(70 . 90)` and `claude-manager-panel-attention-delay` 300, with a `:type` that validates. Verify with a test that the default values are those and that `customize-group` shows both in the `claude-manager` group.
+- [x] 1.3 Document in the README the section "Colors": how to customize with `M-x customize-group RET claude-manager-faces`, the list of faces and the two thresholds. Verify that the README names match the `defface` and `defcustom`.
 
-## 2. Reglas de face por celda (D3)
+## 2. Face rules per cell (D3)
 
-- [x] 2.1 Implementar la función pura que devuelve el face de cada columna para una sesión y una hora. Verificar con tests unitarios por escenario de la spec:
-  - cada estado usa su face (PERMISO, TERMINÓ, TRABAJANDO, ESPERA, MUERTA, MUERTA (conexión));
-  - el nombre va con `name-attention` solo en PERMISO y TERMINÓ;
-  - una fila MUERTA lleva `dead-row` en todas las celdas, salvo el estado de una MUERTA (conexión);
-  - Herr. usa `tool`, o `tool-permission` en PERMISO;
-  - Host `local`, remoto y `?`;
-  - `—`, `…` y celdas vacías usan `empty`.
-- [x] 2.2 Implementar los umbrales de Ctx y la espera prolongada de Tiempo. Verificar con tests en los bordes, usando el reloj inyectable:
-  - Ctx 69/70/89/90 con los umbrales por defecto, y 60 con umbrales `(50 . 80)`;
-  - Tiempo en PERMISO a los 299/300 s, en TERMINÓ a los 300 s y en TRABAJANDO a los 1200 s;
-  - un cambio del `defcustom` se aplica en el siguiente cálculo sin recargar.
+- [x] 2.1 Implement the pure function that returns the face of each column for a session and a time. Verify with unit tests per scenario of the spec:
+  - each state uses its face (PERMISO, TERMINÓ, TRABAJANDO, ESPERA, MUERTA, MUERTA (conexión) (dead: connection));
+  - the name has `name-attention` only in PERMISO and TERMINÓ;
+  - a MUERTA row carries `dead-row` on all the cells, except the state of a MUERTA (conexión);
+  - Herr. uses `tool`, or `tool-permission` in PERMISO;
+  - Host `local`, remote and `?`;
+  - `—`, `…` and empty cells use `empty`.
+- [x] 2.2 Implement the Ctx thresholds and the long wait of Tiempo. Verify with tests at the edges, using the injectable clock:
+  - Ctx 69/70/89/90 with the default thresholds, and 60 with thresholds `(50 . 80)`;
+  - Tiempo in PERMISO at 299/300 s, in TERMINÓ at 300 s and in TRABAJANDO at 1200 s;
+  - a change of the `defcustom` applies at the next computation without reloading.
 
 ## 3. Panel (D2, D4, D6)
 
-- [x] 3.1 Aplicar los faces en `claude-manager-panel--entries` con `propertize` y la propiedad `face`. Verificar con tests que, para un registro con sesiones en cada estado, `get-text-property 0 'face` de cada celda coincide con la regla.
-- [x] 3.2 Aplicar los faces por partes en la celda WT: valor, `*` en `worktree-inside`, `?` en `unknown` y `…` en `empty`. Verificar con tests sobre `2 625M`, `2 625M*`, `2 625M?`, `2 625M*?`, `?`, `…` y vacío, mirando el face en la posición de cada marca.
-- [x] 3.3 Agregar los `help-echo` de Estado, Ctx y WT. Verificar con tests:
-  - el texto de Ctx menciona el porcentaje de contexto usado;
-  - el de WT con `?` dice que el último cálculo falló;
-  - el de WT con `*` dice que la sesión está dentro de un worktree.
-- [x] 3.4 Verificar que el texto no cambia: un test compara con `substring-no-properties` las filas de un registro de prueba contra el texto esperado antes del cambio. Además, la suite existente del panel y de los worktrees debe pasar sin modificar ningún test.
-- [x] 3.5 Verificar en el buffer real que los faces sobreviven a la impresión: un test abre el panel, imprime con `tabulated-list-print`, incluida una celda truncada por ancho, y lee el face en el buffer.
+- [x] 3.1 Apply the faces in `claude-manager-panel--entries` with `propertize` and the `face` property. Verify with tests that, for a registry with sessions in each state, `get-text-property 0 'face` of each cell matches the rule.
+- [x] 3.2 Apply the faces by parts in the WT cell: value, `*` in `worktree-inside`, `?` in `unknown` and `…` in `empty`. Verify with tests on `2 625M`, `2 625M*`, `2 625M?`, `2 625M*?`, `?`, `…` and empty, looking at the face at the position of each mark.
+- [x] 3.3 Add the `help-echo` of Estado, Ctx and WT. Verify with tests:
+  - the Ctx text mentions the percentage of context used;
+  - the WT one with `?` says that the last computation failed;
+  - the WT one with `*` says that the session is inside a worktree.
+- [x] 3.4 Verify that the text does not change: a test compares with `substring-no-properties` the rows of a test registry against the text expected before the change. Also, the existing suite of the panel and the worktrees must pass without modifying any test.
+- [x] 3.5 Verify in the real buffer that the faces survive printing: a test opens the panel, prints with `tabulated-list-print`, including a cell truncated by width, and reads the face in the buffer.
 
-## 4. Capturas y verificación integrada (D7)
+## 4. Screenshots and integrated verification (D7)
 
-- [x] 4.1 Hacer que `docs/screenshots/render.el` cargue `modus-vivendi` y regenerar `docs/screenshots/panel.png` y `dispatch.png` bajo Xvfb. Verificar a ojo que PERMISO se ve en rojo y negrita, TERMINÓ en verde, la fila MUERTA atenuada y Ctx alto en advertencia.
-- [x] 4.2 Ejecutar `make clean`, `make compile`, `make lint` y `make test` sin warnings ni fallos inesperados, y `check-skips` con `.github/ci-allowed-skips`.
-- [x] 4.3 Prueba manual: abrir el panel con sesiones reales y verificar que
-  - los colores siguen al tema al cambiar entre `modus-operandi` y `modus-vivendi`;
-  - `customize-face` sobre el face de PERMISO se ve en el siguiente refresco;
-  - el panel se lee en `emacs -nw`.
+- [x] 4.1 Make `docs/screenshots/render.el` load `modus-vivendi` and regenerate `docs/screenshots/panel.png` and `dispatch.png` under Xvfb. Verify by eye that PERMISO is seen in red and bold, TERMINÓ in green, the MUERTA row dimmed and high Ctx as a warning.
+- [x] 4.2 Run `make clean`, `make compile`, `make lint` and `make test` without warnings or unexpected failures, and `check-skips` with `.github/ci-allowed-skips`.
+- [x] 4.3 Manual test: open the panel with real sessions and verify that
+  - the colors follow the theme when switching between `modus-operandi` and `modus-vivendi`;
+  - `customize-face` on the PERMISO face is seen at the next refresh;
+  - the panel is readable in `emacs -nw`.
 
 ## Workflow follow-up
 
-- Abrir el PR hacia `dev` con las capturas nuevas y, tras el merge, el PR de `dev` a `main`.
-- Archivar el change cuando el review y la prueba manual estén hechos.
+- Open the PR to `dev` with the new screenshots and, after the merge, the PR from `dev` to `main`.
+- Archive the change when the review and the manual test are done.

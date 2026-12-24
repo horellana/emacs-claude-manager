@@ -10,7 +10,7 @@ Emacs package that lists and manages Claude Code sessions launched from Emacs (i
 ## Planning
 
 - Work is planned with OpenSpec (`openspec/`). Before implementing, check the active change in `openspec/changes/`.
-- Everything in the repository is written in English: OpenSpec artifacts, documentation, code comments, commits, and PR titles and descriptions. Parts still in Spanish are being translated; do not add new Spanish text.
+- Everything in the repository is written in English: OpenSpec artifacts, documentation, code comments, commits, and PR titles and descriptions. Do not add new Spanish text; the archived changes keep the old Spanish UI labels as quotes.
 
 ## Project constraints
 

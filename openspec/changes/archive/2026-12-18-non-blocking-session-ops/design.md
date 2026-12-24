@@ -2,156 +2,156 @@
 
 ## Context
 
-Ver proposal.md (Why). Estado actual en `dev` (5ef2076):
+See proposal.md (Why). Current state on `dev` (5ef2076):
 
-- Toda llamada síncrona a ssh pasa por `claude-manager-remote--run`, que envuelve `--run-async` con un bucle de `accept-process-output`. Tiene cuatro llamadores: `--preflight` (tope 10 s), `--verify-password` (10 s), `core--end-orphan` (15 s) y `core--stop-remote-background` (15 s).
-- `core--await-remote-end` repite el preflight con `sleep-for 1` durante el periodo de gracia del kill (12 s).
-- `core--run-claude` ejecuta `claude agents --json` y `claude stop` con `accept-process-output` (tope 5 s). `--stop-local-background` hace polling con `sleep-for 0.5` hasta 10 s.
-- `password-read` (`core--keychain-password`) y `y-or-n-p` (`core--confirm-stop`) se llaman a mitad de la cadena, después del preflight.
-- Peor caso estimado sumando los topes del código, sin medir: ~60-70 s congelado al retomar en remoto y ~20 s al retomar en local, sin contar el tiempo de las preguntas. La tarea 1 lo mide de verdad.
-- Ya son asíncronos y no se tocan: la lectura remota del título, los worktrees, la lectura del directorio (`non-essential`) y el registro (E/S local pequeña).
+- Every synchronous ssh call goes through `claude-manager-remote--run`, which wraps `--run-async` with an `accept-process-output` loop. It has four callers: `--preflight` (10 s cap), `--verify-password` (10 s), `core--end-orphan` (15 s) and `core--stop-remote-background` (15 s).
+- `core--await-remote-end` repeats the preflight with `sleep-for 1` during the grace period of the kill (12 s).
+- `core--run-claude` runs `claude agents --json` and `claude stop` with `accept-process-output` (5 s cap). `--stop-local-background` polls with `sleep-for 0.5` for up to 10 s.
+- `password-read` (`core--keychain-password`) and `y-or-n-p` (`core--confirm-stop`) are called in the middle of the chain, after the preflight.
+- Worst case estimated by adding up the caps in the code, without measuring: ~60-70 s frozen when resuming remotely and ~20 s when resuming locally, not counting the time of the questions. Task 1 measures it for real.
+- Already asynchronous and not touched: the remote reading of the title, the worktrees, the directory reading (`non-essential`) and the registry (small local I/O).
 
-Dependencia: `speed-up-ci-tests` se fusiona antes y aporta un planificador inyectable (`claude-manager-run-at-time-function` con el envoltorio `claude-manager-run-at` y su cancelación), una cola de timers falsa que avanza con `claude-manager-test-with-clock`, y los tiempos de `core` y `remote` como `defvar`. Ese change deja `killed-at` con `float-time` y los dos bucles con `sleep-for` tal cual, para que este change los reescriba.
+Dependency: `speed-up-ci-tests` is merged first and provides an injectable scheduler (`claude-manager-run-at-time-function` with the `claude-manager-run-at` wrapper and its cancellation), a fake timer queue that advances with `claude-manager-test-with-clock`, and the timings of `core` and `remote` as `defvar`. That change leaves `killed-at` with `float-time` and the two `sleep-for` loops as they are, so that this change rewrites them.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Ningún comando de sesión espera a un proceso externo ni duerme en el hilo de Emacs.
-- Toda espera tiene un plazo explícito y es cancelable, y al cancelarse no deja procesos locales vivos.
-- Los tests de las operaciones corren sin esperas reales.
+- No session command waits for an external process or sleeps in the Emacs thread.
+- Every wait has an explicit deadline and is cancellable, and when cancelled it leaves no live local processes.
+- The tests of the operations run without real waits.
 
 **Non-Goals:**
-- Cambiar los topes de tiempo, los scripts remotos o el formato del registro.
-- Hacer asíncrona la E/S local del registro o del transcript local, salvo que la medición de la tarea 1 lo justifique (más de 50 ms).
-- Mostrar progreso fino (porcentajes): basta con la operación en curso en la fila.
+- Changing the time caps, the remote scripts or the registry format.
+- Making the local I/O of the registry or of the local transcript asynchronous, unless the measurement of task 1 justifies it (more than 50 ms).
+- Showing fine-grained progress (percentages): the operation in progress in the row is enough.
 
 ## Decisions
 
-### D1. Callbacks más un registro de operación por sesión
+### D1. Callbacks plus an operation record per session
 
-Cada operación es una cadena de pasos con callbacks, como el `--run-async` actual. Su estado vive en un registro de operación por sesión: tipo (`create`, `resume`, `kill`), paso visible (INICIANDO, RETOMANDO, DETENIENDO, CONFIRMAR), proceso y timer vivos, continuación pendiente si está pausada, y CALLBACK del llamador. Cada paso comprueba que la operación sigue siendo la actual antes de actuar, así que un callback tardío de una operación cancelada no hace nada.
+Each operation is a chain of steps with callbacks, like the current `--run-async`. Its state lives in an operation record per session: kind (`create`, `resume`, `kill`), visible step (INICIANDO, RETOMANDO, DETENIENDO, CONFIRMAR), live process and timer, pending continuation if it is paused, and the caller's CALLBACK. Each step checks that the operation is still the current one before acting, so a late callback from a cancelled operation does nothing.
 
-Alternativas descartadas:
-- **Threads de Emacs:** son cooperativos, un `user-error` en un thread no llega al usuario y `read-passwd` fuera del hilo principal es frágil.
-- **Una librería de promesas o `aio`:** añade una dependencia para cuatro cadenas cortas.
-- **Una abstracción general de tareas encadenables:** no hay una segunda implementación que la justifique; el registro de operación cubre lo necesario.
+Alternatives rejected:
+- **Emacs threads:** they are cooperative, a `user-error` in a thread does not reach the user, and `read-passwd` outside the main thread is fragile.
+- **A promise library or `aio`:** adds a dependency for four short chains.
+- **A general abstraction of chainable tasks:** there is no second implementation that justifies it; the operation record covers what is needed.
 
-### D2. La operación es transitoria y no es un estado
+### D2. The operation is transient and is not a state
 
-El paso visible se guarda fuera de `claude-manager-session-state`, en una tabla de operaciones por id de sesión, y nunca se escribe en el registro. La máquina de estados (`claude-manager-state.el`) no cambia. El panel muestra el paso de la operación en lugar del estado cuando hay una. Si Emacs se cierra a mitad de camino, la sesión sigue MUERTA en el registro y se puede retomar.
+The visible step is stored outside `claude-manager-session-state`, in a table of operations by session id, and is never written to the registry. The state machine (`claude-manager-state.el`) does not change. The panel shows the step of the operation instead of the state when there is one. If Emacs is closed midway, the session is still MUERTA (dead) in the registry and can be resumed.
 
-Al crear, la sesión se registra en memoria al instante con su operación para que el panel la muestre, pero el guardado en el registro se hace solo al lanzar Claude Code. Si la creación falla, se quita de memoria. El escenario existente "Contraseña incorrecta: no aparece ninguna fila nueva" de `remote-sessions` se interpreta como "no queda ninguna fila nueva": la fila provisional existe mientras dura la operación y desaparece con el error.
+When creating, the session is registered in memory instantly with its operation so that the panel shows it, but it is saved to the registry only when Claude Code is launched. If the creation fails, it is removed from memory. The existing scenario "Wrong password: no new row appears" of `remote-sessions` is interpreted as "no new row remains": the provisional row exists while the operation lasts and disappears with the error.
 
-### D3. Las decisiones a mitad de camino pausan la operación
+### D3. Decisions midway pause the operation
 
-Cuando el preflight o `claude agents` revelan una sesión en segundo plano, un huérfano o el llavero bloqueado sin contraseña recordada, la operación guarda su continuación, pasa a CONFIRMAR y avisa con `message` (qué se pide y "pulsa R para responder, k para cancelar"). `R` sobre esa fila hace la pregunta (`y-or-n-p` o `password-read`) desde el comando, es decir, por una acción del usuario, y reanuda la continuación. `k` cancela con el mismo mensaje de rechazo de hoy (D11). Una pausa caduca a los `claude-manager-core--confirm-timeout` segundos y entonces se cancela.
+When the preflight or `claude agents` reveal a background session, an orphan or a locked keychain with no remembered password, the operation saves its continuation, moves to CONFIRMAR and gives notice with `message` (what is being asked and "pulsa R para responder, k para cancelar" (press R to answer, k to cancel)). `R` on that row asks the question (`y-or-n-p` or `password-read`) from the command, that is, by an action of the user, and resumes the continuation. `k` cancels with the same rejection message as today (D11). A pause expires after `claude-manager-core--confirm-timeout` seconds and is then cancelled.
 
-Con `claude-manager-resume-stop-running` en `t` o `nil` no hay pausa: se decide sin preguntar, como hoy. Si hay segundo plano y huérfano a la vez, son dos pausas sucesivas, en el mismo orden que hoy (primero el segundo plano).
+With `claude-manager-resume-stop-running` set to `t` or `nil` there is no pause: it decides without asking, as today. If there is a background session and an orphan at the same time, there are two successive pauses, in the same order as today (the background one first).
 
-Al confirmar no se repite el preflight: el script de parada y el de `end-orphan` comprueban el estado por sí mismos.
+On confirmation the preflight is not repeated: the stop script and the `end-orphan` one check the state on their own.
 
-Alternativas descartadas:
-- **Preguntar en el minibuffer cuando llega el resultado:** quita el foco mientras el usuario escribe en otro buffer.
-- **Mezcla según la latencia:** dos caminos de UI para lo mismo y más casos de test.
+Alternatives rejected:
+- **Asking in the minibuffer when the result arrives:** takes the focus away while the user is typing in another buffer.
+- **Mixing according to latency:** two UI paths for the same thing and more test cases.
 
-### D4. Una operación por sesión y cancelación con `k`
+### D4. One operation per session and cancellation with `k`
 
-Antes de empezar, una operación comprueba la tabla. Si ya hay una para esa sesión, la nueva petición se rechaza con `message`. La excepción es `R` sobre una fila en CONFIRMAR, que responde a la pausa. `k` sobre una fila con operación la cancela: cancela su timer, mata el grupo de procesos del ssh o `claude` en curso con `claude-manager-remote--kill-group` y llama al CALLBACK con `cancelled`. `C-g` deja de servir porque ya no hay espera en el hilo de Emacs.
+Before starting, an operation checks the table. If there is already one for that session, the new request is rejected with `message`. The exception is `R` on a row in CONFIRMAR, which answers the pause. `k` on a row with an operation cancels it: it cancels its timer, kills the process group of the ssh or `claude` in progress with `claude-manager-remote--kill-group` and calls the CALLBACK with `cancelled`. `C-g` stops being of use because there is no longer any wait in the Emacs thread.
 
-### D5. API pública
+### D5. Public API
 
 ```elisp
-(claude-manager-create DIR &optional CALLBACK)  ; => la sesión provisional
-(claude-manager-resume ID &optional CALLBACK)   ; => la sesión
+(claude-manager-create DIR &optional CALLBACK)  ; => the provisional session
+(claude-manager-resume ID &optional CALLBACK)   ; => the session
 (claude-manager-kill   ID &optional CALLBACK)
 ;; CALLBACK: (lambda (status session err))
-;; status: ok | error | cancelled | declined; err: texto del error o nil
+;; status: ok | error | cancelled | declined; err: text of the error or nil
 ```
 
-Las funciones vuelven al instante. Los errores detectables antes de empezar (sesión desconocida, no está MUERTA, sin conversación, directorio local inexistente, ruta remota inválida, operación ya en curso) siguen siendo `user-error` síncronos. Así se conservan los tests que los esperan.
+The functions return instantly. Errors detectable before starting (unknown session, not MUERTA, no conversation, nonexistent local directory, invalid remote path, operation already in progress) are still a synchronous `user-error`. This keeps the tests that expect them.
 
-`claude-manager-kill` sobre una sesión viva sin operación sigue siendo inmediato (el kill de la terminal no espera) y llama al CALLBACK al instante. Su papel nuevo es cancelar una operación en curso.
+`claude-manager-kill` on a live session without an operation is still immediate (killing the terminal does not wait) and calls the CALLBACK instantly. Its new role is cancelling an operation in progress.
 
-Esto rompe la API: quien usaba el valor de retorno como sesión ya lanzada debe pasar un CALLBACK. Los únicos consumidores son los tests del paquete.
+This breaks the API: whoever used the return value as an already launched session must pass a CALLBACK. The only consumers are the package's tests.
 
-### D6. Errores tardíos
+### D6. Late errors
 
-Un error que hoy es `user-error` a mitad de camino se convierte en `(error TEXTO)` de la operación. Se muestra con `(message "%s" TEXTO)`, va al CALLBACK y se guarda en el tooltip de la fila hasta la siguiente operación sobre ella. Los textos no cambian: son contrato de tests y docs.
+An error that today is a `user-error` midway becomes an `(error TEXT)` of the operation. It is shown with `(message "%s" TEXT)`, goes to the CALLBACK and is kept in the row's tooltip until the next operation on it. The texts do not change: they are a contract of tests and docs.
 
-### D7. Esperas con timers en vez de `sleep-for`
+### D7. Waits with timers instead of `sleep-for`
 
-- `await-remote-end`: un timer re-arma el preflight asíncrono cada 1 s mientras siga el huérfano y no se acabe la gracia. En el mismo cambio, `killed-at` pasa de `float-time` a `claude-manager-now`, para que la gracia y el plazo usen el reloj inyectado.
-- `--stop-local-background`: `claude stop` asíncrono y después `claude agents` asíncrono re-armado con un timer cada `--background-poll` s hasta `--background-stop-wait`. Un `claude agents` en vuelo nunca se superpone con el siguiente.
-- Todos los timers pasan por `claude-manager-run-at` (un solo disparo; no hace falta REPEAT).
-- Para saber si un timer sigue programado se usa `claude-manager-timer-pending-p` (de `speed-up-ci-tests`), nunca `timer-list`: un timer falso no está en `timer-list`.
+- `await-remote-end`: a timer re-arms the asynchronous preflight every 1 s while the orphan remains and the grace period has not run out. In the same change, `killed-at` moves from `float-time` to `claude-manager-now`, so that the grace period and the deadline use the injected clock.
+- `--stop-local-background`: asynchronous `claude stop` and then asynchronous `claude agents` re-armed with a timer every `--background-poll` s up to `--background-stop-wait`. An in-flight `claude agents` never overlaps with the next one.
+- All timers go through `claude-manager-run-at` (single shot; REPEAT is not needed).
+- To know whether a timer is still scheduled, `claude-manager-timer-pending-p` (from `speed-up-ci-tests`) is used, never `timer-list`: a fake timer is not in `timer-list`.
 
-### D8. Tests sin esperas reales
+### D8. Tests without real waits
 
-Un helper `claude-manager-test-await (FORM)` ejecuta la operación con un CALLBACK que guarda el resultado y avanza la cola de timers falsa hasta que llega, con un tope de pasos. Se construye sobre los helpers de `speed-up-ci-tests`: `claude-manager-test-advance-clock` para mover el reloj y disparar en orden los timers vencidos, y `claude-manager-test-settle` para la ronda de timers ya vencidos. No define su propia forma de avanzar la cola. Las ~182 llamadas a `claude-manager-create` y `claude-manager-resume` cambian solo en la llamada, no en sus aserciones. Para los procesos reales (stubs de ssh y `claude`), el helper bombea `accept-process-output` con un tope corto, como los tests de `--run-async`.
+A helper `claude-manager-test-await (FORM)` runs the operation with a CALLBACK that stores the result and advances the fake timer queue until it arrives, with a cap on steps. It is built on the helpers of `speed-up-ci-tests`: `claude-manager-test-advance-clock` to move the clock and fire the expired timers in order, and `claude-manager-test-settle` for the round of already expired timers. It does not define its own way of advancing the queue. The ~182 calls to `claude-manager-create` and `claude-manager-resume` change only in the call, not in their assertions. For real processes (stubs of ssh and `claude`), the helper pumps `accept-process-output` with a short cap, like the tests of `--run-async`.
 
-`claude-manager-remote-core-test-with` corre hoy sobre timers reales, porque el `remote--run` síncrono esperaría para siempre un timeout falso. Esa excepción se quita en el slice 4, junto con `remote--run`.
+`claude-manager-remote-core-test-with` runs today on real timers, because the synchronous `remote--run` would wait forever for a fake timeout. That exception is removed in slice 4, along with `remote--run`.
 
-Un test de "Emacs sigue respondiendo" retoma una sesión cuyo stub tarda 1 s y comprueba que la llamada vuelve en menos de 50 ms y que la operación termina después, por el CALLBACK. No sirve comprobar que un timer real se dispara durante la operación: Emacs ejecuta timers dentro de `accept-process-output` y de `sleep-for` (comprobado en Emacs 31.1), así que ese test también pasaría con el código síncrono, que no lee el teclado mientras espera. Lo que bloquea al usuario es el tiempo que el comando tarda en devolver el control al bucle de comandos, y eso es lo que se mide.
+An "Emacs keeps responding" test resumes a session whose stub takes 1 s and checks that the call returns in less than 50 ms and that the operation ends afterwards, through the CALLBACK. Checking that a real timer fires during the operation does not work: Emacs runs timers inside `accept-process-output` and `sleep-for` (verified on Emacs 31.1), so that test would also pass with the synchronous code, which does not read the keyboard while it waits. What blocks the user is the time the command takes to return control to the command loop, and that is what is measured.
 
 ### D9. Specs
 
-"Emacs no se bloquea" de `session-panel` pasa a cubrir las acciones del usuario. "Emacs no se bloquea con sesiones remotas" de `remote-sessions` cubre crear, retomar, terminar y el llavero. Los requisitos nuevos son ADDED, para no chocar con los MODIFIED de `resume-background-session`. Las preguntas de ese change ("se pregunta al usuario…") siguen siendo válidas: ahora se hacen al responder la pausa.
+"Emacs does not block" of `session-panel` now covers the user's actions. "Emacs does not block with remote sessions" of `remote-sessions` covers creating, resuming, killing and the keychain. The new requirements are ADDED, so as not to clash with the MODIFIED ones of `resume-background-session`. The questions of that change ("se pregunta al usuario…" (the user is asked…)) are still valid: they are now asked when answering the pause.
 
-### D10. Orden de trabajo
+### D10. Order of work
 
-Un solo change en 4 slices secuenciales, porque comparten `core.el` y el contrato de la API:
+A single change in 4 sequential slices, because they share `core.el` and the API contract:
 
-1. **Núcleo:** tabla de operaciones, indicador en el panel y orden por atención, pausa y caducidad, `R` y `k`, `--preflight` asíncrono y el helper de tests.
-2. **Remoto:** crear y retomar con llavero, segundo plano y huérfano asíncronos, `await-remote-end` con timers y `killed-at` con el reloj inyectado.
-3. **Local:** retomar con `claude agents` y `claude stop` asíncronos.
-4. **Limpieza:** se eliminan `claude-manager-remote--run` y `core--run-claude`, y se migran las llamadas de los tests.
+1. **Core:** operation table, indicator in the panel and order by attention, pause and expiry, `R` and `k`, asynchronous `--preflight` and the test helper.
+2. **Remote:** create and resume with keychain, background session and orphan asynchronous, `await-remote-end` with timers and `killed-at` with the injected clock.
+3. **Local:** resume with asynchronous `claude agents` and `claude stop`.
+4. **Cleanup:** `claude-manager-remote--run` and `core--run-claude` are removed, and the calls in the tests are migrated.
 
-Antes del slice 1 se mide cuánto bloquea hoy cada operación (tarea 1), para tener línea base y validar después.
+Before slice 1, how much each operation blocks today is measured (task 1), to have a baseline and validate afterwards.
 
-### D11. Detalles fijados con el plan de tests
+### D11. Details fixed with the test plan
 
-Respuestas a las preguntas abiertas del plan de tests, aprobadas por el usuario el 2026-12-16:
+Answers to the open questions of the test plan, approved by the user on 2026-12-16:
 
-1. **Nombres internos.**
-   - El paso visible se lee con `claude-manager-operation-step` (ID) y se escribe con `claude-manager-operation-set-step` (ID STEP), en `claude-manager-model.el`. Los pasos son `starting`, `resuming`, `stopping` y `confirm`, o nil.
-   - `claude-manager-remote--preflight` y `claude-manager-remote--verify-password` pasan a ser asíncronos con un CALLBACK como último argumento: `(PLIST ERR)` y `(OK)`.
-   - Un id inválido o un host con un nombre no válido siguen siendo `user-error` síncronos.
-2. **`k` sobre una fila con operación no pide confirmación.** Cancelar no pierde nada. La confirmación de "Terminar y olvidar sesiones" sigue aplicándose a las sesiones vivas.
-3. **Finales que no son éxito:**
+1. **Internal names.**
+   - The visible step is read with `claude-manager-operation-step` (ID) and written with `claude-manager-operation-set-step` (ID STEP), in `claude-manager-model.el`. The steps are `starting`, `resuming`, `stopping` and `confirm`, or nil.
+   - `claude-manager-remote--preflight` and `claude-manager-remote--verify-password` become asynchronous with a CALLBACK as the last argument: `(PLIST ERR)` and `(OK)`.
+   - An invalid id or a host with an invalid name are still a synchronous `user-error`.
+2. **`k` on a row with an operation does not ask for confirmation.** Cancelling loses nothing. The confirmation of "Kill and forget sessions" still applies to live sessions.
+3. **Endings that are not success:**
 
-   | Final | Estado del CALLBACK | Mensaje |
+   | Ending | CALLBACK status | Message |
    |---|---|---|
-   | `R` y la respuesta es no | `declined` | el texto de rechazo de hoy |
-   | opción `nil` | `declined` | el texto de rechazo de hoy |
-   | `k` sobre CONFIRMAR | `declined` | el texto de rechazo de hoy |
-   | `k` a mitad de un paso | `cancelled` | "Operación cancelada" |
-   | caducidad | `cancelled` | "La confirmación caducó; no se retomó la sesión" |
+   | `R` and the answer is no | `declined` | today's rejection text |
+   | option `nil` | `declined` | today's rejection text |
+   | `k` on CONFIRMAR | `declined` | today's rejection text |
+   | `k` in the middle of a step | `cancelled` | "Operación cancelada" (Operation cancelled) |
+   | expiry | `cancelled` | "La confirmación caducó; no se retomó la sesión" (The confirmation expired; the session was not resumed) |
 
-   El CALLBACK propio de `claude-manager-kill` cuando cancela una operación recibe `ok`.
-4. **La pregunta sobre una pausa.** `R` cancela el timer de caducidad antes de preguntar. Un `C-g` en la pregunta deja la operación en pausa, con una caducidad nueva, para poder responder otra vez.
-5. **Fallos locales inmediatos siguen siendo síncronos.** Faltan `jq`, `emacsclient` o `timeout`, o el backend no arranca ("Cannot start claude"). `claude-manager-create` en local no espera nada y llama al CALLBACK antes de volver.
-6. **DETENIENDO** es el paso de un resume mientras se detiene la sesión en segundo plano o se termina el huérfano, tras confirmar. `claude-manager-kill` sobre una sesión viva sigue siendo inmediato.
-7. **`x`, `r` y `t` sobre una fila con operación se rechazan** con el mensaje de operación en curso, porque olvidar o guardar una fila provisional rompería D2. `RET` se comporta como hoy.
-8. **Textos nuevos, exactos:**
-   - Rechazo: "Ya hay una operación en curso en esta sesión".
-   - Pausa: "«NOMBRE»: PREGUNTA Pulsa R en el panel para responder o k para cancelar.". NOMBRE es el nombre efectivo de la sesión y PREGUNTA el texto de la pregunta que se hará.
-   - Cancelación y caducidad: los de la tabla del punto 3.
-   - `k` sobre la pausa del llavero: `declined` con "No se desbloqueó el llavero de HOST" (HOST es el host remoto). Esa pausa no tenía texto de rechazo previo; aprobado por el usuario el 2026-12-18.
+   The own CALLBACK of `claude-manager-kill` when it cancels an operation receives `ok`.
+4. **The question about a pause.** `R` cancels the expiry timer before asking. A `C-g` at the question leaves the operation paused, with a new expiry, so that it can be answered again.
+5. **Immediate local failures are still synchronous.** `jq`, `emacsclient` or `timeout` are missing, or the backend does not start ("Cannot start claude"). A local `claude-manager-create` waits for nothing and calls the CALLBACK before returning.
+6. **DETENIENDO** is the step of a resume while the background session is being stopped or the orphan is being killed, after confirming. `claude-manager-kill` on a live session is still immediate.
+7. **`x`, `r` and `t` on a row with an operation are rejected** with the operation-in-progress message, because forgetting or saving a provisional row would break D2. `RET` behaves as today.
+8. **New texts, exact:**
+   - Rejection: "Ya hay una operación en curso en esta sesión" (There is already an operation in progress in this session).
+   - Pause: "«NOMBRE»: PREGUNTA Pulsa R en el panel para responder o k para cancelar." ("NAME": QUESTION Press R in the panel to answer or k to cancel.). NOMBRE is the effective name of the session and PREGUNTA the text of the question that will be asked.
+   - Cancellation and expiry: those in the table of point 3.
+   - `k` on the keychain pause: `declined` with "No se desbloqueó el llavero de HOST" (The keychain of HOST was not unlocked) (HOST is the remote host). That pause had no previous rejection text; approved by the user on 2026-12-18.
 
-Los stubs de test ganan una opción de retraso (`test/bin/ssh-stub` y `claude-agents-stub`), y cada test existente se migra en el slice cuyo cambio lo rompe: cada slice deja la suite en verde.
+The test stubs gain a delay option (`test/bin/ssh-stub` and `claude-agents-stub`), and each existing test is migrated in the slice whose change breaks it: each slice leaves the suite green.
 
 ## Risks / Trade-offs
 
-- [Un callback tardío actúa sobre una operación ya cancelada o sustituida] → Cada paso comprueba que su operación sigue siendo la actual (D1). Hay tests de cancelación a mitad de cada paso.
-- [La pausa pasa desapercibida y la sesión se queda sin retomar] → El `message` al pausar, la fila arriba del panel y la caducidad, que la devuelve a MUERTA.
-- [Migrar ~182 llamadas en los tests introduce errores] → El helper `claude-manager-test-await` limita el cambio a la llamada. El slice 4 lo hace con un script y revisa el diff.
-- [La fila provisional al crear contradice la letra de "no aparece ninguna fila nueva"] → Se documenta la interpretación (D2) y hay un test de que la fila desaparece con el error.
-- [Matar el ssh local no termina el proceso remoto al instante] → Ya pasa hoy. El vigilante remoto lo termina en segundos y `await-remote-end` lo espera al retomar.
+- [A late callback acts on an operation already cancelled or replaced] → Each step checks that its operation is still the current one (D1). There are cancellation tests in the middle of each step.
+- [The pause goes unnoticed and the session is left unresumed] → The `message` when pausing, the row at the top of the panel and the expiry, which returns it to MUERTA.
+- [Migrating ~182 calls in the tests introduces errors] → The `claude-manager-test-await` helper limits the change to the call. Slice 4 does it with a script and reviews the diff.
+- [The provisional row when creating contradicts the letter of "no new row appears"] → The interpretation is documented (D2) and there is a test that the row disappears with the error.
+- [Killing the local ssh does not end the remote process instantly] → It already happens today. The remote watchdog ends it in seconds and `await-remote-end` waits for it when resuming.
 
 ## Migration Plan
 
-Sin migración de datos: el registro no cambia. El rollback es revertir el merge. Una operación interrumpida no deja nada persistido (D2).
+No data migration: the registry does not change. Rollback is reverting the merge. An interrupted operation leaves nothing persisted (D2).
 
 ## Open Questions
 
-- Valor por defecto de `claude-manager-core--confirm-timeout`: resuelto, 300 s (5 minutos), confirmado por el usuario el 2026-12-18 tras la prueba manual.
+- Default value of `claude-manager-core--confirm-timeout`: resolved, 300 s (5 minutes), confirmed by the user on 2026-12-18 after the manual test.

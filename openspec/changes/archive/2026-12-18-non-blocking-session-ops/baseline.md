@@ -1,17 +1,17 @@
-# Línea base: cuánto bloquean hoy los comandos de sesión
+# Baseline: how much the session commands block today
 
-Medido el 2026-12-16 sobre `dev` (a157d9f), antes de cualquier cambio de este change.
+Measured on 2026-12-16 on `dev` (a157d9f), before any change of this change.
 
-## Método
+## Method
 
-- **Qué se mide:** el tiempo que tarda en volver la llamada a `claude-manager-create` o `claude-manager-resume`. Es el tiempo en que Emacs no lee el teclado. Un timer real no sirve para medirlo, porque Emacs ejecuta timers dentro de `accept-process-output` y `sleep-for` (comprobado en Emacs 31.1).
-- **Carga:**
-  - El stub de ssh (`test/bin/ssh-stub`) y el stub local de `claude agents`/`claude stop` van envueltos en un script que duerme `CM_BENCH_DELAY` segundos (0, 2 o 5) antes de cada llamada.
-  - El lanzamiento de Claude Code se sustituye por una operación vacía, porque ya es asíncrono.
-  - Las preguntas se responden que sí al instante; la contraseña del llavero es la correcta.
-- **Repeticiones:** 5 por caso y retraso. Se da la mediana y el peor caso, en segundos.
-- **Entorno:** Linux 7.3.6 x86_64, AMD Ryzen 7 PRO 4750U (16 hilos), GNU Emacs 31.1, `guix shell -m manifest.scm`.
-- **Cómo repetirlo:**
+- **What is measured:** the time the call to `claude-manager-create` or `claude-manager-resume` takes to return. It is the time during which Emacs does not read the keyboard. A real timer does not work to measure it, because Emacs runs timers inside `accept-process-output` and `sleep-for` (verified on Emacs 31.1).
+- **Load:**
+  - The ssh stub (`test/bin/ssh-stub`) and the local `claude agents`/`claude stop` stub are wrapped in a script that sleeps `CM_BENCH_DELAY` seconds (0, 2 or 5) before each call.
+  - The launch of Claude Code is replaced by an empty operation, because it is already asynchronous.
+  - The questions are answered yes instantly; the keychain password is the correct one.
+- **Repetitions:** 5 per case and delay. The median and the worst case are given, in seconds.
+- **Environment:** Linux 7.3.6 x86_64, AMD Ryzen 7 PRO 4750U (16 threads), GNU Emacs 31.1, `guix shell -m manifest.scm`.
+- **How to repeat it:**
 
   ```sh
   guix shell -m manifest.scm -- emacs -Q --batch -L . -L test -l ert \
@@ -19,95 +19,95 @@ Medido el 2026-12-16 sobre `dev` (a157d9f), antes de cualquier cambio de este ch
     --eval "(ert-run-tests-batch-and-exit '(tag :bench))"
   ```
 
-## Resultados (antes)
+## Results (before)
 
-| Operación | Retraso | Mediana (s) | Peor (s) |
+| Operation | Delay | Median (s) | Worst (s) |
 |---|---|---|---|
-| crear remoto | 0 | 0.24 | 0.28 |
-| crear remoto | 2 | 2.26 | 2.29 |
-| crear remoto | 5 | 5.22 | 5.27 |
-| crear remoto, llavero bloqueado | 0 | 0.42 | 0.45 |
-| crear remoto, llavero bloqueado | 2 | 4.49 | 4.54 |
-| crear remoto, llavero bloqueado | 5 | 10.48 | 10.53 |
-| retomar remoto, nada vivo | 0 | 0.24 | 0.25 |
-| retomar remoto, nada vivo | 2 | 2.26 | 2.31 |
-| retomar remoto, nada vivo | 5 | 5.23 | 5.26 |
-| retomar remoto, segundo plano | 0 | 0.45 | 0.48 |
-| retomar remoto, segundo plano | 2 | 4.50 | 4.53 |
-| retomar remoto, segundo plano | 5 | 10.43 | 10.51 |
-| retomar remoto, huérfano | 0 | 0.61 | 0.66 |
-| retomar remoto, huérfano | 2 | 4.65 | 4.68 |
-| retomar remoto, huérfano | 5 | 10.57 | 10.60 |
-| retomar remoto, en la gracia | 0 | 13.35 | 13.51 |
-| retomar remoto, en la gracia | 2 | 14.53 | 14.72 |
-| retomar remoto, en la gracia | 5 | 23.07 | 23.10 |
-| retomar local, nada vivo | 0 | 0.02 | 0.03 |
-| retomar local, nada vivo | 2 | 2.03 | 2.03 |
-| retomar local, nada vivo | 5 | 5.03 | 5.03 |
-| retomar local, segundo plano | 0 | 0.06 | 0.08 |
-| retomar local, segundo plano | 2 | 6.09 | 6.10 |
-| retomar local, segundo plano | 5 | 5.02 | 5.03 |
-| leer transcript local 2 MiB | 0 | 0.00 | 0.02 |
+| create remote | 0 | 0.24 | 0.28 |
+| create remote | 2 | 2.26 | 2.29 |
+| create remote | 5 | 5.22 | 5.27 |
+| create remote, keychain locked | 0 | 0.42 | 0.45 |
+| create remote, keychain locked | 2 | 4.49 | 4.54 |
+| create remote, keychain locked | 5 | 10.48 | 10.53 |
+| resume remote, nothing alive | 0 | 0.24 | 0.25 |
+| resume remote, nothing alive | 2 | 2.26 | 2.31 |
+| resume remote, nothing alive | 5 | 5.23 | 5.26 |
+| resume remote, background | 0 | 0.45 | 0.48 |
+| resume remote, background | 2 | 4.50 | 4.53 |
+| resume remote, background | 5 | 10.43 | 10.51 |
+| resume remote, orphan | 0 | 0.61 | 0.66 |
+| resume remote, orphan | 2 | 4.65 | 4.68 |
+| resume remote, orphan | 5 | 10.57 | 10.60 |
+| resume remote, in the grace period | 0 | 13.35 | 13.51 |
+| resume remote, in the grace period | 2 | 14.53 | 14.72 |
+| resume remote, in the grace period | 5 | 23.07 | 23.10 |
+| resume local, nothing alive | 0 | 0.02 | 0.03 |
+| resume local, nothing alive | 2 | 2.03 | 2.03 |
+| resume local, nothing alive | 5 | 5.03 | 5.03 |
+| resume local, background | 0 | 0.06 | 0.08 |
+| resume local, background | 2 | 6.09 | 6.10 |
+| resume local, background | 5 | 5.02 | 5.03 |
+| read local transcript 2 MiB | 0 | 0.00 | 0.02 |
 
-## Lectura
+## Reading
 
-- **Cada llamada al host bloquea Emacs su tiempo entero.** Con 5 s de latencia, crear o retomar bloquea 5 s, y 10 s cuando hay segundo plano, huérfano o llavero (dos llamadas).
-- **Retomar en la gracia del kill es el peor caso:** 13-23 s, porque repite el preflight cada segundo durante los 12 s de gracia.
-- **"Retomar local, segundo plano" con 5 s no detecta la sesión en segundo plano.** `claude agents` agota su tope de 5 s y la consulta cuenta como "no hay segundo plano". El caso con 2 s refleja el camino real: consulta, `claude stop` y otra consulta, unos 6 s.
-- **El transcript local de 2 MiB tarda menos de 20 ms:** queda por debajo del umbral de 50 ms, así que no se toca (non-goal del design).
-- **Los peores casos posibles son mayores que lo medido.** No se midió un host que no responde, que agota los topes (10 s el preflight, 15 s cada parada).
+- **Each call to the host blocks Emacs for its whole time.** With 5 s of latency, creating or resuming blocks 5 s, and 10 s when there is a background session, an orphan or the keychain (two calls).
+- **Resuming in the grace period of the kill is the worst case:** 13-23 s, because it repeats the preflight every second during the 12 s of grace.
+- **"Resume local, background" with 5 s does not detect the background session.** `claude agents` exhausts its 5 s cap and the query counts as "there is no background session". The 2 s case reflects the real path: query, `claude stop` and another query, about 6 s.
+- **The 2 MiB local transcript takes less than 20 ms:** it stays below the 50 ms threshold, so it is not touched (design non-goal).
+- **The possible worst cases are larger than what was measured.** A host that does not respond, which exhausts the caps (10 s the preflight, 15 s each stop), was not measured.
 
-## Resultados (después)
+## Results (after)
 
-Medido el 2026-12-18 sobre `feat/non-blocking-session-ops` (9a0cc84), con el mismo método y el mismo entorno, salvo que el bench corre con `nice -n 20` y ya no responde en línea: pasa un CALLBACK y, cuando la operación pausa en CONFIRMAR, cronometra también la pulsación de `R` (filas «, R»). Comando: el de la cabecera de `test/claude-manager-blocking-bench-test.el`.
+Measured on 2026-12-18 on `feat/non-blocking-session-ops` (9a0cc84), with the same method and the same environment, except that the benchmark runs with `nice -n 20` and no longer answers inline: it passes a CALLBACK and, when the operation pauses in CONFIRMAR, it also times the press of `R` (rows ", R"). Command: the one in the header of `test/claude-manager-blocking-bench-test.el`.
 
-«Vuelta» es lo que bloquea Emacs (mediana y peor, en segundos). «Hasta el callback» es la mediana del tiempo hasta que la operación termina; Emacs responde durante todo ese tiempo y no se compara con el criterio.
+"Return" is what blocks Emacs (median and worst, in seconds). "Until the callback" is the median of the time until the operation ends; Emacs responds during all that time and it is not compared with the criterion.
 
-| Operación | Retraso | Vuelta, mediana (s) | Vuelta, peor (s) | Hasta el callback, mediana (s) |
+| Operation | Delay | Return, median (s) | Return, worst (s) | Until the callback, median (s) |
 |---|---|---|---|---|
-| crear remoto | 0 | 0.002 | 0.007 | 0.21 |
-| crear remoto | 2 | 0.002 | 0.005 | 2.20 |
-| crear remoto | 5 | 0.002 | 0.005 | 5.21 |
-| crear remoto, llavero bloqueado | 0 | 0.001 | 0.002 | 0.35 |
-| crear remoto, llavero bloqueado, R | 0 | 0.001 | 0.001 | - |
-| crear remoto, llavero bloqueado | 2 | 0.002 | 0.002 | 4.45 |
-| crear remoto, llavero bloqueado, R | 2 | 0.001 | 0.001 | - |
-| crear remoto, llavero bloqueado | 5 | 0.002 | 0.002 | 10.47 |
-| crear remoto, llavero bloqueado, R | 5 | 0.001 | 0.001 | - |
-| retomar remoto, nada vivo | 0 | 0.001 | 0.003 | 0.19 |
-| retomar remoto, nada vivo | 2 | 0.001 | 0.001 | 2.21 |
-| retomar remoto, nada vivo | 5 | 0.002 | 0.003 | 5.22 |
-| retomar remoto, segundo plano | 0 | 0.001 | 0.002 | 0.39 |
-| retomar remoto, segundo plano, R | 0 | 0.001 | 0.001 | - |
-| retomar remoto, segundo plano | 2 | 0.001 | 0.002 | 4.46 |
-| retomar remoto, segundo plano, R | 2 | 0.001 | 0.002 | - |
-| retomar remoto, segundo plano | 5 | 0.002 | 0.002 | 10.46 |
-| retomar remoto, segundo plano, R | 5 | 0.001 | 0.001 | - |
-| retomar remoto, huérfano | 0 | 0.001 | 0.002 | 0.56 |
-| retomar remoto, huérfano, R | 0 | 0.001 | 0.001 | - |
-| retomar remoto, huérfano | 2 | 0.001 | 0.002 | 4.58 |
-| retomar remoto, huérfano, R | 2 | 0.001 | 0.001 | - |
-| retomar remoto, huérfano | 5 | 0.001 | 0.002 | 10.58 |
-| retomar remoto, huérfano, R | 5 | 0.001 | 0.001 | - |
-| retomar remoto, en la gracia | 0 | 0.002 | 0.004 | 12.82 |
-| retomar remoto, en la gracia, R | 0 | 0.001 | 0.006 | - |
-| retomar remoto, en la gracia | 2 | 0.002 | 0.006 | 17.54 |
-| retomar remoto, en la gracia, R | 2 | 0.001 | 0.001 | - |
-| retomar remoto, en la gracia | 5 | 0.001 | 0.002 | 23.06 |
-| retomar remoto, en la gracia, R | 5 | 0.001 | 0.001 | - |
-| retomar local, nada vivo | 0 | 0.001 | 0.001 | 0.03 |
-| retomar local, nada vivo | 2 | 0.001 | 0.002 | 2.03 |
-| retomar local, nada vivo | 5 | 0.002 | 0.002 | 5.00 |
-| retomar local, segundo plano | 0 | 0.001 | 0.001 | 0.09 |
-| retomar local, segundo plano, R | 0 | 0.001 | 0.001 | - |
-| retomar local, segundo plano | 2 | 0.001 | 0.002 | 6.11 |
-| retomar local, segundo plano, R | 2 | 0.002 | 0.003 | - |
-| retomar local, segundo plano | 5 | 0.001 | 0.002 | 5.00 |
-| leer transcript local 2 MiB | 0 | 0.003 | 0.004 | - |
+| create remote | 0 | 0.002 | 0.007 | 0.21 |
+| create remote | 2 | 0.002 | 0.005 | 2.20 |
+| create remote | 5 | 0.002 | 0.005 | 5.21 |
+| create remote, keychain locked | 0 | 0.001 | 0.002 | 0.35 |
+| create remote, keychain locked, R | 0 | 0.001 | 0.001 | - |
+| create remote, keychain locked | 2 | 0.002 | 0.002 | 4.45 |
+| create remote, keychain locked, R | 2 | 0.001 | 0.001 | - |
+| create remote, keychain locked | 5 | 0.002 | 0.002 | 10.47 |
+| create remote, keychain locked, R | 5 | 0.001 | 0.001 | - |
+| resume remote, nothing alive | 0 | 0.001 | 0.003 | 0.19 |
+| resume remote, nothing alive | 2 | 0.001 | 0.001 | 2.21 |
+| resume remote, nothing alive | 5 | 0.002 | 0.003 | 5.22 |
+| resume remote, background | 0 | 0.001 | 0.002 | 0.39 |
+| resume remote, background, R | 0 | 0.001 | 0.001 | - |
+| resume remote, background | 2 | 0.001 | 0.002 | 4.46 |
+| resume remote, background, R | 2 | 0.001 | 0.002 | - |
+| resume remote, background | 5 | 0.002 | 0.002 | 10.46 |
+| resume remote, background, R | 5 | 0.001 | 0.001 | - |
+| resume remote, orphan | 0 | 0.001 | 0.002 | 0.56 |
+| resume remote, orphan, R | 0 | 0.001 | 0.001 | - |
+| resume remote, orphan | 2 | 0.001 | 0.002 | 4.58 |
+| resume remote, orphan, R | 2 | 0.001 | 0.001 | - |
+| resume remote, orphan | 5 | 0.001 | 0.002 | 10.58 |
+| resume remote, orphan, R | 5 | 0.001 | 0.001 | - |
+| resume remote, in the grace period | 0 | 0.002 | 0.004 | 12.82 |
+| resume remote, in the grace period, R | 0 | 0.001 | 0.006 | - |
+| resume remote, in the grace period | 2 | 0.002 | 0.006 | 17.54 |
+| resume remote, in the grace period, R | 2 | 0.001 | 0.001 | - |
+| resume remote, in the grace period | 5 | 0.001 | 0.002 | 23.06 |
+| resume remote, in the grace period, R | 5 | 0.001 | 0.001 | - |
+| resume local, nothing alive | 0 | 0.001 | 0.001 | 0.03 |
+| resume local, nothing alive | 2 | 0.001 | 0.002 | 2.03 |
+| resume local, nothing alive | 5 | 0.002 | 0.002 | 5.00 |
+| resume local, background | 0 | 0.001 | 0.001 | 0.09 |
+| resume local, background, R | 0 | 0.001 | 0.001 | - |
+| resume local, background | 2 | 0.001 | 0.002 | 6.11 |
+| resume local, background, R | 2 | 0.002 | 0.003 | - |
+| resume local, background | 5 | 0.001 | 0.002 | 5.00 |
+| read local transcript 2 MiB | 0 | 0.003 | 0.004 | - |
 
-**Criterio de la tarea 5.3 (vuelta < 50 ms): se cumple.** La peor vuelta de todas las filas es 0.007 s (crear remoto, sin retraso). Antes, con retraso, las mismas operaciones bloqueaban entre 2.03 s y 23.07 s (mediana).
+**Criterion of task 5.3 (return < 50 ms): met.** The worst return of all the rows is 0.007 s (create remote, without delay). Before, with delay, the same operations blocked between 2.03 s and 23.07 s (median).
 
-Notas:
-- «Retomar local, segundo plano» con 5 s de retraso no pausa, igual que antes: `claude agents` alcanza su tope de 5 s y la consulta cuenta como fallida, así que no hay fila «, R».
-- Los tiempos hasta el callback reproducen los de bloqueo de antes, como se esperaba: el trabajo es el mismo, solo que ya no ocurre dentro de la llamada.
-- Una sola corrida (5 repeticiones por caso); `ert` informó 2 de 2 tests como esperados en 671 s.
+Notes:
+- "Resume local, background" with 5 s of delay does not pause, same as before: `claude agents` reaches its 5 s cap and the query counts as failed, so there is no ", R" row.
+- The times until the callback reproduce the blocking times of before, as expected: the work is the same, only it no longer happens inside the call.
+- A single run (5 repetitions per case); `ert` reported 2 of 2 tests as expected in 671 s.

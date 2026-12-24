@@ -2,142 +2,142 @@
 
 ## MODIFIED Requirements
 
-### Requirement: Retomar una sesión remota
-El usuario SHALL poder retomar una sesión remota MUERTA, lo que relanza Claude Code en el mismo host y directorio sobre la misma conversación. Si en el host remoto sigue vivo un proceso de Claude Code de esa misma conversación, el sistema MUST NOT lanzar un segundo proceso sin antes terminar ese. Según la opción `claude-manager-resume-stop-running`, SHALL ofrecer al usuario terminarlo y retomar (`ask`, por defecto), terminarlo sin preguntar (`t`) o no terminarlo nunca (`nil`).
+### Requirement: Resume a remote session
+The user SHALL be able to resume a MUERTA remote session, which relaunches Claude Code on the same host and directory on the same conversation. If a Claude Code process of that same conversation is still alive on the remote host, the system MUST NOT launch a second process without first ending that one. According to the option `claude-manager-resume-stop-running`, it SHALL offer the user to end it and resume (`ask`, the default), end it without asking (`t`) or never end it (`nil`).
 
-#### Scenario: Retomar tras un corte
-- **GIVEN** una sesión remota MUERTA por pérdida de conexión, sin proceso de Claude Code vivo en el remoto
-- **WHEN** el usuario la retoma
-- **THEN** se abre una terminal con la misma conversación en el mismo host y directorio
-- **AND** la fila conserva su nombre y sus tags y pasa a ESPERA
+#### Scenario: Resume after a drop
+- **GIVEN** a remote session MUERTA because of connection loss, with no live Claude Code process on the remote
+- **WHEN** the user resumes it
+- **THEN** a terminal opens with the same conversation on the same host and directory
+- **AND** the row keeps its name and tags and moves to ESPERA
 
-#### Scenario: La conversación sigue viva en el remoto
-- **GIVEN** una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
-- **WHEN** el usuario la retoma
-- **THEN** el sistema pregunta si terminar el proceso remoto de esa conversación para retomarla
+#### Scenario: The conversation is still alive on the remote
+- **GIVEN** a MUERTA remote session whose Claude Code process is still running on the remote host
+- **WHEN** the user resumes it
+- **THEN** the system asks whether to end the remote process of that conversation in order to resume it
 
-#### Scenario: El usuario rechaza terminar el proceso remoto
-- **GIVEN** una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
-- **WHEN** el usuario la retoma y responde que no a la pregunta
-- **THEN** el sistema muestra un mensaje que dice que la conversación sigue activa en el host
-- **AND** no se lanza un segundo proceso, el proceso remoto sigue vivo y la sesión sigue MUERTA
+#### Scenario: The user declines to end the remote process
+- **GIVEN** a MUERTA remote session whose Claude Code process is still running on the remote host
+- **WHEN** the user resumes it and answers no to the question
+- **THEN** the system shows a message saying that the conversation is still active on the host
+- **AND** no second process is launched, the remote process stays alive and the session is still MUERTA
 
-#### Scenario: El usuario acepta terminar el proceso remoto
-- **GIVEN** una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
-- **WHEN** el usuario la retoma y responde que sí a la pregunta
-- **THEN** el proceso remoto anterior de esa conversación termina antes de lanzar el nuevo
+#### Scenario: The user agrees to end the remote process
+- **GIVEN** a MUERTA remote session whose Claude Code process is still running on the remote host
+- **WHEN** the user resumes it and answers yes to the question
+- **THEN** the previous remote process of that conversation ends before the new one is launched
 
-#### Scenario: El proceso remoto no termina
-- **GIVEN** el usuario aceptó terminar el proceso remoto de una conversación
-- **WHEN** ese proceso sigue vivo tras el tiempo límite de terminación
-- **THEN** el sistema muestra un error que lo dice, no lanza un segundo proceso y la sesión sigue MUERTA
+#### Scenario: The remote process does not end
+- **GIVEN** the user agreed to end the remote process of a conversation
+- **WHEN** that process is still alive after the termination time limit
+- **THEN** the system shows an error saying so, does not launch a second process and the session is still MUERTA
 
-#### Scenario: Terminar el proceso remoto sin preguntar
-- **GIVEN** la opción `claude-manager-resume-stop-running` vale `t` y una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada, el proceso remoto anterior termina y después se lanza el nuevo
+#### Scenario: End the remote process without asking
+- **GIVEN** the option `claude-manager-resume-stop-running` is `t` and a MUERTA remote session whose Claude Code process is still running on the remote host
+- **WHEN** the user resumes it
+- **THEN** nothing is asked, the previous remote process ends and then the new one is launched
 
-#### Scenario: No terminar nunca el proceso remoto
-- **GIVEN** la opción `claude-manager-resume-stop-running` vale `nil` y una sesión remota MUERTA cuyo proceso de Claude Code sigue ejecutándose en el host remoto
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y el sistema muestra un mensaje que dice que la conversación sigue activa en el host
-- **AND** no se lanza un segundo proceso, el proceso remoto sigue vivo y la sesión sigue MUERTA
+#### Scenario: Never end the remote process
+- **GIVEN** the option `claude-manager-resume-stop-running` is `nil` and a MUERTA remote session whose Claude Code process is still running on the remote host
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and the system shows a message saying that the conversation is still active on the host
+- **AND** no second process is launched, the remote process stays alive and the session is still MUERTA
 
 ## ADDED Requirements
 
-### Requirement: Retomar una sesión remota que sigue en segundo plano
-Si en el host remoto la conversación de una sesión MUERTA está en una sesión en segundo plano de Claude Code, el sistema MUST NOT lanzar Claude Code sobre ella sin antes detenerla. Según la opción `claude-manager-resume-stop-running`, SHALL ofrecer detenerla (`ask`), detenerla sin preguntar (`t`) o no detenerla (`nil`). La comprobación no abre conexiones ssh adicionales cuando no hay sesión en segundo plano.
+### Requirement: Resume a remote session that is still in the background
+If, on the remote host, the conversation of a MUERTA session is in a Claude Code background session, the system MUST NOT launch Claude Code on it without first stopping it. According to the option `claude-manager-resume-stop-running`, it SHALL offer to stop it (`ask`), stop it without asking (`t`) or not stop it (`nil`). The check does not open additional ssh connections when there is no background session.
 
-#### Scenario: La conversación está en segundo plano en el remoto
-- **GIVEN** una sesión remota MUERTA cuya conversación está en una sesión en segundo plano de Claude Code con id corto `51fa75a2` en el host
-- **WHEN** el usuario la retoma
-- **THEN** el sistema pregunta si detener la sesión en segundo plano `51fa75a2` para retomarla aquí
+#### Scenario: The conversation is in the background on the remote
+- **GIVEN** a MUERTA remote session whose conversation is in a Claude Code background session with short id `51fa75a2` on the host
+- **WHEN** the user resumes it
+- **THEN** the system asks whether to stop the background session `51fa75a2` in order to resume it here
 
-#### Scenario: El usuario rechaza detener la sesión en segundo plano
-- **GIVEN** una sesión remota MUERTA cuya conversación está en una sesión en segundo plano con id corto `51fa75a2` en el host
-- **WHEN** el usuario la retoma y responde que no
-- **THEN** el sistema muestra un mensaje que dice que la conversación sigue en segundo plano en el host y que se abre con `claude attach 51fa75a2`
-- **AND** no se lanza Claude Code, la sesión en segundo plano sigue en marcha y la sesión sigue MUERTA
+#### Scenario: The user declines to stop the background session
+- **GIVEN** a MUERTA remote session whose conversation is in a background session with short id `51fa75a2` on the host
+- **WHEN** the user resumes it and answers no
+- **THEN** the system shows a message saying that the conversation is still in the background on the host and that it is opened with `claude attach 51fa75a2`
+- **AND** Claude Code is not launched, the background session keeps running and the session is still MUERTA
 
-#### Scenario: El usuario acepta detener la sesión en segundo plano
-- **GIVEN** una sesión remota MUERTA cuya conversación está en una sesión en segundo plano en el host
-- **WHEN** el usuario la retoma y responde que sí
-- **THEN** la sesión en segundo plano se detiene antes de lanzar Claude Code
-- **AND** se abre una terminal con la misma conversación y la sesión pasa a ESPERA
+#### Scenario: The user agrees to stop the background session
+- **GIVEN** a MUERTA remote session whose conversation is in a background session on the host
+- **WHEN** the user resumes it and answers yes
+- **THEN** the background session stops before Claude Code is launched
+- **AND** a terminal opens with the same conversation and the session moves to ESPERA
 
-#### Scenario: Detener la sesión en segundo plano remota sin preguntar
-- **GIVEN** la opción `claude-manager-resume-stop-running` vale `t` y una sesión remota MUERTA cuya conversación está en una sesión en segundo plano en el host
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada, la sesión en segundo plano se detiene y después se abre una terminal con la misma conversación
+#### Scenario: Stop the remote background session without asking
+- **GIVEN** the option `claude-manager-resume-stop-running` is `t` and a MUERTA remote session whose conversation is in a background session on the host
+- **WHEN** the user resumes it
+- **THEN** nothing is asked, the background session stops and then a terminal opens with the same conversation
 
-#### Scenario: No detener nunca la sesión en segundo plano remota
-- **GIVEN** la opción `claude-manager-resume-stop-running` vale `nil` y una sesión remota MUERTA cuya conversación está en una sesión en segundo plano con id corto `51fa75a2` en el host
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y el sistema muestra el mensaje que dice que la conversación sigue en segundo plano en el host y que se abre con `claude attach 51fa75a2`
-- **AND** no se lanza Claude Code, la sesión en segundo plano sigue en marcha y la sesión sigue MUERTA
+#### Scenario: Never stop the remote background session
+- **GIVEN** the option `claude-manager-resume-stop-running` is `nil` and a MUERTA remote session whose conversation is in a background session with short id `51fa75a2` on the host
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and the system shows the message saying that the conversation is still in the background on the host and that it is opened with `claude attach 51fa75a2`
+- **AND** Claude Code is not launched, the background session keeps running and the session is still MUERTA
 
-#### Scenario: La sesión en segundo plano no se detiene
-- **GIVEN** una sesión remota MUERTA cuya conversación está en una sesión en segundo plano que no se detiene en 10 segundos
-- **WHEN** el usuario la retoma y acepta detenerla
-- **THEN** el sistema muestra un mensaje que dice que no pudo detenerla
-- **AND** no se lanza Claude Code y la sesión sigue MUERTA
+#### Scenario: The background session does not stop
+- **GIVEN** a MUERTA remote session whose conversation is in a background session that does not stop within 10 seconds
+- **WHEN** the user resumes it and agrees to stop it
+- **THEN** the system shows a message saying that it could not stop it
+- **AND** Claude Code is not launched and the session is still MUERTA
 
-#### Scenario: Otra conversación en segundo plano
-- **GIVEN** una sesión remota MUERTA y, en el host, sesiones en segundo plano solo de otras conversaciones
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y la sesión se retoma como siempre
+#### Scenario: Another conversation in the background
+- **GIVEN** a MUERTA remote session and, on the host, background sessions only of other conversations
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and the session is resumed as always
 
-#### Scenario: Claude Code no informa de sesiones en segundo plano
-- **GIVEN** un host cuyo Claude Code no admite `claude agents --json` o cuya respuesta no se puede leer
-- **WHEN** el usuario retoma una sesión remota MUERTA
-- **THEN** la sesión se retoma como antes de este cambio, sin error por esa causa
+#### Scenario: Claude Code does not report background sessions
+- **GIVEN** a host whose Claude Code does not support `claude agents --json` or whose response cannot be read
+- **WHEN** the user resumes a MUERTA remote session
+- **THEN** the session is resumed as before this change, with no error for that reason
 
-### Requirement: Retomar la continuación de una conversación remota
-Si Claude Code continuó la conversación de una sesión remota MUERTA en otra conversación, como hace `/background`, el sistema SHALL tratar esa continuación como la conversación de la sesión: comprueba si sigue en segundo plano y es la que se retoma. Si la continuación no tiene ningún turno, SHALL retomarse la conversación anterior. La comprobación MUST NOT abrir conexiones ssh adicionales.
+### Requirement: Resume the continuation of a remote conversation
+If Claude Code continued the conversation of a MUERTA remote session in another conversation, as `/background` does, the system SHALL treat that continuation as the session's conversation: it checks whether it is still in the background, and it is the one that is resumed. If the continuation has no turns, the previous conversation SHALL be resumed. The check MUST NOT open additional ssh connections.
 
-#### Scenario: La continuación sigue en segundo plano
-- **GIVEN** una sesión remota que el usuario pasó a segundo plano con `/background`, cuya continuación sigue en marcha en el host con id corto `e39f6161`
-- **WHEN** el usuario la retoma
-- **THEN** el sistema pregunta si detener la sesión en segundo plano `e39f6161` para retomarla aquí
+#### Scenario: The continuation is still in the background
+- **GIVEN** a remote session that the user moved to the background with `/background`, whose continuation is still running on the host with short id `e39f6161`
+- **WHEN** the user resumes it
+- **THEN** the system asks whether to stop the background session `e39f6161` in order to resume it here
 
-#### Scenario: Retomar con lo hecho en segundo plano
-- **GIVEN** una sesión remota pasada a segundo plano con `/background`, en cuya continuación hubo al menos un turno
-- **WHEN** el usuario la retoma y acepta detener la sesión en segundo plano
-- **THEN** se abre una terminal con la conversación entera, incluido lo hecho en segundo plano
-- **AND** la fila conserva su nombre y sus tags, y las siguientes veces que se retome parte de esa conversación
+#### Scenario: Resume with what was done in the background
+- **GIVEN** a remote session moved to the background with `/background`, whose continuation had at least one turn
+- **WHEN** the user resumes it and agrees to stop the background session
+- **THEN** a terminal opens with the whole conversation, including what was done in the background
+- **AND** the row keeps its name and tags, and later resumes start from that conversation
 
-#### Scenario: La continuación ya terminó
-- **GIVEN** una sesión remota MUERTA cuya continuación tiene turnos y ya no está en segundo plano
-- **WHEN** el usuario la retoma
-- **THEN** no se pregunta nada y se abre una terminal con la continuación
+#### Scenario: The continuation already ended
+- **GIVEN** a MUERTA remote session whose continuation has turns and is no longer in the background
+- **WHEN** the user resumes it
+- **THEN** nothing is asked and a terminal opens with the continuation
 
-#### Scenario: La continuación no tiene turnos
-- **GIVEN** una sesión remota pasada a segundo plano con `/background`, sin ningún turno en la continuación
-- **WHEN** el usuario la retoma y acepta detener la sesión en segundo plano
-- **THEN** la sesión en segundo plano se detiene y se abre una terminal con la conversación anterior
+#### Scenario: The continuation has no turns
+- **GIVEN** a remote session moved to the background with `/background`, with no turns in the continuation
+- **WHEN** the user resumes it and agrees to stop the background session
+- **THEN** the background session stops and a terminal opens with the previous conversation
 
-#### Scenario: Primer turno mientras la pregunta está abierta
-- **GIVEN** la pregunta para detener una continuación que no tenía turnos al empezar a retomar
-- **WHEN** la continuación completa su primer turno y después el usuario responde que sí
-- **THEN** se abre una terminal con la continuación, incluido ese turno
+#### Scenario: First turn while the question is open
+- **GIVEN** the question to stop a continuation that had no turns when the resume began
+- **WHEN** the continuation completes its first turn and then the user answers yes
+- **THEN** a terminal opens with the continuation, including that turn
 
-#### Scenario: El usuario siguió en la conversación anterior
-- **GIVEN** una sesión remota MUERTA cuya conversación tiene turnos posteriores a su paso a segundo plano
-- **WHEN** el usuario la retoma
-- **THEN** se retoma esa conversación y no la continuación
+#### Scenario: The user continued in the previous conversation
+- **GIVEN** a MUERTA remote session whose conversation has turns later than its move to the background
+- **WHEN** the user resumes it
+- **THEN** that conversation is resumed and not the continuation
 
-#### Scenario: El usuario rechaza detener la continuación
-- **GIVEN** una sesión remota MUERTA cuya continuación sigue en segundo plano en el host
-- **WHEN** el usuario la retoma y responde que no
-- **THEN** no se lanza Claude Code, la continuación sigue en marcha y la sesión sigue MUERTA
-- **AND** si la vuelve a retomar, el sistema pregunta otra vez
+#### Scenario: The user declines to stop the continuation
+- **GIVEN** a MUERTA remote session whose continuation is still in the background on the host
+- **WHEN** the user resumes it and answers no
+- **THEN** Claude Code is not launched, the continuation keeps running and the session is still MUERTA
+- **AND** if they resume it again, the system asks again
 
-#### Scenario: Transcript ilegible
-- **GIVEN** una sesión remota MUERTA cuyo transcript no existe o no se puede leer
-- **WHEN** el usuario la retoma
-- **THEN** se retoma la conversación guardada, sin error por esa causa
+#### Scenario: Unreadable transcript
+- **GIVEN** a MUERTA remote session whose transcript does not exist or cannot be read
+- **WHEN** the user resumes it
+- **THEN** the saved conversation is resumed, with no error for that reason
 
-#### Scenario: Una sola pregunta por la misma sesión en segundo plano
-- **GIVEN** una sesión remota MUERTA cuya única conversación viva en el host es una sesión en segundo plano que corre como `claude --session-id ID`
-- **WHEN** el usuario la retoma y acepta detenerla
-- **THEN** no se pregunta además por un proceso activo de la conversación
+#### Scenario: A single question for the same background session
+- **GIVEN** a MUERTA remote session whose only live conversation on the host is a background session that runs as `claude --session-id ID`
+- **WHEN** the user resumes it and agrees to stop it
+- **THEN** no additional question is asked about an active process of the conversation

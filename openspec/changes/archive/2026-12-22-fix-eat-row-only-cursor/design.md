@@ -2,38 +2,38 @@
 
 ## Context
 
-`eat-exec` crea el proceso con el filtro `eat--filter`, que encola la salida y la pasa al parser de eat. El parser guarda los parámetros CSI en orden inverso, y para `H` y `f` llama a `(eat--t-goto (caadr params) (caar params))` (eat 0.9.4, `eat.el:3543`). Con un solo parámetro, la fila queda en `nil` y el número pasa como columna.
+`eat-exec` creates the process with the filter `eat--filter`, which queues the output and passes it to eat's parser. The parser stores the CSI parameters in reverse order, and for `H` and `f` it calls `(eat--t-goto (caadr params) (caar params))` (eat 0.9.4, `eat.el:3543`). With a single parameter, the row is left as `nil` and the number is passed as the column.
 
-`claude-manager-host-start` ya engancha el proceso en `eat-exec-hook`, antes de que Emacs lea su primera salida.
+`claude-manager-host-start` already hooks into the process in `eat-exec-hook`, before Emacs reads its first output.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Que lo que dibuja Claude Code quede en su fila, en sesiones locales y remotas, con el eat que el usuario tenga instalado.
+- That what Claude Code draws stays in its row, in local and remote sessions, with whatever eat the user has installed.
 
 **Non-Goals:**
-- Corregir eat para el resto de Emacs. Conviene reportarlo a eat, pero este change no depende de ello.
-- Otras secuencias que eat lea mal. `CSI n r` se lee con el mismo patrón, pero no aparece con un solo parámetro en la salida capturada de Claude Code.
-- Averiguar por qué el `claude` del Mac usa la forma corta y el local no.
+- Fixing eat for the rest of Emacs. It is worth reporting it to eat, but this change does not depend on that.
+- Other sequences that eat reads wrong. `CSI n r` is read with the same pattern, but it does not appear with a single parameter in the captured output of Claude Code.
+- Finding out why the `claude` on the Mac uses the short form and the local one does not.
 
 ## Decisions
 
-1. **Reescribir la salida antes de que la lea eat.** En el proceso de cada sesión, la salida pasa por una función que cambia `ESC[nH` por `ESC[n;1H` y `ESC[nf` por `ESC[n;1f`. Son equivalentes según el estándar, así que si eat corrige el bug la reescritura sigue siendo inocua. Alternativas descartadas:
-   - Un advice sobre `eat--t-goto`: afecta a todas las terminales, y ahí `ESC[5H` ya no se distingue de `ESC[;5H`, que es correcta.
-   - Redefinir el parser de eat: copia una función interna larga que cambia entre versiones.
-   - Parchear el paquete en Guix: no arregla a quien instale eat por otra vía.
+1. **Rewrite the output before eat reads it.** In each session's process, the output goes through a function that changes `ESC[nH` to `ESC[n;1H` and `ESC[nf` to `ESC[n;1f`. They are equivalent according to the standard, so if eat fixes the bug the rewrite remains harmless. Rejected alternatives:
+   - An advice on `eat--t-goto`: it affects all terminals, and at that point `ESC[5H` can no longer be told apart from `ESC[;5H`, which is correct.
+   - Redefining eat's parser: it copies a long internal function that changes between versions.
+   - Patching the package in Guix: it does not fix things for someone who installs eat another way.
 
-2. **Las secuencias partidas se retienen.** Emacs puede entregar `ESC[5` en una lectura y `0H` en la siguiente. Si un trozo termina en un prefijo posible de la secuencia (`ESC`, `ESC[` o `ESC[` con dígitos), ese final se guarda y se antepone al trozo siguiente. No retrasa nada visible, porque una secuencia incompleta no dibuja nada. Lo retenido es propio de cada sesión: dos sesiones no comparten estado.
+2. **Split sequences are held back.** Emacs can deliver `ESC[5` in one read and `0H` in the next. If a chunk ends in a possible prefix of the sequence (`ESC`, `ESC[` or `ESC[` with digits), that ending is kept and prepended to the next chunk. It delays nothing visible, because an incomplete sequence draws nothing. What is held back belongs to each session: two sessions do not share state.
 
-3. **El resto de la salida pasa intacto.** Solo se tocan las secuencias con exactamente un parámetro numérico. `ESC[H`, `ESC[n;mH`, `ESC[;mH`, las privadas (`ESC[?...`) y las que terminan en otra letra no cambian.
+3. **The rest of the output passes through intact.** Only sequences with exactly one numeric parameter are touched. `ESC[H`, `ESC[n;mH`, `ESC[;mH`, the private ones (`ESC[?...`) and those that end in another letter do not change.
 
-4. **El trabajo por lectura es una búsqueda sobre el trozo recibido**, sin timers ni esperas: el filtro no bloquea Emacs.
+4. **The work per read is one search over the received chunk**, with no timers or waits: the filter does not block Emacs.
 
 ## Risks / Trade-offs
 
-- [El proceso termina con un prefijo retenido] → se pierde solo una secuencia incompleta, que no dibujaba nada.
-- [Se compone con `eat--filter`, un detalle interno de eat] → se añade con `add-function` sobre el filtro del proceso, sin nombrar `eat--filter`, igual que ya se hace con el sentinel.
+- [The process ends with a prefix held back] → only an incomplete sequence is lost, which drew nothing.
+- [It composes with `eat--filter`, an internal detail of eat] → it is added with `add-function` on the process filter, without naming `eat--filter`, as is already done with the sentinel.
 
 ## Migration Plan
 
-No hay datos ni opciones que migrar. Las sesiones vivas siguen como están hasta que se relanzan o se retoman. Para revertir, basta con revertir el commit.
+There is no data or options to migrate. Live sessions stay as they are until they are relaunched or resumed. To revert, reverting the commit is enough.

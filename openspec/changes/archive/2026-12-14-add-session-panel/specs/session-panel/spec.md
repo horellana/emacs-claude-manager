@@ -2,240 +2,240 @@
 
 ## Purpose
 
-Permite ver de un vistazo, desde Emacs, en qué estado está cada sesión de Claude Code lanzada desde Emacs, y operarlas (crear, abrir, renombrar, etiquetar, terminar y retomar) desde un único panel.
+Lets the user see at a glance, from Emacs, the state of each Claude Code session launched from Emacs, and operate on them (create, open, rename, tag, kill and resume) from a single panel.
 
 ## ADDED Requirements
 
-### Requirement: Lanzar sesiones transparentes desde Emacs
-El sistema SHALL lanzar cada sesión ejecutando el CLI oficial `claude` sin modificar en una terminal dentro de Emacs, usando la autenticación que el usuario ya tiene configurada (incluida la suscripción). El sistema MUST NOT modificar la configuración global de Claude Code del usuario.
+### Requirement: Launch transparent sessions from Emacs
+The system SHALL launch each session by running the official, unmodified `claude` CLI in a terminal inside Emacs, using the authentication the user already has configured (including the subscription). The system MUST NOT modify the user's global Claude Code configuration.
 
-#### Scenario: Crear una sesión desde el panel
-- **WHEN** el usuario crea una sesión desde el panel eligiendo un directorio
-- **THEN** se abre un buffer de terminal con Claude Code ejecutándose en ese directorio
-- **AND** la sesión aparece en el panel
+#### Scenario: Create a session from the panel
+- **WHEN** the user creates a session from the panel by choosing a directory
+- **THEN** a terminal buffer opens with Claude Code running in that directory
+- **AND** the session appears in the panel
 
-#### Scenario: La configuración global queda intacta
-- **GIVEN** el archivo de configuración global de Claude Code del usuario
-- **WHEN** el usuario crea, usa y termina sesiones desde Emacs
-- **THEN** ese archivo no cambia
+#### Scenario: The global configuration stays intact
+- **GIVEN** the user's global Claude Code configuration file
+- **WHEN** the user creates, uses and kills sessions from Emacs
+- **THEN** that file does not change
 
-#### Scenario: Sesiones fuera de Emacs no se ven afectadas
-- **WHEN** el usuario ejecuta `claude` en una terminal fuera de Emacs mientras hay sesiones en el panel
-- **THEN** esa sesión no aparece en el panel
-- **AND** esa sesión no envía eventos a Emacs
+#### Scenario: Sessions outside Emacs are not affected
+- **WHEN** the user runs `claude` in a terminal outside Emacs while there are sessions in the panel
+- **THEN** that session does not appear in the panel
+- **AND** that session does not send events to Emacs
 
-### Requirement: Dependencias verificadas antes de lanzar
-Antes de crear o retomar una sesión, el sistema SHALL comprobar que están disponibles todos los programas externos que necesita. Si falta alguno, MUST negarse con un error que nombre los que faltan, sin lanzar Claude Code ni registrar nada.
+### Requirement: Dependencies checked before launching
+Before creating or resuming a session, the system SHALL check that all the external programs it needs are available. If any is missing, it MUST refuse with an error that names the missing ones, without launching Claude Code or registering anything.
 
-#### Scenario: Falta un programa externo
-- **GIVEN** que `jq` no está instalado
-- **WHEN** el usuario crea una sesión
-- **THEN** el sistema muestra un error que nombra `jq`
-- **AND** no se lanza ningún proceso ni aparece ninguna fila nueva
+#### Scenario: An external program is missing
+- **GIVEN** that `jq` is not installed
+- **WHEN** the user creates a session
+- **THEN** the system shows an error that names `jq`
+- **AND** no process is launched and no new row appears
 
-#### Scenario: Retomar sin dependencias
-- **GIVEN** una sesión MUERTA y que `emacsclient` no está instalado
-- **WHEN** el usuario la retoma
-- **THEN** el sistema muestra un error que nombra `emacsclient` y la sesión sigue MUERTA
+#### Scenario: Resume without dependencies
+- **GIVEN** a MUERTA session and that `emacsclient` is not installed
+- **WHEN** the user resumes it
+- **THEN** the system shows an error that names `emacsclient` and the session stays MUERTA
 
-### Requirement: Listar solo sesiones lanzadas desde Emacs
-El panel SHALL listar exactamente las sesiones lanzadas desde Emacs con este sistema, vivas o muertas y aún registradas, en una lista plana sin agrupación jerárquica.
+### Requirement: List only sessions launched from Emacs
+The panel SHALL list exactly the sessions launched from Emacs with this system, alive or dead and still registered, in a flat list without hierarchical grouping.
 
-#### Scenario: Varias sesiones en proyectos distintos
-- **GIVEN** tres sesiones lanzadas desde Emacs en dos proyectos distintos
-- **WHEN** el usuario abre el panel
-- **THEN** el panel muestra tres filas en una sola lista, sin secciones por proyecto
+#### Scenario: Several sessions in different projects
+- **GIVEN** three sessions launched from Emacs in two different projects
+- **WHEN** the user opens the panel
+- **THEN** the panel shows three rows in a single list, without sections per project
 
-### Requirement: Estado observable de cada sesión
-El sistema SHALL mantener para cada sesión uno de estos estados: NECESITA-PERMISO, TERMINÓ, TRABAJANDO, ESPERA o MUERTA, derivado de los eventos de Claude Code y del proceso, y reflejarlo en el panel en a lo sumo 1 segundo desde el evento.
+### Requirement: Observable state of each session
+The system SHALL keep for each session one of these states: NECESITA-PERMISO, TERMINÓ, TRABAJANDO, ESPERA or MUERTA, derived from the Claude Code events and from the process, and reflect it in the panel within at most 1 second of the event.
 
-#### Scenario: El usuario envía un prompt
-- **WHEN** el usuario envía un prompt a una sesión
-- **THEN** la sesión pasa a TRABAJANDO
+#### Scenario: The user sends a prompt
+- **WHEN** the user sends a prompt to a session
+- **THEN** the session moves to TRABAJANDO
 
-#### Scenario: Claude pide permiso para una herramienta
-- **GIVEN** una sesión en TRABAJANDO
-- **WHEN** Claude Code pide al usuario permiso para continuar
-- **THEN** la sesión pasa a NECESITA-PERMISO
+#### Scenario: Claude asks for permission for a tool
+- **GIVEN** a session in TRABAJANDO
+- **WHEN** Claude Code asks the user for permission to continue
+- **THEN** the session moves to NECESITA-PERMISO
 
-#### Scenario: El usuario concede el permiso
-- **GIVEN** una sesión en NECESITA-PERMISO
-- **WHEN** el usuario responde y Claude Code continúa trabajando
-- **THEN** la sesión vuelve a TRABAJANDO
+#### Scenario: The user grants the permission
+- **GIVEN** a session in NECESITA-PERMISO
+- **WHEN** the user answers and Claude Code continues working
+- **THEN** the session goes back to TRABAJANDO
 
-#### Scenario: El usuario rechaza el permiso
-- **GIVEN** una sesión en NECESITA-PERMISO
-- **WHEN** el usuario rechaza el pedido de permiso
-- **THEN** la sesión pasa a ESPERA
+#### Scenario: The user rejects the permission
+- **GIVEN** a session in NECESITA-PERMISO
+- **WHEN** the user rejects the permission request
+- **THEN** the session moves to ESPERA
 
-#### Scenario: El usuario interrumpe a Claude
-- **GIVEN** una sesión en TRABAJANDO
-- **WHEN** el usuario interrumpe el turno (Esc)
-- **THEN** la sesión pasa a ESPERA
+#### Scenario: The user interrupts Claude
+- **GIVEN** a session in TRABAJANDO
+- **WHEN** the user interrupts the turn (Esc)
+- **THEN** the session moves to ESPERA
 
-#### Scenario: El turno termina por un error
-- **GIVEN** una sesión en TRABAJANDO
-- **WHEN** el turno de Claude Code termina por un error de la API
-- **THEN** la sesión pasa a TERMINÓ
+#### Scenario: The turn ends because of an error
+- **GIVEN** a session in TRABAJANDO
+- **WHEN** the Claude Code turn ends because of an API error
+- **THEN** the session moves to TERMINÓ
 
-#### Scenario: Claude termina su turno
-- **GIVEN** una sesión en TRABAJANDO
-- **WHEN** Claude Code termina de responder
-- **THEN** la sesión pasa a TERMINÓ
+#### Scenario: Claude finishes its turn
+- **GIVEN** a session in TRABAJANDO
+- **WHEN** Claude Code finishes responding
+- **THEN** the session moves to TERMINÓ
 
-#### Scenario: El usuario ya vio el resultado
-- **GIVEN** una sesión en TERMINÓ
-- **WHEN** el usuario visita el buffer de esa sesión
-- **THEN** la sesión pasa a ESPERA
+#### Scenario: The user has already seen the result
+- **GIVEN** a session in TERMINÓ
+- **WHEN** the user visits the buffer of that session
+- **THEN** the session moves to ESPERA
 
-#### Scenario: Claude termina con el buffer a la vista
-- **GIVEN** una sesión en TRABAJANDO cuyo buffer está en la ventana seleccionada
-- **WHEN** Claude Code termina de responder
-- **THEN** la sesión pasa directo a ESPERA
+#### Scenario: Claude finishes with the buffer in view
+- **GIVEN** a session in TRABAJANDO whose buffer is in the selected window
+- **WHEN** Claude Code finishes responding
+- **THEN** the session moves directly to ESPERA
 
-#### Scenario: Claude Code anuncia el fin de la sesión pero el proceso sigue vivo
-- **GIVEN** una sesión viva
-- **WHEN** Claude Code emite un fin de sesión (por ejemplo al limpiar o retomar otra conversación dentro del mismo proceso) y el proceso sigue ejecutándose
-- **THEN** la sesión no pasa a MUERTA y sigue mostrando sus estados en la misma fila
+#### Scenario: Claude Code announces the end of the session but the process is still alive
+- **GIVEN** a live session
+- **WHEN** Claude Code emits a session end (for example when clearing or resuming another conversation inside the same process) and the process keeps running
+- **THEN** the session does not move to MUERTA and keeps showing its states in the same row
 
-#### Scenario: El usuario limpia la conversación
-- **GIVEN** una sesión viva
-- **WHEN** el usuario ejecuta `/clear` en esa sesión
-- **THEN** la sesión no pasa a MUERTA y sigue mostrando sus estados en la misma fila
+#### Scenario: The user clears the conversation
+- **GIVEN** a live session
+- **WHEN** the user runs `/clear` in that session
+- **THEN** the session does not move to MUERTA and keeps showing its states in the same row
 
-#### Scenario: Sesión recién creada
-- **WHEN** se crea una sesión y aún no recibe ningún prompt
-- **THEN** la sesión está en ESPERA
+#### Scenario: Newly created session
+- **WHEN** a session is created and has not received any prompt yet
+- **THEN** the session is in ESPERA
 
-#### Scenario: El proceso termina
-- **WHEN** el proceso de Claude Code de una sesión termina por cualquier causa
-- **THEN** la sesión pasa a MUERTA
+#### Scenario: The process ends
+- **WHEN** the Claude Code process of a session ends for any reason
+- **THEN** the session moves to MUERTA
 
-### Requirement: Orden por atención
-El panel SHALL ordenar las sesiones por estado en este orden: NECESITA-PERMISO, TERMINÓ, TRABAJANDO, ESPERA, MUERTA; y, dentro de un mismo estado, por el cambio de estado más antiguo primero.
+### Requirement: Order by attention
+The panel SHALL sort sessions by state in this order: NECESITA-PERMISO, TERMINÓ, TRABAJANDO, ESPERA, MUERTA; and, within the same state, by the oldest state change first.
 
-#### Scenario: Una sesión pide permiso
-- **GIVEN** el panel muestra sesiones en TRABAJANDO y ESPERA
-- **WHEN** una sesión pasa a NECESITA-PERMISO
-- **THEN** esa sesión aparece primera en el panel
+#### Scenario: A session asks for permission
+- **GIVEN** the panel shows sessions in TRABAJANDO and ESPERA
+- **WHEN** a session moves to NECESITA-PERMISO
+- **THEN** that session appears first in the panel
 
-#### Scenario: Empate de estado
-- **GIVEN** dos sesiones en TERMINÓ, una desde hace 10 minutos y otra desde hace 1 minuto
-- **WHEN** el usuario mira el panel
-- **THEN** la de hace 10 minutos aparece antes
+#### Scenario: State tie
+- **GIVEN** two sessions in TERMINÓ, one for 10 minutes and the other for 1 minute
+- **WHEN** the user looks at the panel
+- **THEN** the one from 10 minutes ago appears first
 
-### Requirement: Contenido de cada fila
-Cada fila del panel SHALL mostrar el estado, el nombre, los tags y el tiempo transcurrido desde el último cambio de estado de la sesión.
+### Requirement: Content of each row
+Each row of the panel SHALL show the state, the name, the tags and the time elapsed since the session's last state change.
 
-#### Scenario: Fila de una sesión activa
-- **GIVEN** una sesión llamada "Fix parser" con tag `aoc-2026` que pasó a TRABAJANDO hace 10 segundos
-- **WHEN** el usuario mira el panel
-- **THEN** su fila muestra el estado TRABAJANDO, el nombre "Fix parser", el tag `aoc-2026` y un tiempo de unos 10 segundos
+#### Scenario: Row of an active session
+- **GIVEN** a session named "Fix parser" with tag `aoc-2026` that moved to TRABAJANDO 10 seconds ago
+- **WHEN** the user looks at the panel
+- **THEN** its row shows the state TRABAJANDO, the name "Fix parser", the tag `aoc-2026` and a time of about 10 seconds
 
-### Requirement: Nombre automático con prioridad del nombre manual
-El nombre de una sesión SHALL ser, en orden de prioridad: el nombre que le dio el usuario; si no hay, el título que Claude Code generó para la conversación; si no hay, el nombre del directorio de lanzamiento.
+### Requirement: Automatic name with priority for the manual name
+The name of a session SHALL be, in order of priority: the name the user gave it; if there is none, the title Claude Code generated for the conversation; if there is none, the name of the launch directory.
 
-#### Scenario: Sesión nueva sin título todavía
-- **WHEN** se crea una sesión en `~/Projects/cv-maker`
-- **THEN** su nombre es `cv-maker`
+#### Scenario: New session without a title yet
+- **WHEN** a session is created in `~/Projects/cv-maker`
+- **THEN** its name is `cv-maker`
 
-#### Scenario: Claude genera un título
-- **GIVEN** una sesión sin nombre manual
-- **WHEN** Claude Code genera un título para la conversación
-- **THEN** el nombre de la sesión pasa a ser ese título
+#### Scenario: Claude generates a title
+- **GIVEN** a session without a manual name
+- **WHEN** Claude Code generates a title for the conversation
+- **THEN** the session name becomes that title
 
-#### Scenario: El usuario renombra la sesión
-- **WHEN** el usuario renombra una sesión a "diseño-estados"
-- **THEN** su nombre es "diseño-estados"
-- **AND** sigue siéndolo aunque Claude Code genere o cambie su título
+#### Scenario: The user renames the session
+- **WHEN** the user renames a session to "diseño-estados"
+- **THEN** its name is "diseño-estados"
+- **AND** it stays that way even if Claude Code generates or changes its title
 
-#### Scenario: El usuario borra el nombre manual
-- **GIVEN** una sesión renombrada a "diseño-estados" cuyo título generado es "Fix parser"
-- **WHEN** el usuario la renombra con un texto vacío
-- **THEN** su nombre vuelve a ser "Fix parser"
+#### Scenario: The user removes the manual name
+- **GIVEN** a session renamed to "diseño-estados" whose generated title is "Fix parser"
+- **WHEN** the user renames it with an empty text
+- **THEN** its name is "Fix parser" again
 
-#### Scenario: El título automático no está disponible
-- **GIVEN** una sesión sin nombre manual
-- **WHEN** el título de Claude Code no se puede obtener
-- **THEN** la sesión conserva el nombre del directorio y el panel sigue funcionando
+#### Scenario: The automatic title is not available
+- **GIVEN** a session without a manual name
+- **WHEN** the Claude Code title cannot be obtained
+- **THEN** the session keeps the name of the directory and the panel keeps working
 
-### Requirement: Tags automáticos editables
-Al crear una sesión, el sistema SHALL asignarle como tags el nombre de la raíz del proyecto que contiene el directorio de lanzamiento y, si el directorio de lanzamiento es distinto de esa raíz, también el nombre del directorio de lanzamiento. El usuario SHALL poder reemplazar los tags de una sesión.
+### Requirement: Editable automatic tags
+When creating a session, the system SHALL assign it as tags the name of the root of the project that contains the launch directory and, if the launch directory is different from that root, also the name of the launch directory. The user SHALL be able to replace the tags of a session.
 
-#### Scenario: Lanzada en la raíz del proyecto
-- **WHEN** se crea una sesión en `~/Projects/emacs-claude-manager`
-- **THEN** sus tags son `emacs-claude-manager`
+#### Scenario: Launched in the project root
+- **WHEN** a session is created in `~/Projects/emacs-claude-manager`
+- **THEN** its tags are `emacs-claude-manager`
 
-#### Scenario: Lanzada en una subcarpeta
-- **WHEN** se crea una sesión en `~/Projects/emacs-claude-manager/lisp`
-- **THEN** sus tags son `emacs-claude-manager` y `lisp`
+#### Scenario: Launched in a subfolder
+- **WHEN** a session is created in `~/Projects/emacs-claude-manager/lisp`
+- **THEN** its tags are `emacs-claude-manager` and `lisp`
 
-#### Scenario: Lanzada fuera de un proyecto
-- **WHEN** se crea una sesión en un directorio que no pertenece a ningún proyecto
-- **THEN** su único tag es el nombre de ese directorio
+#### Scenario: Launched outside a project
+- **WHEN** a session is created in a directory that does not belong to any project
+- **THEN** its only tag is the name of that directory
 
-#### Scenario: El usuario edita los tags
-- **WHEN** el usuario cambia los tags de una sesión a `guix` y `urgente`
-- **THEN** la fila muestra exactamente `guix` y `urgente`
+#### Scenario: The user edits the tags
+- **WHEN** the user changes the tags of a session to `guix` and `urgente`
+- **THEN** the row shows exactly `guix` and `urgente`
 
-### Requirement: Persistencia entre reinicios de Emacs
-El sistema SHALL conservar, entre reinicios de Emacs, el registro de cada sesión con su identificador, el de su conversación, directorio, nombre manual, último título generado y tags.
+### Requirement: Persistence across Emacs restarts
+The system SHALL preserve, across Emacs restarts, the record of each session with its identifier, that of its conversation, directory, manual name, last generated title and tags.
 
-#### Scenario: Reiniciar Emacs
-- **GIVEN** una sesión renombrada a "diseño-estados" con tag `urgente`
-- **WHEN** el usuario cierra y vuelve a abrir Emacs y abre el panel
-- **THEN** la sesión aparece en estado MUERTA con nombre "diseño-estados" y tag `urgente`
+#### Scenario: Restart Emacs
+- **GIVEN** a session renamed to "diseño-estados" with tag `urgente`
+- **WHEN** the user closes and reopens Emacs and opens the panel
+- **THEN** the session appears in state MUERTA with the name "diseño-estados" and tag `urgente`
 
-#### Scenario: El nombre automático sobrevive al reinicio
-- **GIVEN** una sesión sin nombre manual cuyo título generado es "Fix parser"
-- **WHEN** el usuario reinicia Emacs y abre el panel
-- **THEN** la sesión aparece MUERTA con el nombre "Fix parser"
+#### Scenario: The automatic name survives the restart
+- **GIVEN** a session without a manual name whose generated title is "Fix parser"
+- **WHEN** the user restarts Emacs and opens the panel
+- **THEN** the session appears MUERTA with the name "Fix parser"
 
-#### Scenario: Registro ilegible
-- **GIVEN** que el archivo de registro está corrupto o tiene un formato desconocido
-- **WHEN** el usuario abre el panel
-- **THEN** el panel se abre vacío e informa del problema
-- **AND** el contenido original se conserva sin cambios en un archivo aparte, que el aviso nombra
+#### Scenario: Unreadable registry
+- **GIVEN** that the registry file is corrupt or has an unknown format
+- **WHEN** the user opens the panel
+- **THEN** the panel opens empty and reports the problem
+- **AND** the original content is kept unchanged in a separate file, which the warning names
 
-### Requirement: Retomar sesiones muertas
-El usuario SHALL poder retomar desde el panel una sesión MUERTA. Retomarla relanza Claude Code sobre la misma conversación, en el mismo directorio, conservando su nombre y sus tags.
+### Requirement: Resume dead sessions
+The user SHALL be able to resume a MUERTA session from the panel. Resuming it relaunches Claude Code on the same conversation, in the same directory, keeping its name and tags.
 
-#### Scenario: Retomar tras reiniciar Emacs
-- **GIVEN** una sesión MUERTA llamada "diseño-estados"
-- **WHEN** el usuario la retoma desde el panel
-- **THEN** se abre una terminal con la misma conversación de Claude Code
-- **AND** la fila sigue llamándose "diseño-estados" y pasa a ESPERA
+#### Scenario: Resume after restarting Emacs
+- **GIVEN** a MUERTA session named "diseño-estados"
+- **WHEN** the user resumes it from the panel
+- **THEN** a terminal opens with the same Claude Code conversation
+- **AND** the row is still named "diseño-estados" and moves to ESPERA
 
-### Requirement: Terminar y olvidar sesiones
-El usuario SHALL poder terminar una sesión viva desde el panel y SHALL poder eliminar del registro una sesión MUERTA. Ambas acciones MUST pedir confirmación.
+### Requirement: Kill and forget sessions
+The user SHALL be able to kill a live session from the panel and SHALL be able to delete a MUERTA session from the registry. Both actions MUST ask for confirmation.
 
-#### Scenario: Terminar una sesión viva
-- **WHEN** el usuario pide terminar una sesión viva y confirma
-- **THEN** el proceso de Claude Code termina y la sesión pasa a MUERTA
+#### Scenario: Kill a live session
+- **WHEN** the user asks to kill a live session and confirms
+- **THEN** the Claude Code process ends and the session moves to MUERTA
 
-#### Scenario: Olvidar una sesión muerta
-- **WHEN** el usuario pide eliminar una sesión MUERTA y confirma
-- **THEN** la sesión desaparece del panel y del registro
+#### Scenario: Forget a dead session
+- **WHEN** the user asks to delete a MUERTA session and confirms
+- **THEN** the session disappears from the panel and the registry
 
-#### Scenario: El usuario cancela
-- **WHEN** el usuario pide terminar una sesión y no confirma
-- **THEN** la sesión sigue igual
+#### Scenario: The user cancels
+- **WHEN** the user asks to kill a session and does not confirm
+- **THEN** the session stays the same
 
-### Requirement: Comandos con teclas de una sola pulsación
-El panel SHALL ofrecer comandos de una tecla al estilo magit: abrir el buffer de la sesión, crear, renombrar, editar tags, terminar, retomar, refrescar, moverse entre filas y mostrar un menú con todos los comandos disponibles.
+### Requirement: Single-key commands
+The panel SHALL offer magit-style single-key commands: open the session buffer, create, rename, edit tags, kill, resume, refresh, move between rows and show a menu with all the available commands.
 
-#### Scenario: Abrir una sesión
-- **WHEN** el usuario pulsa la tecla de abrir sobre una fila de una sesión viva
-- **THEN** se muestra el buffer de terminal de esa sesión
+#### Scenario: Open a session
+- **WHEN** the user presses the open key on the row of a live session
+- **THEN** the terminal buffer of that session is shown
 
-#### Scenario: Menú de ayuda
-- **WHEN** el usuario pulsa la tecla de ayuda en el panel
-- **THEN** se muestra un menú con todos los comandos del panel y sus teclas
+#### Scenario: Help menu
+- **WHEN** the user presses the help key in the panel
+- **THEN** a menu is shown with all the panel commands and their keys
 
-### Requirement: Emacs no se bloquea
-Recibir eventos de las sesiones y actualizar el panel MUST NOT bloquear la interacción del usuario con Emacs de forma perceptible, y el procesamiento de cada evento MUST NOT demorar a Claude Code más de 50 ms.
+### Requirement: Emacs does not block
+Receiving session events and updating the panel MUST NOT perceptibly block the user's interaction with Emacs, and processing each event MUST NOT delay Claude Code more than 50 ms.
 
-#### Scenario: Varias sesiones trabajando a la vez
-- **GIVEN** cuatro sesiones en TRABAJANDO que generan eventos continuamente
-- **WHEN** el usuario edita un archivo en otro buffer
-- **THEN** la edición responde sin pausas perceptibles
+#### Scenario: Several sessions working at once
+- **GIVEN** four sessions in TRABAJANDO that generate events continuously
+- **WHEN** the user edits a file in another buffer
+- **THEN** editing responds without perceptible pauses

@@ -2,43 +2,43 @@
 
 ## Why
 
-Todas las celdas del panel son texto plano. Para saber qué sesión te necesita hay que leer la columna Estado fila por fila, y los datos secundarios (Herr., Sub, Ctx, WT, Host) pesan visualmente lo mismo que lo urgente. Con varias sesiones abiertas, una PERMISO o un contexto casi lleno pasan desapercibidos.
+All the panel cells are plain text. To know which session needs you, you have to read the Estado (state) column row by row, and the secondary data (Herr. (tool), Sub, Ctx, WT, Host) weigh visually the same as what is urgent. With several sessions open, a PERMISO or an almost full context go unnoticed.
 
 ## What Changes
 
-- El panel usa colores que codifican **cuánta atención necesita cada sesión**, no el tipo de dato:
-  - PERMISO destaca como error y TERMINÓ como éxito, ambos en negrita, y el nombre de esas filas va en negrita;
-  - TRABAJANDO queda sin color, ESPERA atenuada y las filas MUERTAS atenuadas enteras;
-  - MUERTA (conexión) muestra el estado como advertencia, porque hay que actuar.
-- Los datos secundarios van atenuados y solo destacan al cruzar un umbral:
-  - Ctx en advertencia desde el 70 % y en error desde el 90 %;
-  - Tiempo en advertencia cuando una sesión PERMISO o TERMINÓ lleva 5 minutos o más sin atender;
-  - `?` de WT y de Host en advertencia; `—`, `…` y `local` atenuados.
-- Cada color es un face propio con nombre `claude-manager-…`, agrupado en `claude-manager-faces` y personalizable con `customize-group`, `customize-face` o `set-face-attribute`.
-- Los faces heredan de faces estándar (`error`, `warning`, `success`, `shadow`, `bold`, `font-lock-*`), así que se adaptan al tema del usuario. Ninguno fija colores.
-- Los umbrales de Ctx y de Tiempo son `defcustom`.
-- Tooltips (`help-echo`) en Estado, Ctx y WT que explican la celda.
-- Las capturas del README se regeneran con un tema nativo para que muestren los colores.
-- Fuera de alcance:
-  - el dispatch (transient), que ya usa los faces de transient;
-  - el encabezado de la tabla, que dibuja `tabulated-list` con `header-line`;
-  - la línea de modo, donde el paquete no muestra nada.
+- The panel uses colors that encode **how much attention each session needs**, not the type of data:
+  - PERMISO stands out as an error and TERMINÓ as a success, both in bold, and the name of those rows is in bold;
+  - TRABAJANDO stays without color, ESPERA dimmed and the MUERTA rows dimmed entirely;
+  - MUERTA (conexión) (dead: connection) shows the state as a warning, because action is required.
+- The secondary data are dimmed and only stand out when crossing a threshold:
+  - Ctx as a warning from 70% and as an error from 90%;
+  - Tiempo (time) as a warning when a PERMISO or TERMINÓ session has been unattended for 5 minutes or more;
+  - `?` of WT and of Host as a warning; `—`, `…` and `local` dimmed.
+- Each color is its own face with the name `claude-manager-…`, grouped in `claude-manager-faces` and customizable with `customize-group`, `customize-face` or `set-face-attribute`.
+- The faces inherit from standard faces (`error`, `warning`, `success`, `shadow`, `bold`, `font-lock-*`), so they adapt to the user's theme. None sets colors.
+- The thresholds of Ctx and of Tiempo are `defcustom`.
+- Tooltips (`help-echo`) on Estado, Ctx and WT that explain the cell.
+- The README screenshots are regenerated with a native theme so that they show the colors.
+- Out of scope:
+  - the dispatch (transient), which already uses transient's faces;
+  - the table header, which `tabulated-list` draws with `header-line`;
+  - the mode line, where the package shows nothing.
 
 ## Capabilities
 
 ### New Capabilities
 
-Ninguna.
+None.
 
 ### Modified Capabilities
 
-- `session-panel`: nuevo requisito "Colores del panel adaptados al tema", que fija qué face lleva cada celda según el estado y los umbrales, que los faces sean personalizables y que no fijen colores.
+- `session-panel`: new requirement "Panel colors adapted to the theme", which fixes which face each cell carries according to the state and the thresholds, that the faces are customizable and that they set no colors.
 
 ## Impact
 
-- `claude-manager-panel.el`: `defgroup`, `defface` y `defcustom` nuevos; las celdas de `claude-manager-panel--entries` se construyen con `propertize`.
-- `claude-manager-worktrees.el`: la celda WT necesita distinguir `?`, `…` y la marca `*` para aplicar el face. El texto de la celda no cambia.
-- Tests ERT nuevos para los faces de cada celda. Los tests actuales comparan texto con `equal` o `string=`, que ignoran las propiedades, así que siguen valiendo.
-- `docs/screenshots/render.el` y las capturas del README.
-- README: sección sobre cómo personalizar los colores.
-- Sin dependencias nuevas.
+- `claude-manager-panel.el`: new `defgroup`, `defface` and `defcustom`; the cells of `claude-manager-panel--entries` are built with `propertize`.
+- `claude-manager-worktrees.el`: the WT cell needs to distinguish `?`, `…` and the `*` mark to apply the face. The text of the cell does not change.
+- New ERT tests for the faces of each cell. The current tests compare text with `equal` or `string=`, which ignore properties, so they remain valid.
+- `docs/screenshots/render.el` and the README screenshots.
+- README: section on how to customize the colors.
+- No new dependencies.

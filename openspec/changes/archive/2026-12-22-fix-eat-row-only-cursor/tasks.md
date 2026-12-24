@@ -1,10 +1,10 @@
 # Tasks
 
-## 1. Posición del cursor
+## 1. Cursor position
 
-- [x] 1.1 En `claude-manager-host-eat.el`, reescribir la salida del proceso de cada sesión según las decisiones 1 a 3 del diseño. Verificar con tests: (a) `ESC[nH` y `ESC[nf` dejan el cursor en la fila `n`, columna 1; (b) lo mismo con la secuencia partida en cualquier punto entre dos lecturas; (c) `ESC[H`, `ESC[n;mH`, `ESC[;mH`, las secuencias privadas y las de otra letra pasan intactas; (d) el estado retenido de una sesión no llega a otra; (e) una terminal eat ajena a claude-manager no cambia. Los tests existentes siguen en verde.
+- [x] 1.1 In `claude-manager-host-eat.el`, rewrite the output of each session's process according to decisions 1 to 3 of the design. Verify with tests: (a) `ESC[nH` and `ESC[nf` leave the cursor in row `n`, column 1; (b) the same with the sequence split at any point between two reads; (c) `ESC[H`, `ESC[n;mH`, `ESC[;mH`, private sequences and those with another letter pass through intact; (d) the held-back state of one session does not reach another; (e) an eat terminal unrelated to claude-manager does not change. The existing tests stay green.
 
-## 2. Verificación integrada
+## 2. Integrated verification
 
-- [x] 2.1 Ejecutar `make test` completo, `make lint` y `make compile`. Verificar que no hay fallos nuevos.
-- [x] 2.2 Prueba manual contra el Mac: retomar en Emacs una sesión remota que se veía desordenada. Verificar que se dibuja bien al retomarla, tras varios turnos y al cambiar el tamaño de la ventana, y que el scroll de la conversación responde.
+- [x] 2.1 Run the full `make test`, `make lint` and `make compile`. Verify that there are no new failures.
+- [x] 2.2 Manual test against the Mac: resume in Emacs a remote session that looked garbled. Verify that it is drawn correctly on resume, after several turns and on changing the window size, and that scrolling the conversation responds.

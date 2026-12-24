@@ -1,11 +1,11 @@
 # Tasks
 
-## 1. Opción y ajuste por sesión
+## 1. Option and per-session setting
 
-- [x] 1.1 Añadir la opción `claude-manager-scroll-speed` (3 por defecto) e incluir `env.CLAUDE_CODE_SCROLL_SPEED` en el JSON de `--settings`. Verificar con tests: valor por defecto, valor elegido, `nil` y valores no válidos sin clave `env`, sesión remota, retomar con el valor actual, y los hooks sin cambios. `nice -n 20 make` pasa completo.
-- [x] 1.2 Documentar la opción en `README.md`: qué hace, valor por defecto, que se aplica al crear o retomar, y que `nil` respeta la configuración propia de Claude Code. Verificar que el ejemplo `setopt` del README se evalúa sin error.
+- [x] 1.1 Add the option `claude-manager-scroll-speed` (3 by default) and include `env.CLAUDE_CODE_SCROLL_SPEED` in the `--settings` JSON. Verify with tests: default value, chosen value, `nil` and invalid values without an `env` key, remote session, resume with the current value, and the hooks unchanged. `nice -n 20 make` passes in full.
+- [x] 1.2 Document the option in `README.md`: what it does, default value, that it is applied on create or resume, and that `nil` respects Claude Code's own configuration. Verify that the README's `setopt` example evaluates without error.
 
-## 2. Comprobación con Claude Code real
+## 2. Check with real Claude Code
 
-- [x] 2.1 Prueba manual: en una sesión local nueva y en una remota, una muesca de la rueda avanza 3 líneas; con la opción en `nil`, avanza 1 si el usuario no tiene otra velocidad configurada. Anotar el resultado en esta tarea.
-  Resultado (2026-12-22, Claude Code 2.1.355 en local): el usuario confirmó con su ratón que funciona en una sesión local y en una del Mac. Medido aparte en local, con eventos de rueda enviados al terminal y el JSON que genera el código: 3 líneas por evento con el valor por defecto y 1 con `nil`. El caso `nil` no se probó en el Mac.
+- [x] 2.1 Manual test: in a new local session and in a remote one, one notch of the wheel advances 3 lines; with the option set to `nil`, it advances 1 if the user has no other speed configured. Note the result in this task.
+  Result (2026-12-22, Claude Code 2.1.355 locally): the user confirmed with their mouse that it works in a local session and in one on the Mac. Measured separately locally, with wheel events sent to the terminal and the JSON the code generates: 3 lines per event with the default value and 1 with `nil`. The `nil` case was not tested on the Mac.

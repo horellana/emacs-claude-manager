@@ -1,11 +1,11 @@
 # Tasks
 
-## 1. Redisplays sobrantes
+## 1. Extra redisplays
 
-- [x] 1.1 En `claude-manager-host-start` (`claude-manager-host-eat.el`), fijar en el buffer de la sesión las opciones de las decisiones 1 y 2 del diseño. Verificar con tests: (a) al volver de la lectura, el buffer contiene la salida y no queda ningún timer de cola pendiente; (b) tras una salida, ningún timer de eat para ese buffer vence en los segundos siguientes; (c) lo mismo con el buffer sin mostrar; (d) una salida partida en trozos deja el mismo contenido que entera; (e) los valores globales de las tres opciones y los de una terminal eat ajena no cambian. Los tests existentes siguen en verde.
+- [x] 1.1 In `claude-manager-host-start` (`claude-manager-host-eat.el`), set in the session buffer the options of design decisions 1 and 2. Verify with tests: (a) on return from the read, the buffer contains the output and no queue timer is left pending; (b) after an output, no eat timer for that buffer expires in the following seconds; (c) the same with the buffer not shown; (d) an output split into chunks leaves the same content as a whole one; (e) the global values of the three options and those of an unrelated eat terminal do not change. The existing tests stay green.
 
-## 2. Verificación integrada
+## 2. Integrated verification
 
-- [x] 2.1 Ejecutar `make test` completo, `make lint` y `make compile`. Verificar que no hay fallos nuevos.
-- [x] 2.2 Medir la CPU de Emacs PGTK con el código del change, no con las opciones puestas a mano, en la reproducción de la propuesta, con sesión visible y oculta. Verificar que queda por debajo del 60 % del valor sin el change en ambos casos.
-- [x] 2.3 Prueba manual en el Emacs del usuario con sesiones relanzadas: verificar que la CPU baja con el spinner activo y que no hay parpadeo molesto en respuestas largas ni al retomar una conversación larga.
+- [x] 2.1 Run the full `make test`, `make lint` and `make compile`. Verify that there are no new failures.
+- [x] 2.2 Measure the CPU of PGTK Emacs with the change's code, not with the options set by hand, in the proposal's reproduction, with the session visible and hidden. Verify that it stays below 60 % of the value without the change in both cases.
+- [x] 2.3 Manual test in the user's Emacs with relaunched sessions: verify that CPU goes down with the spinner active and that there is no annoying flicker in long responses or when resuming a long conversation.

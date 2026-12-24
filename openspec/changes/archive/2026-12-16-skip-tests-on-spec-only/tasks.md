@@ -1,27 +1,27 @@
 # Tasks
 
-## 1. Script de cambios (D3, D4)
+## 1. Changes script (D3, D4)
 
-- [x] 1.1 Escribir los tests de `.github/scripts/ci-changes` en `test/claude-manager-ci-changes-test.el` y verlos fallar porque falta el script. Casos:
-  - solo `openspec/…` → `tests=false`, `openspec=true`;
-  - solo código → `tests=true`, `openspec=false`;
-  - mezcla → ambos `true`;
-  - lista vacía → ambos `true`;
-  - una ruta `openspec` sin barra o `openspecx/…` cuenta como código;
-  - líneas en blanco intercaladas no cuentan.
-- [x] 1.2 Implementar `.github/scripts/ci-changes` y verificar que los tests de 1.1 pasan con `make test`.
+- [x] 1.1 Write the tests of `.github/scripts/ci-changes` in `test/claude-manager-ci-changes-test.el` and see them fail because the script is missing. Cases:
+  - only `openspec/…` → `tests=false`, `openspec=true`;
+  - only code → `tests=true`, `openspec=false`;
+  - mix → both `true`;
+  - empty list → both `true`;
+  - a path `openspec` without slash or `openspecx/…` counts as code;
+  - interspersed blank lines do not count.
+- [x] 1.2 Implement `.github/scripts/ci-changes` and verify that the tests of 1.1 pass with `make test`.
 
 ## 2. Workflow (D1, D2, D4, D5)
 
-- [x] 2.1 Agregar el job `changes` y condicionar los pasos del job `test (31.1)` a `needs.changes.outputs.tests`. El check se sigue llamando `test (31.1)`. Se verifica con `actionlint` si está disponible y con el PR: en este PR, que toca código, la suite corre completa.
-- [x] 2.2 Agregar el job `openspec` (Node con `setup-node` fijado por SHA, `@fission-ai/openspec@2.4.1`, `openspec validate --all --strict --no-interactive`), condicionado a `needs.changes.outputs.openspec`. Se verifica con el PR: este PR toca `openspec/`, así que el job corre y pasa.
-- [x] 2.3 Documentar en la sección de CI de `README.md` que los PR que solo tocan `openspec/` no corren la suite y sí se validan con OpenSpec. Se verifica con la revisión del diff.
+- [x] 2.1 Add the `changes` job and condition the steps of the `test (31.1)` job on `needs.changes.outputs.tests`. The check is still called `test (31.1)`. It is verified with `actionlint` if available and with the PR: in this PR, which touches code, the whole suite runs.
+- [x] 2.2 Add the `openspec` job (Node with `setup-node` pinned by SHA, `@fission-ai/openspec@2.4.1`, `openspec validate --all --strict --no-interactive`), conditioned on `needs.changes.outputs.openspec`. It is verified with the PR: this PR touches `openspec/`, so the job runs and passes.
+- [x] 2.3 Document in the CI section of `README.md` that PRs that only touch `openspec/` do not run the suite and are validated with OpenSpec. It is verified with the review of the diff.
 
-## 3. Integración
+## 3. Integration
 
-- [x] 3.1 Comprobar con un PR de prueba que solo toca `openspec/` (rama desechable, sin mergear) que `test (31.1)` termina en verde en menos de 1 min sin correr la suite, que `openspec` corre, y que el PR queda mergeable. Se verifica con el run enlazado en el PR.
+- [x] 3.1 Check with a test PR that only touches `openspec/` (throwaway branch, without merging) that `test (31.1)` ends in green in less than 1 min without running the suite, that `openspec` runs, and that the PR stays mergeable. It is verified with the run linked in the PR.
 
 ## Workflow follow-up
 
-- Con aprobación explícita del usuario, decidir si `openspec` pasa a ser check obligatorio en `dev` y `main`.
-- Archivar el cambio cuando el PR esté mergeado.
+- With the user's explicit approval, decide whether `openspec` becomes a required check on `dev` and `main`.
+- Archive the change when the PR is merged.

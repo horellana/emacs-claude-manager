@@ -2,71 +2,71 @@
 
 ## Context
 
-Ver proposal.md (Why). Hoy hay tres usos del servidor de Emacs:
+See proposal.md (Why). Today there are three uses of the Emacs server:
 
-- Hook local: `emacsclient --no-wait --eval "(claude-manager-hook-receive ID B64)"`, desacoplado y con `timeout 60`.
-- Hook remoto (`--nc`): el mismo `-eval` escrito a mano en el protocolo de `server.el` por `nc -U` sobre el socket que `ssh -R` reenvía a `~/.cache/claude-manager/<id>-<nonce>.sock`.
-- Contraseña del llavero: el script de lanzamiento remoto envía `-eval (claude-manager-remote-password "NONCE")` y lee la respuesta `-print` con `sed`.
+- Local hook: `emacsclient --no-wait --eval "(claude-manager-hook-receive ID B64)"`, detached and with `timeout 60`.
+- Remote hook (`--nc`): the same `-eval` written by hand in the `server.el` protocol with `nc -U` over the socket that `ssh -R` forwards to `~/.cache/claude-manager/<id>-<nonce>.sock`.
+- Keychain password: the remote launch script sends `-eval (claude-manager-remote-password "NONCE")` and reads the `-print` response with `sed`.
 
-`claude-manager-ensure-server` arranca `server-start` si hace falta. El registry no guarda ni el socket ni el `--settings`: ambos se generan en cada lanzamiento o retoma. `json-parse-string` de Emacs 31.1 rechaza con `json-object-too-deep` a partir de unos 10000 niveles (medido) y no crea símbolos.
+`claude-manager-ensure-server` starts `server-start` if needed. The registry stores neither the socket nor the `--settings`: both are generated on each launch or resume. `json-parse-string` of Emacs 31.1 rejects with `json-object-too-deep` from about 10000 levels (measured) and does not create symbols.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Ningún proceso que pueda conectarse al canal, local o remoto, puede ejecutar código en Emacs.
-- Un único camino para eventos y contraseña, sin `server.el` ni `emacsclient`.
-- Validación positiva en el borde; impacto de un mensaje falso acotado a estados del panel.
+- No process that can connect to the channel, local or remote, can execute code in Emacs.
+- A single path for events and password, without `server.el` or `emacsclient`.
+- Positive validation at the edge; impact of a false message bounded to panel states.
 
 **Non-Goals:**
-- Autenticar al emisor dentro del usuario: un proceso del mismo usuario (incluido el agente) puede seguir enviando eventos falsos de una sesión conocida. Un token por sesión no ayuda porque el agente lo leería del mismo `--settings`.
-- Cambiar el transporte remoto (`ssh -R`) o el directorio remoto de sockets.
-- Compatibilidad con sesiones lanzadas por una versión anterior del paquete.
+- Authenticating the sender within the user: a process of the same user (including the agent) can still send false events of a known session. A token per session does not help because the agent would read it from the same `--settings`.
+- Changing the remote transport (`ssh -R`) or the remote socket directory.
+- Compatibility with sessions launched by a previous version of the package.
 
 ## Decisions
 
-### D1. Listener propio con `make-network-process`
-Un servidor `:family 'local :server t` con `:filter` y `:sentinel`; cada conexión acumula en un buffer de texto propio (o una cadena en la propiedad del proceso). El filtro solo acumula, comprueba el tope de 16 KiB y, al ver `\n`, encola la línea con un timer de 0 s y cierra (o responde y cierra en `password`).
-Alternativas: seguir con `server.el` restringiendo funciones (imposible: `server.el` evalúa siempre); TCP en localhost con token (accesible a todos los usuarios de la máquina, exige bash `/dev/tcp`).
+### D1. Own listener with `make-network-process`
+A `:family 'local :server t` server with `:filter` and `:sentinel`; each connection accumulates into its own text buffer (or a string in the process property). The filter only accumulates, checks the 16 KiB cap and, on seeing `\n`, queues the line with a 0 s timer and closes (or responds and closes on `password`).
+Alternatives: keeping `server.el` and restricting functions (impossible: `server.el` always evaluates); TCP on localhost with a token (accessible to all users of the machine, requires bash `/dev/tcp`).
 
-### D2. JSON de una línea, sin capa intermedia
-`{"v":1,"op":"event","emacs_id":"<uuid>","event":{...}}` y `{"v":1,"op":"password","nonce":"<8hex>"}`; respuesta de `password`: `{"password":"..."}` o `{"password":null}`. El script lo construye con `jq -c` (una línea, escapes resueltos) y lee la respuesta con `jq -r`.
-Alternativas: sexps (`read` interna símbolos, admite `#1=`, invita a `eval`, difícil de escribir en `sh`); línea ad-hoc con JSON en base64 (validable con una regex, pero dos formatos; el base64 solo existía para el `-eval` de `server.el`).
+### D2. Single-line JSON, without an intermediate layer
+`{"v":1,"op":"event","emacs_id":"<uuid>","event":{...}}` and `{"v":1,"op":"password","nonce":"<8hex>"}`; response to `password`: `{"password":"..."}` or `{"password":null}`. The script builds it with `jq -c` (one line, escapes resolved) and reads the response with `jq -r`.
+Alternatives: sexps (`read` interns symbols, admits `#1=`, invites `eval`, hard to write in `sh`); ad hoc line with JSON in base64 (validatable with a regex, but two formats; the base64 only existed for the `-eval` of `server.el`).
 
-### D3. Validación en capas
-1. Tope de 16 KiB (16384 bytes UTF-8, contando el `\n` final) antes de parsear y una sola línea por conexión.
-2. `json-parse-string` (`:object-type 'hash-table`, `:null-object nil`, `:false-object :false`) dentro de `condition-case`. Con tablas hash las claves quedan como cadenas: con `'alist` Emacs 31.1 interna cada clave (medido), y un emisor podría hacer crecer el obarray con claves inventadas.
-3. Sobre estricto: objeto; conjunto de claves exacto por operación; `v` = 1 (entero); `op` ∈ {event, password}.
-4. `event`: `emacs_id` y `session_id` con regex UUID anclada; `hook_event_name` ∈ lista de eventos registrados en `claude-manager-hooks`; opcionales (`notification_type`, `reason`, `transcript_path`, `tool_name`, `agent_id`) cadenas de 4096 caracteres como máximo, de lo contrario se descarta el evento; claves extra ignoradas.
-5. El resultado es el mismo plist que hoy produce `claude-manager-events--parse`, de modo que `claude-manager-events-apply` y lo que sigue no cambian.
-Errores: siempre silencio y cierre; nunca `display-warning` por entrada externa (evita que un emisor llene `*Warnings*`).
+### D3. Layered validation
+1. Cap of 16 KiB (16384 UTF-8 bytes, counting the final `\n`) before parsing and a single line per connection.
+2. `json-parse-string` (`:object-type 'hash-table`, `:null-object nil`, `:false-object :false`) inside `condition-case`. With hash tables the keys remain strings: with `'alist` Emacs 31.1 interns each key (measured), and a sender could make the obarray grow with invented keys.
+3. Strict envelope: object; exact set of keys per operation; `v` = 1 (integer); `op` ∈ {event, password}.
+4. `event`: `emacs_id` and `session_id` with an anchored UUID regex; `hook_event_name` ∈ list of events registered in `claude-manager-hooks`; optional ones (`notification_type`, `reason`, `transcript_path`, `tool_name`, `agent_id`) strings of 4096 characters at most, otherwise the event is discarded; extra keys ignored.
+5. The result is the same plist that `claude-manager-events--parse` produces today, so that `claude-manager-events-apply` and what follows do not change.
+Errors: always silence and close; never `display-warning` for external input (it keeps a sender from filling `*Warnings*`).
 
-### D4. Límites
-Plazo de 5 s por conexión (timer por conexión, cancelado al cerrar), tope de 32 conexiones abiertas (la 33.ª se cierra en el acto), una petición por conexión. Valores en constantes internas, no `defcustom`.
+### D4. Limits
+5 s deadline per connection (timer per connection, cancelled on close), cap of 32 open connections (the 33rd is closed immediately), one request per connection. Values in internal constants, not `defcustom`.
 
-### D5. Contraseña de un solo uso
-Se mantiene la tabla nonce → contraseña con caducidad; la lectura borra la entrada. El orden de lanzamiento no cambia: el script remoto pide la contraseña y desbloquea el llavero antes de ejecutar `claude`, de modo que el nonce visible en `ps` ya está consumido cuando arranca el agente.
+### D5. Single-use password
+The nonce → password table with expiry is kept; reading removes the entry. The launch order does not change: the remote script requests the password and unlocks the keychain before running `claude`, so the nonce visible in `ps` is already consumed when the agent starts.
 
-### D6. Socket local
-Directorio `$XDG_RUNTIME_DIR/claude-manager/` o, sin esa variable, `/tmp/claude-manager-<uid>/`. Se crea con modo 0700; si existe, se exige dueño = uid de Emacs y modo sin bits de grupo ni otros, o se niega a lanzar nombrando el directorio. Socket `<16 hex aleatorios>.sock`, `set-file-modes` 0600 tras crearlo. Se abre perezosamente desde la verificación de dependencias de crear/retomar y se cierra (y se borra) en `kill-emacs-hook`. En cada crear/retomar se comprueba que el listener sigue vivo y el archivo del socket existe (p. ej. `/run/user/UID` borrado al cerrar sesión con un Emacs daemon vivo); si no, se cierra lo que quede y se abre un socket nuevo. Al abrirlo se borran los `*.sock` del directorio que rechazan la conexión (un intento de conexión no bloqueante por socket, con `:nowait`).
+### D6. Local socket
+Directory `$XDG_RUNTIME_DIR/claude-manager/` or, without that variable, `/tmp/claude-manager-<uid>/`. It is created with mode 0700; if it exists, owner = Emacs uid and a mode without group or other bits are required, otherwise it refuses to launch, naming the directory. Socket `<16 random hex>.sock`, `set-file-modes` 0600 after creating it. It is opened lazily from the dependency check of create/resume and closed (and deleted) in `kill-emacs-hook`. On each create/resume it is checked that the listener is still alive and the socket file exists (e.g. `/run/user/UID` deleted on logout with an Emacs daemon alive); if not, whatever remains is closed and a new socket is opened. When opening it, the `*.sock` files of the directory that refuse the connection are deleted (one non-blocking connection attempt per socket, with `:nowait`).
 
-### D7. Script de hook con un solo modo
-`claude-manager-hook EMACS-ID SOCKET JQ TIMEOUT NC`: valida el UUID, construye el mensaje con `jq -c --arg id` y lo envía con `timeout 60 nc -U` desacoplado (stdio a `/dev/null`, en segundo plano), saliendo siempre con 0. `base64` y `emacsclient` dejan de ser dependencias, en local y en el remoto: el script de lanzamiento remoto lee la contraseña con `jq -r` en vez de `sed` + `base64 -d`, y el preflight remoto deja de exigir `base64`.
+### D7. Hook script with a single mode
+`claude-manager-hook EMACS-ID SOCKET JQ TIMEOUT NC`: validates the UUID, builds the message with `jq -c --arg id` and sends it with `timeout 60 nc -U` detached (stdio to `/dev/null`, in the background), always exiting with 0. `base64` and `emacsclient` stop being dependencies, locally and on the remote: the remote launch script reads the password with `jq -r` instead of `sed` + `base64 -d`, and the remote preflight stops requiring `base64`.
 
-### D8. Dependencias locales
-La resolución de programas locales sustituye `emacsclient` y `base64` por `nc` y comprueba `-U` con la misma prueba que el preflight remoto (`nc -h` muestra `-U`). Ruta absoluta pasada al script, sin búsqueda en PATH. La prueba de `-U` es la única espera síncrona del paquete: se ejecuta una sola vez por binario de `nc` (ruta y fecha de modificación) con un tope de 5 s y su resultado se guarda; la función queda en la lista permitida de la prueba de no bloqueo con su motivo. Alternativas: prueba asíncrona dentro de una operación (cambia el flujo y el momento de los errores de crear en local); prueba al cargar (el primer crear tras arrancar podría negarse).
+### D8. Local dependencies
+The resolution of local programs replaces `emacsclient` and `base64` with `nc` and checks `-U` with the same test as the remote preflight (`nc -h` shows `-U`). Absolute path passed to the script, without a PATH search. The `-U` test is the only synchronous wait of the package: it runs only once per `nc` binary (path and modification date) with a 5 s cap and its result is stored; the function stays in the allowed list of the non-blocking test with its reason. Alternatives: asynchronous test inside an operation (changes the flow and the moment of the errors of a local create); test on load (the first create after startup could refuse).
 
-### D9. Corte limpio
-Se eliminan `claude-manager-hook-receive`, `claude-manager-remote-password`, `claude-manager-ensure-server`, `claude-manager-hooks-socket` y los modos `emacsclient`/`--nc` del script. Sin alias obsoletos.
+### D9. Clean cut
+`claude-manager-hook-receive`, `claude-manager-remote-password`, `claude-manager-ensure-server`, `claude-manager-hooks-socket` and the script's `emacsclient`/`--nc` modes are removed. No obsolete aliases.
 
 ## Risks / Trade-offs
 
-- [El agente falsifica eventos de su sesión] → Impacto acotado a estado/orden del panel y título; `session_id` validado como UUID; documentado como riesgo aceptado.
-- [Sesiones vivas durante una recarga del paquete pierden eventos] → README: terminarlas con `k` y retomarlas con `R` (`R` rechaza una sesión viva). Con Guix la actualización llega al reiniciar Emacs, donde todas las sesiones mueren de todos modos.
-- [`nc` local nuevo] → Error claro antes de lanzar; el paquete Guix del usuario debe añadir `netcat-openbsd`.
-- [Variantes de `nc` que no cierran al recibir EOF del servidor] → El servidor siempre cierra tras procesar la línea; `timeout 60` recoge cualquier caso colgado. Probado ya en el modo remoto actual con `netcat-openbsd` y el `nc` de macOS.
-- [Borrar un socket ajeno al limpiar] → Solo dentro del directorio 0700 propio y solo si la conexión se rechaza. Queda una carrera aceptada: si otro Emacs está entre `bind` y `listen` cuando se le prueba, su socket se borra; ese Emacs abre uno nuevo en su siguiente crear/retomar, y las sesiones que ya lanzó pierden eventos hasta retomarlas. La ventana es de microsegundos.
-- [Socket con permisos abiertos por la umask entre crear y `chmod`] → El directorio 0700 ya impide el acceso a otros usuarios en ese intervalo.
+- [The agent forges events of its session] → Impact bounded to state/order of the panel and title; `session_id` validated as a UUID; documented as an accepted risk.
+- [Live sessions during a reload of the package lose events] → README: kill them with `k` and resume them with `R` (`R` rejects a live session). With Guix the update arrives on restarting Emacs, where all sessions die anyway.
+- [New local `nc`] → Clear error before launching; the user's Guix package must add `netcat-openbsd`.
+- [Variants of `nc` that do not close on receiving EOF from the server] → The server always closes after processing the line; `timeout 60` collects any hung case. Already tried in the current remote mode with `netcat-openbsd` and the macOS `nc`.
+- [Deleting someone else's socket when cleaning up] → Only inside the own 0700 directory and only if the connection is refused. An accepted race remains: if another Emacs is between `bind` and `listen` when it is probed, its socket is deleted; that Emacs opens a new one at its next create/resume, and the sessions it already launched lose events until they are resumed. The window is microseconds.
+- [Socket with permissions left open by the umask between create and `chmod`] → The 0700 directory already prevents access by other users in that interval.
 
 ## Migration Plan
 
-Sin migración de datos: el registry no cambia. Tras actualizar y reiniciar Emacs, crear o retomar genera el `--settings` nuevo. Rollback: volver a la versión anterior del paquete; las sesiones lanzadas con la nueva deberán retomarse.
+No data migration: the registry does not change. After updating and restarting Emacs, creating or resuming generates the new `--settings`. Rollback: go back to the previous version of the package; the sessions launched with the new one will have to be resumed.

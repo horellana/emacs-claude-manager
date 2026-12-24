@@ -2,120 +2,120 @@
 
 ## Context
 
-- `claude-manager-panel--entries` construye cada fila como un vector de strings planos. El panel se refresca cada segundo mientras está visible.
-- `tabulated-list-print-col` trunca con `truncate-string-to-width`, que conserva las propiedades de texto, e inserta la etiqueta tal cual. Por eso un `propertize` en la celda llega intacto al buffer, sin tocar la impresión.
-- La celda WT la arma `claude-manager-worktrees-format-cell`. El texto final mezcla el valor con las marcas `*` y `?`, o es `…`.
-- Los tests actuales comparan celdas con `equal` o `string=`, que ignoran las propiedades de texto.
-- Hoy no hay ningún `defface` en el paquete.
+- `claude-manager-panel--entries` builds each row as a vector of plain strings. The panel refreshes every second while it is visible.
+- `tabulated-list-print-col` truncates with `truncate-string-to-width`, which keeps the text properties, and inserts the label as is. So a `propertize` on the cell arrives intact in the buffer, without touching the printing.
+- The WT cell is assembled by `claude-manager-worktrees-format-cell`. The final text mixes the value with the `*` and `?` marks, or is `…`.
+- The current tests compare cells with `equal` or `string=`, which ignore text properties.
+- Today there is no `defface` in the package.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Que el color se adapte a cualquier tema, porque solo usa herencia de faces estándar.
-- Que los faces y las reglas sean testeables sin depender del tema: los tests miran qué face lleva cada celda, no qué color tiene.
+- That the color adapts to any theme, because it only uses inheritance from standard faces.
+- That the faces and the rules are testable without depending on the theme: the tests look at which face each cell carries, not which color it has.
 
 **Non-Goals:**
-- Cambiar el texto, el ancho o el orden de las columnas.
-- Colorear el encabezado, el dispatch o la línea de modo.
+- Changing the text, the width or the order of the columns.
+- Coloring the header, the dispatch or the mode line.
 
 ## Decisions
 
-### D1. Faces con herencia, sin colores fijos
+### D1. Faces with inheritance, without fixed colors
 
-Cada `defface` tiene una sola spec `((t :inherit X))`, a veces con `:weight bold`. Ninguna fija `:foreground` ni `:background`.
+Each `defface` has a single spec `((t :inherit X))`, sometimes with `:weight bold`. None sets `:foreground` or `:background`.
 
-| Face | Hereda de | Uso |
+| Face | Inherits from | Use |
 |---|---|---|
-| `claude-manager-state-needs-permission` | `(error bold)` | estado PERMISO |
-| `claude-manager-state-done` | `(success bold)` | estado TERMINÓ |
-| `claude-manager-state-working` | `default` | estado TRABAJANDO |
-| `claude-manager-state-idle` | `shadow` | estado ESPERA |
-| `claude-manager-state-dead` | `shadow` | estado MUERTA |
-| `claude-manager-state-lost-connection` | `warning` | estado MUERTA (conexión) |
-| `claude-manager-name-attention` | `bold` | nombre en PERMISO y TERMINÓ |
-| `claude-manager-dead-row` | `shadow` | todas las celdas de una MUERTA |
+| `claude-manager-state-needs-permission` | `(error bold)` | PERMISO state |
+| `claude-manager-state-done` | `(success bold)` | TERMINÓ state |
+| `claude-manager-state-working` | `default` | TRABAJANDO state |
+| `claude-manager-state-idle` | `shadow` | ESPERA state |
+| `claude-manager-state-dead` | `shadow` | MUERTA state |
+| `claude-manager-state-lost-connection` | `warning` | MUERTA (conexión) (dead: connection) state |
+| `claude-manager-name-attention` | `bold` | name in PERMISO and TERMINÓ |
+| `claude-manager-dead-row` | `shadow` | all the cells of a MUERTA |
 | `claude-manager-tags` | `font-lock-doc-face` | Tags |
 | `claude-manager-elapsed` | `shadow` | Tiempo |
-| `claude-manager-elapsed-overdue` | `warning` | Tiempo en espera prolongada |
+| `claude-manager-elapsed-overdue` | `warning` | Tiempo in a long wait |
 | `claude-manager-tool` | `font-lock-function-name-face` | Herr. |
-| `claude-manager-tool-permission` | `error` | Herr. en PERMISO |
-| `claude-manager-context-high` | `warning` | Ctx ≥ umbral bajo |
-| `claude-manager-context-critical` | `error` | Ctx ≥ umbral alto |
+| `claude-manager-tool-permission` | `error` | Herr. in PERMISO |
+| `claude-manager-context-high` | `warning` | Ctx ≥ low threshold |
+| `claude-manager-context-critical` | `error` | Ctx ≥ high threshold |
 | `claude-manager-host-local` | `shadow` | `local` |
-| `claude-manager-host-remote` | `font-lock-constant-face` | host remoto |
-| `claude-manager-worktree-inside` | `bold` | la marca `*` de WT |
-| `claude-manager-unknown` | `warning` | `?` de WT y de Host |
-| `claude-manager-empty` | `shadow` | `—`, `…` y celdas vacías |
+| `claude-manager-host-remote` | `font-lock-constant-face` | remote host |
+| `claude-manager-worktree-inside` | `bold` | the `*` mark of WT |
+| `claude-manager-unknown` | `warning` | `?` of WT and of Host |
+| `claude-manager-empty` | `shadow` | `—`, `…` and empty cells |
 
-Sub y el valor de WT van sin face, igual que TRABAJANDO, para que lo destacado sea poco.
+Sub and the value of WT have no face, like TRABAJANDO, so that what stands out is little.
 
-- **Por qué herencia:** así lo hacen `ibuffer`, `vc-dir` y `package`, y es lo que permite que los temas (modus, por ejemplo) definan el color.
-- **Alternativa descartada:** specs por `(background dark/light)` con colores fijos, como `proced`. No sigue al tema y obliga a elegir colores a mano.
-- **Nombres:** sin sufijo `-face`, como pide el manual de Elisp.
-- **Grupo:** `(defgroup claude-manager-faces nil … :group 'claude-manager :group 'faces)`.
-- **`:version`:** no se usa en los `defface`; el paquete no está en Emacs.
+- **Why inheritance:** that is how `ibuffer`, `vc-dir` and `package` do it, and it is what lets the themes (modus, for example) define the color.
+- **Alternative rejected:** specs by `(background dark/light)` with fixed colors, like `proced`. It does not follow the theme and forces choosing colors by hand.
+- **Names:** without the `-face` suffix, as the Elisp manual asks.
+- **Group:** `(defgroup claude-manager-faces nil … :group 'claude-manager :group 'faces)`.
+- **`:version`:** not used in the `defface`s; the package is not in Emacs.
 
-### D2. `face` en vez de `font-lock-face`
+### D2. `face` instead of `font-lock-face`
 
-Las celdas se marcan con la propiedad `face`.
+The cells are marked with the `face` property.
 
-- **Por qué:** `font-lock-face` solo funciona si `font-lock-mode` está activo en el buffer, y `tabulated-list-mode` no lo garantiza.
-- **Interacción con `hl-line-mode`:** su overlay solo pone el fondo, así que no tapa el color de primer plano.
+- **Why:** `font-lock-face` only works if `font-lock-mode` is active in the buffer, and `tabulated-list-mode` does not guarantee it.
+- **Interaction with `hl-line-mode`:** its overlay only sets the background, so it does not cover the foreground color.
 
-### D3. Una función pura decide el face de cada celda
+### D3. A pure function decides the face of each cell
 
-Una función recibe la sesión y la hora actual, y devuelve el face de cada columna. Prioridad:
+A function receives the session and the current time, and returns the face of each column. Priority:
 
-1. Fila MUERTA: `claude-manager-dead-row` en todas las celdas, salvo el estado de una MUERTA (conexión). El estado de una MUERTA normal lleva la lista `(claude-manager-state-dead claude-manager-dead-row)`, para que personalizar `state-dead` siga teniendo efecto.
-2. Valores especiales: `—`, `…` y vacío van en `empty`; `?` va en `unknown`.
-3. Regla de la columna: umbral, estado o host.
+1. MUERTA row: `claude-manager-dead-row` on all the cells, except the state of a MUERTA (conexión). The state of a normal MUERTA carries the list `(claude-manager-state-dead claude-manager-dead-row)`, so that customizing `state-dead` still has an effect.
+2. Special values: `—`, `…` and empty go in `empty`; `?` goes in `unknown`.
+3. Column rule: threshold, state or host.
 
-`claude-manager-panel--entries` solo aplica `propertize` con el resultado.
+`claude-manager-panel--entries` only applies `propertize` with the result.
 
-- **Por qué:** se testea sin buffer ni tema, y cada regla es un caso de la tabla.
-- **Costo:** un `propertize` por celda y fila en cada tick es despreciable frente al redibujo que ya hace `tabulated-list-print`.
+- **Why:** it is tested without a buffer or theme, and each rule is one case of the table.
+- **Cost:** one `propertize` per cell and row on each tick is negligible compared with the redisplay `tabulated-list-print` already does.
 
-### D4. WT por partes
+### D4. WT by parts
 
-La celda WT se arma concatenando partes con su face:
+The WT cell is assembled by concatenating parts with their face:
 
-- el valor;
-- `*` con `claude-manager-worktree-inside`;
-- `?` con `claude-manager-unknown`.
+- the value;
+- `*` with `claude-manager-worktree-inside`;
+- `?` with `claude-manager-unknown`.
 
-`claude-manager-worktrees-format-cell` mantiene su firma y su texto, y devuelve el string con los faces de sus partes y su `help-echo` ya aplicados. Las ramas de `claude-manager-worktrees-cell` que no pasan por ella (`…` y `?` sin valor) también devuelven strings con face.
+`claude-manager-worktrees-format-cell` keeps its signature and its text, and returns the string with the faces of its parts and its `help-echo` already applied. The branches of `claude-manager-worktrees-cell` that do not go through it (`…` and `?` without a value) also return strings with a face.
 
-- **Por qué:** el `*` y el `?` son marcas distintas dentro de la misma celda. Colorear la celda entera mezclaría sus significados.
+- **Why:** the `*` and the `?` are distinct marks within the same cell. Coloring the whole cell would mix their meanings.
 
-### D5. Umbrales como `defcustom`
+### D5. Thresholds as `defcustom`
 
-- `claude-manager-panel-context-thresholds`: un cons `(BAJO . ALTO)`, por defecto `(70 . 90)`. El `:type` valida dos enteros.
-- `claude-manager-panel-attention-delay`: segundos, por defecto 300.
+- `claude-manager-panel-context-thresholds`: a cons `(LOW . HIGH)`, by default `(70 . 90)`. The `:type` validates two integers.
+- `claude-manager-panel-attention-delay`: seconds, by default 300.
 
-Ambos se leen en cada refresco, así que un cambio con `setopt` se ve en el siguiente tick.
+Both are read on each refresh, so a change with `setopt` is seen at the next tick.
 
-- **Alternativa descartada:** umbrales fijos. Los porcentajes razonables cambian con ventanas de contexto de 1M.
+- **Alternative rejected:** fixed thresholds. The reasonable percentages change with 1M context windows.
 
-### D6. Tooltips con `help-echo`
+### D6. Tooltips with `help-echo`
 
-`help-echo` es una string por celda, construida en el mismo paso que el face. Se aplica solo en Estado, Ctx y WT, que son las celdas cuyo valor no se explica solo.
+`help-echo` is one string per cell, built in the same step as the face. It is applied only on Estado, Ctx and WT, which are the cells whose value does not explain itself.
 
-- **Por qué:** `tabulated-list-print-col` ya respeta un `help-echo` presente en la etiqueta.
+- **Why:** `tabulated-list-print-col` already respects a `help-echo` present in the label.
 
-### D7. Capturas con un tema nativo
+### D7. Screenshots with a native theme
 
-`docs/screenshots/render.el` carga `modus-vivendi` antes de dibujar el panel.
+`docs/screenshots/render.el` loads `modus-vivendi` before drawing the panel.
 
-- **Por qué:** viene con Emacs, respeta los faces semánticos y es de alto contraste.
-- **Alternativa descartada:** `emacs -Q` sin tema. Muestra pocos colores y el README no reflejaría el cambio.
+- **Why:** it comes with Emacs, respects the semantic faces and is high contrast.
+- **Alternative rejected:** `emacs -Q` without a theme. It shows few colors and the README would not reflect the change.
 
 ## Risks / Trade-offs
 
-- [Un tema no define `success` o `font-lock-doc-face` con color] → Aparece el face por defecto. La negrita y el texto siguen marcando la urgencia.
-- [Demasiado color distrae] → Solo hay dos colores fuertes (error y éxito) y aparecen en las filas que piden atención. El resto va atenuado o sin color.
-- [Tests que comparan con `equal-including-properties`] → Hoy no hay ninguno. Los nuevos tests de face usan `get-text-property`.
-- [Un usuario fija un color en un face con `custom-set-faces`] → Es lo esperado. El escenario "faces sin colores fijos" verifica solo los defaults del paquete.
+- [A theme does not define `success` or `font-lock-doc-face` with a color] → The default face appears. The bold and the text still mark the urgency.
+- [Too much color distracts] → There are only two strong colors (error and success) and they appear in the rows that ask for attention. The rest is dimmed or without color.
+- [Tests that compare with `equal-including-properties`] → Today there are none. The new face tests use `get-text-property`.
+- [A user sets a color on a face with `custom-set-faces`] → It is expected. The "faces without fixed colors" scenario verifies only the package defaults.
 
 ## Migration Plan
 
-No hay migración: los faces son nuevos y el texto no cambia. Para volver atrás basta con revertir el commit.
+There is no migration: the faces are new and the text does not change. To go back it is enough to revert the commit.
