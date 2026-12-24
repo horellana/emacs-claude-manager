@@ -59,7 +59,7 @@ The panel SHALL list exactly the sessions launched from Emacs with this system, 
 - **THEN** the panel shows three rows in a single list, without sections per project
 
 ### Requirement: Observable state of each session
-The system SHALL keep for each session one of these states: PERMISSION, DONE, WORKING, IDLE or DEAD, derived from the Claude Code events and from the process, and reflect it in the panel within at most 1 second of the event.
+The system SHALL keep for each session one of these states: PERMISSION, DONE, WORKING, IDLE or DEAD, derived from the Claude Code events and from the process, and reflect it in the panel within at most 1 second of the event. A session MUST stay in PERMISSION while any permission dialog of its main conversation or of its subagents is waiting, as far as Claude Code lets it be known.
 
 #### Scenario: The user sends a prompt
 - **WHEN** the user sends a prompt to a session
@@ -73,7 +73,7 @@ The system SHALL keep for each session one of these states: PERMISSION, DONE, WO
 #### Scenario: The user grants the permission
 - **GIVEN** a session in PERMISSION
 - **WHEN** the user answers and Claude Code continues working
-- **THEN** the session goes back to WORKING
+- **THEN** the session goes back to WORKING within at most 1 second, without waiting for the tool to finish
 
 #### Scenario: The user rejects the permission
 - **GIVEN** a session in PERMISSION
@@ -122,6 +122,36 @@ The system SHALL keep for each session one of these states: PERMISSION, DONE, WO
 #### Scenario: The process ends
 - **WHEN** the Claude Code process of a session ends for any reason
 - **THEN** the session moves to DEAD
+
+#### Scenario: Keys that do not answer the dialog
+- **GIVEN** a session in PERMISSION
+- **WHEN** the user moves through the options or types text without answering
+- **THEN** the session stays in PERMISSION
+
+#### Scenario: A subagent works while the main conversation waits
+- **GIVEN** a session in PERMISSION because of the main conversation
+- **WHEN** a subagent starts or finishes using tools
+- **THEN** the session stays in PERMISSION
+
+#### Scenario: The turn ends while a subagent waits
+- **GIVEN** a session in PERMISSION because of a background subagent
+- **WHEN** the turn of the main conversation ends
+- **THEN** the session stays in PERMISSION
+
+#### Scenario: Two permissions waiting
+- **GIVEN** two subagents waiting for a permission each
+- **WHEN** the user grants the first one and that subagent finishes its tool
+- **THEN** the session stays in PERMISSION until the second one is answered
+
+#### Scenario: The waiting subagent ends
+- **GIVEN** a session in PERMISSION only because of a subagent, whose main turn already ended
+- **WHEN** the subagent ends without the permission having been granted
+- **THEN** the session moves to DONE
+
+#### Scenario: Claude Code does not set the terminal title
+- **GIVEN** a session in PERMISSION whose terminal title never changes
+- **WHEN** the user grants the permission
+- **THEN** the session goes back to WORKING when the tool finishes
 
 ### Requirement: Order by attention
 The panel SHALL sort sessions by state in this order: PERMISSION, DONE, WORKING, IDLE, DEAD; and, within the same state, by the oldest state change first. A session whose operation is waiting for a confirmation from the user SHALL be sorted together with those in PERMISSION.
