@@ -4,7 +4,7 @@
 
 See proposal.md for the motivation. The code already separates symbols from text: states (`needs-permission`, `done`…) and steps (`starting`, `confirm`…) are symbols in English, and only `claude-manager-panel-state-label`, `claude-manager-panel--step-labels` and a few literals turn them into text. The registry does not store labels, and no code in the package decides anything by comparing a translated label.
 
-Texts are literals next to the code that uses them. About 50 of them are in Spanish, in five files.
+Texts are literals next to the code that uses them. About 50 of them are in Spanish, in six files.
 
 ## Goals / Non-Goals
 
@@ -59,7 +59,7 @@ The labels are not an API, and nothing stored depends on them. The README names 
 | orphan question | `The conversation is still active on HOST. End it and resume it here? ` |
 | orphan refusal | `The conversation is still active on HOST` |
 | orphan end failed | `Could not end the active conversation on HOST` |
-| invalid value | `Invalid value for WHAT: VALUE` |
+| invalid value | `Invalid value for WHAT: VALUE`, where WHAT is `host`, `user`, `port` or `id` |
 | several hops | `Multi-hop paths are not supported: PATH` |
 | other method | `Unsupported remote method: METHOD (only ssh)` |
 | timeout | `HOST did not respond within N s` |
@@ -90,7 +90,7 @@ Tooltips:
 | `WT` | `Claude worktrees: count and size on disk`, then `the session is inside a worktree` and `the last computation failed, showing the last value` |
 | `WT`, no value | `Computing the Claude worktrees`, `The last worktrees computation failed` |
 
-Customization: `Ask`, `Stop without asking`, `Never stop`; `Lines per notch`, `Do not set any`.
+Customization: `Ask`, `Stop without asking`, `Never stop`; `Lines per notch`, `Do not set any`; `Seconds`, `Do not batch`.
 
 ### Column widths stay
 

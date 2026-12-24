@@ -9,7 +9,7 @@
 ## 2. Operations and remote sessions
 
 - [ ] 2.1 Update the expected texts of the core, commands, operations, local operations, remote and pipeline tests (questions, refusals, errors, labels) to those in design.md, and verify that they fail only because of the text
-- [ ] 2.2 Translate the texts of `claude-manager-core.el`, `claude-manager-remote.el` and `claude-manager-hooks.el` (including the customization labels), and the labels named in the docstrings of `claude-manager-core.el` and `claude-manager-commands.el`; verify that the tests of 2.1 pass
+- [ ] 2.2 Translate the texts of `claude-manager-core.el`, `claude-manager-remote.el`, `claude-manager-hooks.el` and `claude-manager-host-eat.el` (including the customization labels), and the labels named in the docstrings of `claude-manager-core.el` and `claude-manager-commands.el`; verify that the tests of 2.1 pass
 - [ ] 2.3 Update the messages quoted in `README.md`; verify that each quoted message matches a text in the sources
 
 ## 3. Language guard and upgrade notes

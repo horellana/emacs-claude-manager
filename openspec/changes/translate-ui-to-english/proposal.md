@@ -36,7 +36,7 @@ None.
 
 ## Impact
 
-- Code: `claude-manager-panel.el`, `-core.el`, `-remote.el`, `-worktrees.el` and `-hooks.el` hold the Spanish texts; `-faces.el` and `-commands.el` only name the labels in docstrings.
+- Code: `claude-manager-panel.el`, `-core.el`, `-remote.el`, `-worktrees.el`, `-hooks.el` and `-host-eat.el` hold the Spanish texts; `-faces.el` and `-commands.el` only name the labels in docstrings.
 - Tests: the ones that compare labels or messages, mainly the panel, operations, core, remote and pipeline tests.
 - Docs: `README.md`, `docs/screenshots/render.el` and its PNGs.
 - Users: configuration that matches the visible text (for example, a hook that searches the panel for `PERMISO`, or code that sorts by the column named `Estado`) must use the new text. Saved sessions are not affected, because the registry does not store labels.
