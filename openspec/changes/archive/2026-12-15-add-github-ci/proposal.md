@@ -2,31 +2,31 @@
 
 ## Why
 
-Ningún check automático bloquea un PR hacia `dev` o `main`: la suite (`make compile && make lint && make test`) solo corre en la máquina del autor, con el Emacs 31.1 de Guix. Además, el paquete declaraba `Package-Requires: ((emacs "30.1") ...)` sin haberlo probado nunca; el primer run de CI mostró que `make lint` falla en 30.1, y el usuario decidió soportar solo Emacs 31.x. Un workflow de GitHub Actions en cada PR cierra el hueco.
+No automatic check blocks a PR to `dev` or `main`: the suite (`make compile && make lint && make test`) only runs on the author's machine, with Guix's Emacs 31.1. Besides, the package declared `Package-Requires: ((emacs "30.1") ...)` without ever having tested it; the first CI run showed that `make lint` fails on 30.1, and the user decided to support only Emacs 31.x. A GitHub Actions workflow on each PR closes the gap.
 
 ## What Changes
 
-- Nuevo workflow `.github/workflows/ci.yml` que corre en `pull_request` hacia `dev` y `main` (más `workflow_dispatch`), con un job `test` en matriz sobre Emacs 31.1 (una entrada, para poder añadir versiones sin renombrar el check).
-- Cada job ejecuta, en orden: comprobar que no corre como root, `make compile`, `make lint`, `make test` y una verificación de que los tests saltados están todos en una lista permitida.
-- La lista permitida contiene solo dos tests: el de host ssh real (`claude-manager-real-host-preflight-and-remote-events-reach-the-local-server`) y T28 (`claude-manager-host-eat-nw-height-changes-are-followed-with-the-old-package-loaded-and-in-use`).
-- Endurecimiento del workflow: `permissions: contents: read`, actions fijadas por SHA, `timeout-minutes` por job, `persist-credentials: false` y `concurrency` que cancela la ejecución anterior del mismo PR.
-- La protección de ramas de `dev` y `main` (check obligatorio, rama al día) queda documentada como comando `gh api`; se aplica solo con aprobación explícita del usuario.
-- **BREAKING**: `Package-Requires` sube de Emacs 30.1 a 31.1, y el README lo refleja.
+- New workflow `.github/workflows/ci.yml` that runs on `pull_request` to `dev` and `main` (plus `workflow_dispatch`), with a `test` job in a matrix over Emacs 31.1 (one entry, so that versions can be added without renaming the check).
+- Each job runs, in order: check that it is not running as root, `make compile`, `make lint`, `make test` and a verification that the skipped tests are all in an allowed list.
+- The allowed list contains only two tests: the real ssh host one (`claude-manager-real-host-preflight-and-remote-events-reach-the-local-server`) and T28 (`claude-manager-host-eat-nw-height-changes-are-followed-with-the-old-package-loaded-and-in-use`).
+- Hardening of the workflow: `permissions: contents: read`, actions pinned by SHA, `timeout-minutes` per job, `persist-credentials: false` and `concurrency` that cancels the previous run of the same PR.
+- Branch protection of `dev` and `main` (required check, branch up to date) is documented as a `gh api` command; it is applied only with the user's explicit approval.
+- **BREAKING**: `Package-Requires` goes up from Emacs 30.1 to 31.1, and the README reflects it.
 
 ## Capabilities
 
 ### New Capabilities
 
-Ninguna. CI es tooling del repositorio y no cambia el comportamiento del paquete; el cambio declara `skip_specs: true`.
+None. CI is repository tooling and does not change the package's behavior; the change declares `skip_specs: true`.
 
 ### Modified Capabilities
 
-Ninguna.
+None.
 
 ## Impact
 
-- Archivos nuevos: `.github/workflows/ci.yml` y, si hace falta, un script pequeño para la verificación de skips.
-- Posibles retoques en `Makefile` o README (sección de desarrollo / CI).
-- `claude-manager.el`: `Package-Requires` pasa a `(emacs "31.1")`.
-- Configuración de GitHub: protección de ramas en `dev` y `main` (manual, con aprobación).
-- Sin secretos ni claves de API: CI nunca ejecuta `claude` real (el harness usa un stub).
+- New files: `.github/workflows/ci.yml` and, if needed, a small script for the skip verification.
+- Possible tweaks in `Makefile` or README (development / CI section).
+- `claude-manager.el`: `Package-Requires` becomes `(emacs "31.1")`.
+- GitHub configuration: branch protection on `dev` and `main` (manual, with approval).
+- No secrets or API keys: CI never runs the real `claude` (the harness uses a stub).

@@ -2,31 +2,31 @@
 
 ## Why
 
-`batch-idle-terminal-output` bajó mucho la CPU de Emacs, y nada avisaría si un cambio posterior lo estropea. Las mediciones se hicieron a mano con scripts que no están en el repo, y los benchmarks que ya existen (`make test-bench`) no corren en CI.
+`batch-idle-terminal-output` lowered Emacs CPU a lot, and nothing would warn if a later change spoiled it. The measurements were made by hand with scripts that are not in the repo, and the benchmarks that already exist (`make test-bench`) do not run in CI.
 
 ## What Changes
 
-- El banco de medición pasa al repo: un Emacs gráfico en un compositor sin pantalla, a 3840x2128, con un programa falso que anima la terminal.
-- Un comando compara dos versiones del código en la misma máquina, alternando rondas, y da la diferencia con su dispersión.
-- Un workflow nuevo lo corre una vez por semana sobre `main`, y a mano, y compara con el último commit que salió bien. No corre en los pull requests, para no hacer más lento el paso a producción.
-- Si hay una regresión, el workflow busca con `git bisect` el commit que la introdujo y falla para avisar. La misma búsqueda se puede lanzar en local.
-- El CI usa un Emacs PGTK compilado con el parche de daños de pantalla, que se guarda en el repo. El binario no: se compila y queda en la caché de GitHub.
-- La suite normal sigue con el Emacs sin parche, que es el que tiene cualquier usuario.
+- The measurement benchmark moves into the repo: a graphical Emacs in a headless compositor, at 3840x2128, with a fake program that animates the terminal.
+- A command compares two versions of the code on the same machine, alternating rounds, and gives the difference with its spread.
+- A new workflow runs it once a week on `main`, and by hand, and compares with the last commit that went well. It does not run on pull requests, so as not to make the step to production slower.
+- If there is a regression, the workflow searches with `git bisect` for the commit that introduced it and fails to warn. The same search can be launched locally.
+- CI uses an Emacs PGTK compiled with the screen damage patch, which is stored in the repo. The binary is not: it is compiled and stays in the GitHub cache.
+- The normal suite keeps using the unpatched Emacs, which is the one any user has.
 
 ## Capabilities
 
 ### New Capabilities
 
-Ninguna. El cambio no altera el comportamiento del paquete, solo sus herramientas de desarrollo (`skip_specs: true`).
+None. The change does not alter the package's behavior, only its development tools (`skip_specs: true`).
 
 ### Modified Capabilities
 
-Ninguna.
+None.
 
 ## Impact
 
-- Nuevos: carpeta `bench/`, `.github/workflows/bench.yml` y objetivos en el `Makefile` para medir y para buscar una regresión.
-- `README.md`: cómo medir y cómo leer el resultado.
-- El check obligatorio `test (31.1)` no cambia.
-- Consumo de CI: un job por semana, más la búsqueda si hay regresión y una compilación de Emacs cuando falte en la caché.
-- Depende de `batch-idle-terminal-output`.
+- New: `bench/` directory, `.github/workflows/bench.yml` and targets in the `Makefile` to measure and to search for a regression.
+- `README.md`: how to measure and how to read the result.
+- The required check `test (31.1)` does not change.
+- CI consumption: one job per week, plus the search if there is a regression and an Emacs compilation when it is missing from the cache.
+- Depends on `batch-idle-terminal-output`.

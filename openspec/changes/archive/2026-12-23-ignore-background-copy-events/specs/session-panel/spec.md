@@ -2,42 +2,42 @@
 
 ## ADDED Requirements
 
-### Requirement: Las bifurcaciones no afectan a la fila
-Los eventos de una bifurcación en segundo plano, como la que crea `/fork`, MUST NOT cambiar el estado, el título ni la conversación guardada de la sesión de la que salió, sea local o remota. Los cambios de conversación dentro de la terminal de la sesión SHALL seguir actualizando la fila, también cuando Claude Code ejecuta esa conversación en segundo plano. Si no se puede saber si un evento viene de una bifurcación, SHALL aplicarse.
+### Requirement: Forks do not affect the row
+The events of a background fork, such as the one `/fork` creates, MUST NOT change the state, the title or the saved conversation of the session it came from, whether local or remote. Conversation changes inside the session's terminal SHALL keep updating the row, also when Claude Code runs that conversation in the background. If it cannot be known whether an event comes from a fork, it SHALL be applied.
 
-#### Scenario: Bifurcar y seguir en la original
-- **GIVEN** una sesión viva en ESPERA cuyo usuario ejecuta `/fork` con un mensaje
-- **WHEN** la bifurcación trabaja y termina en segundo plano
-- **THEN** la fila conserva su estado y su título
+#### Scenario: Fork and continue in the original
+- **GIVEN** a live session in ESPERA whose user runs `/fork` with a message
+- **WHEN** the fork works and finishes in the background
+- **THEN** the row keeps its state and its title
 
-#### Scenario: Retomar tras bifurcar
-- **GIVEN** una sesión cuyo usuario ejecutó `/fork` y que después murió sin más mensajes
-- **WHEN** el usuario la retoma
-- **THEN** se abre la conversación original y no la bifurcación
+#### Scenario: Resume after forking
+- **GIVEN** a session whose user ran `/fork` and which later died without more messages
+- **WHEN** the user resumes it
+- **THEN** the original conversation opens and not the fork
 
-#### Scenario: Volver de la vista de agentes
-- **GIVEN** una sesión viva cuyo usuario abrió la vista de agentes con `←`, lo que la pasa a segundo plano, y volvió a ella en la misma terminal
-- **WHEN** el usuario envía un mensaje y Claude Code termina de responder
-- **THEN** la fila pasa por TRABAJANDO y termina en TERMINÓ o ESPERA
-- **AND** la conversación guardada es la que está en la terminal
+#### Scenario: Go back from the agent view
+- **GIVEN** a live session whose user opened the agent view with `←`, which moves it to the background, and went back to it in the same terminal
+- **WHEN** the user sends a message and Claude Code finishes responding
+- **THEN** the row goes through TRABAJANDO and ends in TERMINÓ or ESPERA
+- **AND** the saved conversation is the one in the terminal
 
-#### Scenario: Pasar a segundo plano con un mensaje
-- **GIVEN** una sesión que el usuario pasó a segundo plano con `/background` y un mensaje
-- **WHEN** la copia trabaja y termina
-- **THEN** la fila sigue en MUERTA
-- **AND** al retomarla, el sistema encuentra la copia y ofrece detenerla si sigue en segundo plano
+#### Scenario: Move to the background with a message
+- **GIVEN** a session that the user moved to the background with `/background` and a message
+- **WHEN** the copy works and finishes
+- **THEN** the row is still in MUERTA
+- **AND** when resuming it, the system finds the copy and offers to stop it if it is still in the background
 
-#### Scenario: Limpiar la conversación
-- **GIVEN** una sesión viva
-- **WHEN** el usuario ejecuta `/clear` y envía un mensaje
-- **THEN** la conversación guardada pasa a ser la nueva
+#### Scenario: Clear the conversation
+- **GIVEN** a live session
+- **WHEN** the user runs `/clear` and sends a message
+- **THEN** the saved conversation becomes the new one
 
-#### Scenario: Datos de la sesión en segundo plano ilegibles
-- **GIVEN** una sesión en segundo plano cuyo `state.json` no existe o no se puede leer
-- **WHEN** Claude Code emite un evento
-- **THEN** el evento llega al panel
+#### Scenario: Unreadable background session data
+- **GIVEN** a background session whose `state.json` does not exist or cannot be read
+- **WHEN** Claude Code emits an event
+- **THEN** the event reaches the panel
 
-#### Scenario: Emacs abierto desde una bifurcación
-- **GIVEN** un Emacs cuyo entorno tiene la variable `CLAUDE_JOB_DIR` de una bifurcación
-- **WHEN** el usuario crea una sesión local y Claude Code termina de responder
-- **THEN** los eventos de la sesión llegan al panel
+#### Scenario: Emacs opened from a fork
+- **GIVEN** an Emacs whose environment has the `CLAUDE_JOB_DIR` variable of a fork
+- **WHEN** the user creates a local session and Claude Code finishes responding
+- **THEN** the session's events reach the panel

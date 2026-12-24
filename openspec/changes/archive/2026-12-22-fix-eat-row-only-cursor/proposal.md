@@ -2,27 +2,27 @@
 
 ## Why
 
-Una sesión remota en el Mac se ve desordenada dentro de eat: el texto se amontona en las primeras filas y pisa otras líneas. La causa es un bug de eat 0.9.4. La secuencia CUP admite omitir la columna: `ESC[50H` significa "fila 50, columna 1". eat toma ese único número como columna y deja el cursor en la fila 1. El `claude` del Mac usa esa forma corta; el local, en las pruebas hechas, manda siempre fila y columna, y por eso se ve bien.
+A remote session on the Mac looks garbled inside eat: the text piles up in the first rows and overwrites other lines. The cause is a bug in eat 0.9.4. The CUP sequence allows omitting the column: `ESC[50H` means "row 50, column 1". eat takes that only number as the column and leaves the cursor in row 1. The `claude` on the Mac uses that short form; the local one, in the tests done, always sends row and column, and that is why it looks fine.
 
-Se comprobó de tres maneras: en eat aislado, `ESC[5H` lleva a la fila 1, columna 5; el desorden se reprodujo por ssh con el `claude` del Mac; y al reproducir los mismos bytes con `ESC[nH` cambiado por `ESC[n;1H`, la pantalla sale bien.
+It was checked in three ways: in an isolated eat, `ESC[5H` leads to row 1, column 5; the garbling was reproduced over ssh with the `claude` on the Mac; and when replaying the same bytes with `ESC[nH` changed to `ESC[n;1H`, the screen comes out right.
 
-Este change reemplaza a `session-tui-fullscreen`, que suponía que el Mac dibujaba en línea por no tener `tui` configurado. Esa premisa era falsa: el `claude` del Mac entra en la pantalla alternativa también sin `tui`, y se desordena igual con la opción y sin ella.
+This change replaces `session-tui-fullscreen`, which assumed that the Mac was drawing inline because it did not have `tui` configured. That premise was false: the `claude` on the Mac enters the alternate screen without `tui` too, and it gets garbled just the same with the option and without it.
 
 ## What Changes
 
-- La terminal de cada sesión, local o remota, interpreta bien las secuencias de posición de cursor que solo llevan la fila (`ESC[nH` y `ESC[nf`), también cuando llegan partidas entre dos lecturas del proceso.
-- Solo afecta a los buffers de sesión de claude-manager. Las demás terminales eat del usuario no cambian.
-- Se retira la opción `claude-manager-tui`, que no llegó a publicarse.
+- The terminal of each session, local or remote, correctly interprets cursor position sequences that carry only the row (`ESC[nH` and `ESC[nf`), also when they arrive split between two reads from the process.
+- It only affects claude-manager session buffers. The user's other eat terminals do not change.
+- The option `claude-manager-tui`, which was never published, is removed.
 
 ## Capabilities
 
 ### New Capabilities
 
 ### Modified Capabilities
-- `session-terminal`: nuevo requisito "Posición del cursor con solo la fila".
+- `session-terminal`: new requirement "Cursor position with only the row".
 
 ## Impact
 
-- Código: `claude-manager-host-eat.el`.
-- Tests: `test/claude-manager-host-eat-test.el` y, si hace falta, sus programas de prueba en `test/bin/`.
-- Docs: ninguna; no hay opciones ni teclas nuevas.
+- Code: `claude-manager-host-eat.el`.
+- Tests: `test/claude-manager-host-eat-test.el` and, if needed, its test programs in `test/bin/`.
+- Docs: none; there are no new options or keys.

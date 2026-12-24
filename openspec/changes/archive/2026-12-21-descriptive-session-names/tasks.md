@@ -1,31 +1,31 @@
 # Tasks
 
-## 1. Título y nombre de buffer (funciones puras)
+## 1. Title and buffer name (pure functions)
 
-- [x] 1.1 Añadir `claude-manager-naming-clean-title`: quita la marca de estado inicial (un carácter no alfanumérico seguido de espacio), colapsa espacios y saltos de línea, quita caracteres de control y bidi, y devuelve nil si queda vacío (D2, D2b). Se verifica con tests unitarios para `"✳ Fix parser"`, `"◑ Fix parser"`, `"✳ "`, `""`, un título sin marca y un título con saltos de línea.
-- [x] 1.2 Añadir `claude-manager-naming-buffer-name` y el defcustom `claude-manager-buffer-name-max-length` (60): `*claude-manager:<lugar>*` sin nombre, `*claude-manager:<lugar>* <nombre>` con nombre, recortado con `…` y en una línea (D4). Se verifica con tests unitarios de los escenarios "Sesión local", "Sesión remota" y "Nombre largo o con saltos de línea", y de que el resultado no es un nombre que claude-code.el reconozca como propio.
+- [x] 1.1 Add `claude-manager-naming-clean-title`: removes the leading status mark (a non-alphanumeric character followed by a space), collapses spaces and newlines, removes control and bidi characters, and returns nil if it ends up empty (D2, D2b). Verified with unit tests for `"✳ Fix parser"`, `"◑ Fix parser"`, `"✳ "`, `""`, a title without a mark and a title with newlines.
+- [x] 1.2 Add `claude-manager-naming-buffer-name` and the defcustom `claude-manager-buffer-name-max-length` (60): `*claude-manager:<place>*` without a name, `*claude-manager:<place>* <name>` with a name, truncated with `…` and on one line (D4). Verified with unit tests of the scenarios "Local session", "Remote session" and "Long name or with newlines", and that the result is not a name that claude-code.el recognizes as its own.
 
-## 2. Aviso de título del backend
+## 2. Title notice from the backend
 
-- [x] 2.1 Añadir el genérico `claude-manager-host-on-title (handle fn)` en `claude-manager-host.el` y su implementación en el backend falso, con una forma de emitir un título desde los tests (D1). Se verifica con el contrato en `test/claude-manager-host-contract.el`: los fns registrados reciben cada título emitido, en orden, y un handle sin títulos no los llama.
-- [x] 2.2 Implementar `on-title` en eat con `set-title-function`, instalado en `eat-exec-hook` (D1). Se verifica con un test de `claude-manager-host-eat-test.el` cuyo programa emite `ESC ] 0 ; ✳ Fix parser BEL` y comprueba que el fn recibe `"✳ Fix parser"`, y con el contrato común pasando para eat.
+- [x] 2.1 Add the generic `claude-manager-host-on-title (handle fn)` in `claude-manager-host.el` and its implementation in the fake backend, with a way to emit a title from the tests (D1). Verified with the contract in `test/claude-manager-host-contract.el`: the registered fns receive each emitted title, in order, and a handle without titles does not call them.
+- [x] 2.2 Implement `on-title` in eat with `set-title-function`, installed in `eat-exec-hook` (D1). Verified with a test of `claude-manager-host-eat-test.el` whose program emits `ESC ] 0 ; ✳ Fix parser BEL` and checks that the fn receives `"✳ Fix parser"`, and with the common contract passing for eat.
 
-## 3. Nombre de la sesión y del buffer en core
+## 3. Session and buffer name in core
 
-- [x] 3.1 Conectar `on-title` al crear y al retomar una sesión: limpiar, ignorar nil o igual al título actual, y si cambia guardar `session-title`, programar el guardado del registry y el redibujo (D2, D3). El título se guarda aunque haya nombre manual, también desde el transcript. Se verifica con tests en el backend falso de los escenarios de session-panel "El título llega por la terminal antes del fin del turno", "Solo cambia la marca de estado" (el registry se escribe una sola vez), "Título de terminal vacío", "El usuario renombra la sesión" y "Título generado mientras había nombre manual", y del caso remoto con la sesión en `/ssh:mac:…`.
-- [x] 3.2 Añadir `claude-manager-core--sync-buffer-name` y llamarlo al aplicar un título nuevo, en `claude-manager-rename` y al iniciar o retomar una sesión (D4). Se verifica con tests en el backend falso de los escenarios de session-terminal "El buffer sigue al título generado" (el proceso sigue vivo), "El buffer sigue al nombre manual", "Dos sesiones con el mismo nombre" y "El usuario renombró el buffer a mano", y de que un resume arranca con el título guardado en el nombre del buffer.
-- [x] 3.3 Comprobar que nada lee `claude-manager-host-eat--buffer-name` fuera del arranque y que los tests existentes de nombre de buffer siguen en verde. Se verifica con `nice -n 20 make test` en verde y con `nice -n 20 make compile lint`.
-- [x] 3.4 Documentar en el README el nombre de los buffers, que siguen al título de Claude Code y al nombre manual, que el título se fija al principio de la conversación, el defcustom del largo máximo y que una regexp sobre el prefijo `*claude-manager:<lugar>*` sigue sirviendo en `display-buffer-alist`. Se verifica revisando el diff.
+- [x] 3.1 Connect `on-title` when creating and resuming a session: clean, ignore nil or equal to the current title, and if it changes store `session-title`, schedule the registry save and the redraw (D2, D3). The title is stored even if there is a manual name, also from the transcript. Verified with tests on the fake backend of the session-panel scenarios "The title arrives through the terminal before the end of the turn", "Only the status mark changes" (the registry is written only once), "Empty terminal title", "The user renames the session" and "Title generated while there was a manual name", and of the remote case with the session in `/ssh:mac:…`.
+- [x] 3.2 Add `claude-manager-core--sync-buffer-name` and call it when applying a new title, in `claude-manager-rename` and when starting or resuming a session (D4). Verified with tests on the fake backend of the session-terminal scenarios "The buffer follows the generated title" (the process is still alive), "The buffer follows the manual name", "Two sessions with the same name" and "The user renamed the buffer by hand", and that a resume starts with the stored title in the buffer name.
+- [x] 3.3 Check that nothing reads `claude-manager-host-eat--buffer-name` outside startup and that the existing buffer name tests are still green. Verified with `nice -n 20 make test` green and with `nice -n 20 make compile lint`.
+- [x] 3.4 Document in the README the name of the buffers, that they follow the Claude Code title and the manual name, that the title is set at the start of the conversation, the defcustom of the maximum length and that a regexp on the prefix `*claude-manager:<place>*` still works in `display-buffer-alist`. Verified by reviewing the diff.
 
-## 4. Verificación integrada
+## 4. Integrated verification
 
-- [x] 4.1 Regenerar las capturas con `docs/screenshots/render.el` bajo Xvfb y añadir una de `C-x b` o ibuffer con varias sesiones con título. Se verifica con las imágenes nuevas en `docs/screenshots/`.
-- [x] 4.2 Prueba manual en el Emacs del usuario con una sesión local y una remota en `mac`: el buffer pasa a `*claude-manager:<lugar>* <título>` en cuanto Claude emite el título, no cambia mientras gira el spinner, `r` lo cambia y vaciar `r` lo devuelve al título. Se verifica anotando el resultado en esta tarea.
-  - Resultado (2026-12-21, Claude Code 2.1.347 local y 2.1.353 en `mac`, daemon aparte con registry propio):
-    - Local (`emacs-claude-manager`): el buffer pasó a `*claude-manager:emacs-claude-manager* Saludo en español` menos de 1 s después del prompt; 6 títulos recibidos (spinner `◐`/`◑`/`✳`) y solo 2 renombres, un guardado por título distinto. `r prueba-manual` renombró el buffer y vaciar `r` lo devolvió al título. Al matar y retomar, Claude Code emitió directamente el título de la conversación.
-    - Remota (`/ssh:mac:/Users/hector/work/gw2`): el buffer pasó a `*claude-manager:mac:gw2* Despedida en español`; 14 títulos y un renombre por título distinto.
-    - Limitación aceptada: una sesión nueva recibe el título genérico "Claude Code" antes del primer prompt, y se llama así hasta que Claude genera el título real.
+- [x] 4.1 Regenerate the screenshots with `docs/screenshots/render.el` under Xvfb and add one of `C-x b` or ibuffer with several sessions with a title. Verified with the new images in `docs/screenshots/`.
+- [x] 4.2 Manual test in the user's Emacs with a local session and a remote one on `mac`: the buffer moves to `*claude-manager:<place>* <title>` as soon as Claude emits the title, does not change while the spinner spins, `r` changes it and emptying `r` returns it to the title. Verified by writing down the result in this task.
+  - Result (2026-12-21, Claude Code 2.1.347 local and 2.1.353 on `mac`, separate daemon with its own registry):
+    - Local (`emacs-claude-manager`): the buffer moved to `*claude-manager:emacs-claude-manager* Saludo en español` less than 1 s after the prompt; 6 titles received (spinner `◐`/`◑`/`✳`) and only 2 renames, one save per distinct title. `r prueba-manual` renamed the buffer and emptying `r` returned it to the title. On killing and resuming, Claude Code directly emitted the title of the conversation.
+    - Remote (`/ssh:mac:/Users/hector/work/gw2`): the buffer moved to `*claude-manager:mac:gw2* Despedida en español`; 14 titles and one rename per distinct title.
+    - Accepted limitation: a new session receives the generic title "Claude Code" before the first prompt, and is named that until Claude generates the real title.
 
 ## Workflow follow-up
 
-- Archivar el change cuando el reviewer haya pasado y la prueba manual esté anotada.
+- Archive the change when the reviewer has passed and the manual test is written down.

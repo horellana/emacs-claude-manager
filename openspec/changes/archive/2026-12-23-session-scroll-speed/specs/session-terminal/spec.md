@@ -2,37 +2,37 @@
 
 ## ADDED Requirements
 
-### Requirement: Velocidad de la rueda
-El usuario SHALL poder elegir cuántas líneas avanza Claude Code por cada muesca de la rueda en las sesiones a pantalla completa, locales y remotas. Por defecto SHALL ser 3. El valor SHALL aplicarse al crear o retomar una sesión, sin modificar la configuración global de Claude Code. Un valor que no sea un entero positivo SHALL tratarse como no fijar ninguna velocidad.
+### Requirement: Wheel speed
+The user SHALL be able to choose how many lines Claude Code scrolls per notch of the wheel in full-screen sessions, local and remote. The default SHALL be 3. The value SHALL be applied when a session is created or resumed, without modifying the global Claude Code configuration. A value that is not a positive integer SHALL be treated as not setting any speed.
 
-#### Scenario: Valor por defecto
-- **GIVEN** un usuario que no ha configurado la velocidad de la rueda
-- **WHEN** crea una sesión y gira la rueda una muesca sobre una conversación más larga que la ventana
-- **THEN** la conversación avanza 3 líneas
+#### Scenario: Default value
+- **GIVEN** a user who has not configured the wheel speed
+- **WHEN** they create a session and turn the wheel one notch over a conversation longer than the window
+- **THEN** the conversation scrolls 3 lines
 
-#### Scenario: Valor elegido por el usuario
-- **GIVEN** la velocidad de la rueda configurada en 5
-- **WHEN** el usuario crea una sesión
-- **THEN** Claude Code recibe la velocidad 5 para esa sesión
+#### Scenario: Value chosen by the user
+- **GIVEN** the wheel speed configured to 5
+- **WHEN** the user creates a session
+- **THEN** Claude Code receives speed 5 for that session
 
-#### Scenario: Sesión remota
-- **GIVEN** la velocidad de la rueda configurada en 5
-- **WHEN** el usuario crea una sesión en `/ssh:mac:/Users/hector/proyecto`
-- **THEN** el proceso de Claude Code en `mac` recibe la velocidad 5
-- **AND** la configuración global de Claude Code en `mac` no cambia
+#### Scenario: Remote session
+- **GIVEN** the wheel speed configured to 5
+- **WHEN** the user creates a session in `/ssh:mac:/Users/hector/proyecto`
+- **THEN** the Claude Code process on `mac` receives speed 5
+- **AND** the global Claude Code configuration on `mac` does not change
 
-#### Scenario: Retomar una sesión
-- **GIVEN** una sesión MUERTA creada con la velocidad 3
-- **WHEN** el usuario cambia la velocidad a 5 y retoma la sesión
-- **THEN** Claude Code recibe la velocidad 5
+#### Scenario: Resume a session
+- **GIVEN** a MUERTA session created with speed 3
+- **WHEN** the user changes the speed to 5 and resumes the session
+- **THEN** Claude Code receives speed 5
 
-#### Scenario: Sin velocidad fijada
-- **GIVEN** la velocidad de la rueda configurada en `nil`
-- **WHEN** el usuario crea una sesión
-- **THEN** claude-manager no pasa ninguna velocidad a Claude Code
-- **AND** vale la que el usuario tenga en su configuración de Claude Code, si la tiene
+#### Scenario: No speed set
+- **GIVEN** the wheel speed configured to `nil`
+- **WHEN** the user creates a session
+- **THEN** claude-manager does not pass any speed to Claude Code
+- **AND** the one the user has in their Claude Code configuration applies, if any
 
-#### Scenario: Valor no válido
-- **GIVEN** la velocidad de la rueda configurada en `0`, `-1`, `1.5` o `"3"`
-- **WHEN** el usuario crea una sesión
-- **THEN** la sesión se lanza sin que claude-manager pase ninguna velocidad
+#### Scenario: Invalid value
+- **GIVEN** the wheel speed configured to `0`, `-1`, `1.5` or `"3"`
+- **WHEN** the user creates a session
+- **THEN** the session is launched without claude-manager passing any speed

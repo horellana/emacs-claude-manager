@@ -1,147 +1,147 @@
 ## ADDED Requirements
 
-### Requirement: Color del estado según la atención que pide
-La celda de estado SHALL mostrarse con un face propio por estado: PERMISO como error en negrita, TERMINÓ como éxito en negrita, TRABAJANDO sin color, ESPERA y MUERTA atenuadas, y MUERTA (conexión) como advertencia. En las filas PERMISO y TERMINÓ el nombre MUST ir en negrita.
+### Requirement: State color according to the attention it asks for
+The state cell SHALL be shown with its own face per state: PERMISO as an error in bold, TERMINÓ as a success in bold, TRABAJANDO without color, ESPERA and MUERTA dimmed, and MUERTA (conexión) as a warning. In PERMISO and TERMINÓ rows the name MUST be in bold.
 
-#### Scenario: Sesión que pide permiso
-- **GIVEN** una sesión en PERMISO
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de estado usa el face de PERMISO, que hereda de `error`
-- **AND** el nombre de la fila va en negrita
+#### Scenario: Session that asks for permission
+- **GIVEN** a session in PERMISO
+- **WHEN** the user looks at the panel
+- **THEN** the state cell uses the PERMISO face, which inherits from `error`
+- **AND** the name of the row is in bold
 
-#### Scenario: Sesión que terminó
-- **GIVEN** una sesión en TERMINÓ
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de estado usa el face de TERMINÓ, que hereda de `success`
-- **AND** el nombre de la fila va en negrita
+#### Scenario: Session that finished
+- **GIVEN** a session in TERMINÓ
+- **WHEN** the user looks at the panel
+- **THEN** the state cell uses the TERMINÓ face, which inherits from `success`
+- **AND** the name of the row is in bold
 
-#### Scenario: Sesión trabajando o en espera
-- **GIVEN** una sesión en TRABAJANDO y otra en ESPERA
-- **WHEN** el usuario mira el panel
-- **THEN** el estado TRABAJANDO no tiene color propio y el estado ESPERA va atenuado
-- **AND** el nombre de ninguna de las dos va en negrita
+#### Scenario: Session working or waiting
+- **GIVEN** a session in TRABAJANDO and another in ESPERA
+- **WHEN** the user looks at the panel
+- **THEN** the TRABAJANDO state has no color of its own and the ESPERA state is dimmed
+- **AND** the name of neither of them is in bold
 
-#### Scenario: Sesión muerta por pérdida de conexión
-- **GIVEN** una sesión remota MUERTA porque se perdió la conexión
-- **WHEN** el usuario mira el panel
-- **THEN** la celda `MUERTA (conexión)` usa el face de advertencia
+#### Scenario: Session dead because of connection loss
+- **GIVEN** a remote session MUERTA because the connection was lost
+- **WHEN** the user looks at the panel
+- **THEN** the `MUERTA (conexión)` cell uses the warning face
 
-### Requirement: Filas de sesiones muertas atenuadas
-Todas las celdas de una sesión MUERTA SHALL ir atenuadas, incluida la de estado, salvo la celda de estado de una MUERTA (conexión), que conserva su advertencia.
+### Requirement: Dimmed rows for dead sessions
+All the cells of a MUERTA session SHALL be dimmed, including the state one, except the state cell of a MUERTA (conexión), which keeps its warning.
 
-#### Scenario: Sesión muerta
-- **GIVEN** una sesión MUERTA con tags, contexto y host remoto
-- **WHEN** el usuario mira el panel
-- **THEN** todas las celdas de su fila van atenuadas
+#### Scenario: Dead session
+- **GIVEN** a MUERTA session with tags, context and a remote host
+- **WHEN** the user looks at the panel
+- **THEN** all the cells of its row are dimmed
 
-#### Scenario: Sesión muerta por conexión
-- **GIVEN** una sesión MUERTA por pérdida de conexión
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de estado va como advertencia y el resto de la fila va atenuada
+#### Scenario: Session dead because of the connection
+- **GIVEN** a session MUERTA because of connection loss
+- **WHEN** the user looks at the panel
+- **THEN** the state cell is shown as a warning and the rest of the row is dimmed
 
-### Requirement: Columnas secundarias diferenciadas
-En sesiones no muertas, las columnas secundarias SHALL mostrarse así: Tags y Herr. con faces propios; Tiempo y `local` atenuados; un host remoto con un face propio; la marca `*` de WT en negrita; `—`, `…` y celdas vacías atenuadas; `?` de WT y de Host como advertencia. En PERMISO, la herramienta MUST mostrarse como error.
+### Requirement: Differentiated secondary columns
+In sessions that are not dead, the secondary columns SHALL be shown as follows: Tags and Herr. with their own faces; Tiempo and `local` dimmed; a remote host with its own face; the `*` mark of WT in bold; `—`, `…` and empty cells dimmed; the `?` of WT and of Host as a warning. In PERMISO, the tool MUST be shown as an error.
 
-#### Scenario: Host local y remoto
-- **GIVEN** una sesión local y otra en el host `build`
-- **WHEN** el usuario mira el panel
-- **THEN** `local` va atenuado y `build` usa el face de host remoto
+#### Scenario: Local and remote host
+- **GIVEN** a local session and another on host `build`
+- **WHEN** the user looks at the panel
+- **THEN** `local` is dimmed and `build` uses the remote host face
 
-#### Scenario: Herramienta que pide permiso
-- **GIVEN** una sesión en PERMISO cuya herramienta en curso es `Bash`
-- **WHEN** el usuario mira el panel
-- **THEN** la celda `Bash` usa el face de error
+#### Scenario: Tool that asks for permission
+- **GIVEN** a session in PERMISO whose current tool is `Bash`
+- **WHEN** the user looks at the panel
+- **THEN** the `Bash` cell uses the error face
 
-#### Scenario: Cálculo de worktrees fallido
-- **GIVEN** una sesión cuyo cálculo de worktrees falló y muestra `2 625M?`
-- **WHEN** el usuario mira el panel
-- **THEN** la marca `?` usa el face de advertencia y el valor `2 625M` no lleva color propio
+#### Scenario: Failed worktrees computation
+- **GIVEN** a session whose worktrees computation failed and shows `2 625M?`
+- **WHEN** the user looks at the panel
+- **THEN** the `?` mark uses the warning face and the value `2 625M` has no color of its own
 
-#### Scenario: Sesión dentro de un worktree
-- **GIVEN** una sesión cuya celda WT es `2 625M*`
-- **WHEN** el usuario mira el panel
-- **THEN** la marca `*` va en negrita
+#### Scenario: Session inside a worktree
+- **GIVEN** a session whose WT cell is `2 625M*`
+- **WHEN** the user looks at the panel
+- **THEN** the `*` mark is in bold
 
-#### Scenario: Contexto sin dato
-- **GIVEN** una sesión sin turnos terminados
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de contexto `—` va atenuada
+#### Scenario: Context without data
+- **GIVEN** a session without finished turns
+- **WHEN** the user looks at the panel
+- **THEN** the context cell `—` is dimmed
 
-### Requirement: Umbrales de contexto usado
-La celda de contexto SHALL ir como advertencia desde un umbral bajo y como error desde un umbral alto, ambos configurables por el usuario y por defecto 70 % y 90 %. Por debajo del umbral bajo MUST ir sin color propio.
+### Requirement: Context used thresholds
+The context cell SHALL be shown as a warning from a low threshold and as an error from a high threshold, both configurable by the user and by default 70% and 90%. Below the low threshold it MUST have no color of its own.
 
-#### Scenario: Contexto bajo
-- **GIVEN** una sesión con contexto `45%`
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de contexto no tiene color propio
+#### Scenario: Low context
+- **GIVEN** a session with context `45%`
+- **WHEN** the user looks at the panel
+- **THEN** the context cell has no color of its own
 
-#### Scenario: Contexto en el umbral bajo
-- **GIVEN** los umbrales por defecto y una sesión con contexto `70%`
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de contexto usa el face de advertencia
+#### Scenario: Context at the low threshold
+- **GIVEN** the default thresholds and a session with context `70%`
+- **WHEN** the user looks at the panel
+- **THEN** the context cell uses the warning face
 
-#### Scenario: Contexto en el umbral alto
-- **GIVEN** los umbrales por defecto y una sesión con contexto `90%`
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de contexto usa el face de error
+#### Scenario: Context at the high threshold
+- **GIVEN** the default thresholds and a session with context `90%`
+- **WHEN** the user looks at the panel
+- **THEN** the context cell uses the error face
 
-#### Scenario: Umbrales personalizados
-- **GIVEN** el usuario configuró los umbrales en 50 % y 80 %
-- **WHEN** una sesión tiene contexto `60%`
-- **THEN** la celda de contexto usa el face de advertencia
+#### Scenario: Custom thresholds
+- **GIVEN** the user configured the thresholds at 50% and 80%
+- **WHEN** a session has context `60%`
+- **THEN** the context cell uses the warning face
 
-### Requirement: Espera prolongada
-Cuando una sesión lleva en PERMISO o TERMINÓ al menos un tiempo configurable (por defecto 5 minutos), la celda de tiempo SHALL ir como advertencia en vez de atenuada. En los demás estados MUST seguir atenuada.
+### Requirement: Long wait
+When a session has been in PERMISO or TERMINÓ for at least a configurable time (5 minutes by default), the time cell SHALL be shown as a warning instead of dimmed. In the other states it MUST stay dimmed.
 
-#### Scenario: Permiso sin atender
-- **GIVEN** una sesión que pasó a PERMISO hace 6 minutos
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de tiempo usa el face de advertencia
+#### Scenario: Unattended permission
+- **GIVEN** a session that moved to PERMISO 6 minutes ago
+- **WHEN** the user looks at the panel
+- **THEN** the time cell uses the warning face
 
-#### Scenario: Permiso reciente
-- **GIVEN** una sesión que pasó a PERMISO hace 30 segundos
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de tiempo va atenuada
+#### Scenario: Recent permission
+- **GIVEN** a session that moved to PERMISO 30 seconds ago
+- **WHEN** the user looks at the panel
+- **THEN** the time cell is dimmed
 
-#### Scenario: Trabajando mucho rato
-- **GIVEN** una sesión en TRABAJANDO desde hace 20 minutos
-- **WHEN** el usuario mira el panel
-- **THEN** la celda de tiempo va atenuada
+#### Scenario: Working for a long time
+- **GIVEN** a session in TRABAJANDO for 20 minutes
+- **WHEN** the user looks at the panel
+- **THEN** the time cell is dimmed
 
-### Requirement: Colores personalizables que siguen el tema
-Cada face del panel SHALL pertenecer al grupo de personalización `claude-manager-faces` y MUST heredar de faces estándar de Emacs sin fijar colores propios, para adaptarse al tema activo. El usuario MUST poder cambiar cualquiera con las herramientas nativas de personalización de faces.
+### Requirement: Customizable colors that follow the theme
+Each face of the panel SHALL belong to the customization group `claude-manager-faces` and MUST inherit from standard Emacs faces without setting colors of its own, in order to adapt to the active theme. The user MUST be able to change any of them with the native face customization tools.
 
-#### Scenario: Faces sin colores fijos
-- **WHEN** se inspecciona cualquier face del grupo `claude-manager-faces`
-- **THEN** define una herencia y no define color de primer plano ni de fondo
+#### Scenario: Faces without fixed colors
+- **WHEN** any face of the `claude-manager-faces` group is inspected
+- **THEN** it defines an inheritance and does not define a foreground or background color
 
-#### Scenario: Personalización por el usuario
-- **GIVEN** el usuario cambió el color del face de PERMISO
-- **WHEN** el panel se refresca
-- **THEN** las celdas PERMISO se ven con el color elegido por el usuario
+#### Scenario: Customization by the user
+- **GIVEN** the user changed the color of the PERMISO face
+- **WHEN** the panel refreshes
+- **THEN** the PERMISO cells are shown with the color chosen by the user
 
-#### Scenario: Cambio de tema
-- **GIVEN** el panel abierto con un tema claro
-- **WHEN** el usuario carga un tema oscuro
-- **THEN** los colores del panel siguen los faces estándar del tema nuevo sin reiniciar el panel
+#### Scenario: Theme change
+- **GIVEN** the panel open with a light theme
+- **WHEN** the user loads a dark theme
+- **THEN** the panel colors follow the standard faces of the new theme without restarting the panel
 
-### Requirement: El color no es la única señal
-Agregar colores MUST NOT cambiar el texto de ninguna celda: el estado, los valores y las marcas `*` y `?` se siguen leyendo sin color, por ejemplo en una terminal sin colores.
+### Requirement: Color is not the only signal
+Adding colors MUST NOT change the text of any cell: the state, the values and the `*` and `?` marks can still be read without color, for example in a terminal without colors.
 
-#### Scenario: Texto intacto
-- **GIVEN** una sesión en PERMISO con contexto `92%`
-- **WHEN** se lee el texto de su fila sin propiedades
-- **THEN** es idéntico al que mostraba el panel antes de agregar colores
+#### Scenario: Text intact
+- **GIVEN** a session in PERMISO with context `92%`
+- **WHEN** the text of its row is read without properties
+- **THEN** it is identical to what the panel showed before colors were added
 
-### Requirement: Tooltips explicativos
-Las celdas de estado, contexto y worktrees SHALL mostrar al pasar el puntero un texto que explica su valor, como "62 % del contexto usado" o "2 worktrees, 625M; la sesión está dentro de uno".
+### Requirement: Explanatory tooltips
+The state, context and worktrees cells SHALL show, on hover, a text that explains their value, such as "62 % del contexto usado" or "2 worktrees, 625M; la sesión está dentro de uno".
 
-#### Scenario: Tooltip de contexto
-- **GIVEN** una sesión con contexto `62%`
-- **WHEN** el usuario pasa el puntero sobre la celda
-- **THEN** ve un texto que explica que es el porcentaje del contexto usado en el último turno
+#### Scenario: Context tooltip
+- **GIVEN** a session with context `62%`
+- **WHEN** the user hovers over the cell
+- **THEN** they see a text explaining that it is the percentage of context used in the last turn
 
-#### Scenario: Tooltip de worktrees con fallo
-- **GIVEN** una sesión cuya celda WT termina en `?`
-- **WHEN** el usuario pasa el puntero sobre la celda
-- **THEN** ve un texto que explica que el último cálculo falló y que el valor es el último conocido
+#### Scenario: Worktrees tooltip with a failure
+- **GIVEN** a session whose WT cell ends in `?`
+- **WHEN** the user hovers over the cell
+- **THEN** they see a text explaining that the last computation failed and that the value is the last known one

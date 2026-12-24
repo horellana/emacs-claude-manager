@@ -1,20 +1,20 @@
 # Tasks
 
-## 1. Log del stub sin carreras
+## 1. Stub log without races
 
-- [x] 1.1 Escribir un test de estrés que lance a la vez muchas invocaciones del stub, con argumentos de más de 8 KiB, mientras otra parte lee `claude-manager-remote-test-calls` en bucle. Debe comprobar:
-  - ninguna lectura lanza error;
-  - al final hay exactamente N llamadas, con el argv exacto de cada una.
+- [x] 1.1 Write a stress test that launches at once many invocations of the stub, with arguments of more than 8 KiB, while another part reads `claude-manager-remote-test-calls` in a loop. It must check:
+  - no read signals an error;
+  - at the end there are exactly N calls, with the exact argv of each one.
 
-  Se verifica mostrando que falla en local antes del arreglo, en 3 de 3 ejecuciones.
-- [x] 1.2 Cambiar `test/bin/ssh-stub` y `claude-manager-remote-test-calls` a un registro por archivo con renombrado atómico (D1, D2). Se verifica con el test de 1.1 en verde y con los tests existentes del stub y de los helpers sin cambios de comportamiento.
-- [x] 1.3 Adaptar los otros usos del log (D3): la creación del directorio en el helper, el reconocimiento de procesos del preflight y la búsqueda de la contraseña en `claude-manager-ssh-stub-test.el`. Se verifica con esos tests en verde y comprobando que la búsqueda de la contraseña recorre archivos reales, por ejemplo con un test que plante la contraseña en un registro y vea que la comprobación falla.
-- [x] 1.4 Suite completa: `guix shell --pure -m manifest.scm -- make compile lint test`, con la salida pasada por `check-skips`. Se verifica con 0 fallos y solo los skips permitidos.
+  Verified by showing that it fails locally before the fix, in 3 of 3 runs.
+- [x] 1.2 Change `test/bin/ssh-stub` and `claude-manager-remote-test-calls` to one record per file with atomic renaming (D1, D2). Verified with the test of 1.1 green and with the existing tests of the stub and the helpers without changes of behavior.
+- [x] 1.3 Adapt the other uses of the log (D3): the creation of the directory in the helper, the recognition of preflight processes and the password search in `claude-manager-ssh-stub-test.el`. Verified with those tests green and by checking that the password search goes over real files, for example with a test that plants the password in a record and sees that the check fails.
+- [x] 1.4 Full suite: `guix shell --pure -m manifest.scm -- make compile lint test`, with the output passed through `check-skips`. Verified with 0 failures and only the allowed skips.
 
-## 2. Integración
+## 2. Integration
 
-- [x] 2.1 PR hacia `dev` con `test (31.1)` en verde; después, PR de `dev` a `main`.
+- [x] 2.1 PR to `dev` with `test (31.1)` green; then, PR from `dev` to `main`.
 
 ## Workflow follow-up
 
-- Archivar el cambio cuando esté en `main`.
+- Archive the change when it is in `main`.

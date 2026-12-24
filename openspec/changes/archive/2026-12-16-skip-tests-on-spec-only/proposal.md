@@ -2,29 +2,29 @@
 
 ## Why
 
-El CI corre la suite completa (~10 min) en cada PR, aunque el PR solo toque artefactos de OpenSpec (p. ej. #32, que solo agrega `openspec/changes/speed-up-ci-tests/`). Esos PR no pueden romper el paquete, pero sí pueden dejar artefactos inválidos, y hoy nada los valida en CI.
+The CI runs the whole suite (~10 min) on each PR, even if the PR only touches OpenSpec artifacts (e.g. #32, which only adds `openspec/changes/speed-up-ci-tests/`). Those PRs cannot break the package, but they can leave invalid artifacts, and today nothing validates them in CI.
 
 ## What Changes
 
-- Un script `.github/scripts/ci-changes` que recibe la lista de archivos cambiados por stdin y responde si hay que correr los tests (algún archivo fuera de `openspec/`) y si hay que validar OpenSpec (algún archivo bajo `openspec/`). Con una lista vacía responde que sí a ambos: ante la duda, se prueba.
-- Un job `changes` en `.github/workflows/ci.yml` que calcula los archivos del PR (`git diff --name-only --no-renames` entre la base y el commit de merge) y expone las dos respuestas. En `workflow_dispatch` siempre corre todo.
-- El job `test (31.1)` deja de instalar, compilar y testear cuando el PR solo toca `openspec/`. El job sigue existiendo y termina en verde, para que el check obligatorio `test (31.1)` de la protección de `dev` y `main` reporte y el PR se pueda mergear.
-- Un job nuevo `openspec` que, cuando el PR toca `openspec/`, instala el CLI de OpenSpec (versión fijada) y corre `openspec validate --all --strict --no-interactive`.
+- A script `.github/scripts/ci-changes` that receives the list of changed files on stdin and answers whether the tests have to run (some file outside `openspec/`) and whether OpenSpec has to be validated (some file under `openspec/`). With an empty list it answers yes to both: when in doubt, test.
+- A `changes` job in `.github/workflows/ci.yml` that computes the PR's files (`git diff --name-only --no-renames` between the base and the merge commit) and exposes the two answers. In `workflow_dispatch` everything always runs.
+- The `test (31.1)` job stops installing, compiling and testing when the PR only touches `openspec/`. The job still exists and ends in green, so that the required check `test (31.1)` of the protection of `dev` and `main` reports and the PR can be merged.
+- A new `openspec` job that, when the PR touches `openspec/`, installs the OpenSpec CLI (pinned version) and runs `openspec validate --all --strict --no-interactive`.
 
-Fuera de alcance: saltar tests en PR que solo tocan `README.md` u otra documentación, y volver obligatorio el check `openspec` en la protección de ramas (requiere aprobación explícita del usuario; queda como seguimiento).
+Out of scope: skipping tests on PRs that only touch `README.md` or other documentation, and making the `openspec` check required in branch protection (it requires the user's explicit approval; it is left as follow-up).
 
 ## Capabilities
 
 ### New Capabilities
 
-Ninguna.
+None.
 
 ### Modified Capabilities
 
-Ninguna. Es tooling del repositorio y no cambia el comportamiento del paquete; el cambio declara `skip_specs: true`.
+None. It is repository tooling and does not change the package's behavior; the change declares `skip_specs: true`.
 
 ## Impact
 
-- `.github/workflows/ci.yml`: job `changes`, condición en los pasos de `test`, job `openspec`.
-- Nuevo `.github/scripts/ci-changes` y sus tests en `test/claude-manager-ci-changes-test.el`.
-- Sin secretos; el CLI de OpenSpec se instala desde npm con versión fijada y Node con `actions/setup-node` fijada por SHA.
+- `.github/workflows/ci.yml`: `changes` job, condition on the steps of `test`, `openspec` job.
+- New `.github/scripts/ci-changes` and its tests in `test/claude-manager-ci-changes-test.el`.
+- No secrets; the OpenSpec CLI is installed from npm with a pinned version and Node with `actions/setup-node` pinned by SHA.

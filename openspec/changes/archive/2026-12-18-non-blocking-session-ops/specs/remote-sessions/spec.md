@@ -1,50 +1,50 @@
 ## MODIFIED Requirements
 
-### Requirement: Emacs no se bloquea con sesiones remotas
-Recibir eventos de sesiones remotas, leer su título, calcular sus worktrees, redibujar el panel, crear, retomar y terminar sesiones remotas y desbloquear el llavero MUST NOT hacer I/O síncrona con el host remoto. Toda llamada al host MUST tener un tiempo límite explícito y, al agotarse o cancelarse, MUST terminar sus procesos locales.
+### Requirement: Emacs does not block with remote sessions
+Receiving events from remote sessions, reading their title, computing their worktrees, redrawing the panel, creating, resuming and killing remote sessions, and unlocking the keychain MUST NOT do synchronous I/O with the remote host. Every call to the host MUST have an explicit time limit and, when it runs out or is cancelled, MUST end its local processes.
 
-#### Scenario: Host lento durante la lectura del título
-- **GIVEN** una sesión remota cuyo host tarda varios segundos en responder
-- **WHEN** Claude Code termina un turno y se lee su título
-- **THEN** el usuario puede seguir editando en otro buffer sin pausas perceptibles
+#### Scenario: Slow host while reading the title
+- **GIVEN** a remote session whose host takes several seconds to respond
+- **WHEN** Claude Code finishes a turn and its title is read
+- **THEN** the user can keep editing in another buffer without perceptible pauses
 
-#### Scenario: Host lento durante el cálculo de worktrees
-- **GIVEN** una sesión remota cuyo host tarda varios segundos en responder
-- **WHEN** se calculan los worktrees de su repo
-- **THEN** el usuario puede seguir editando en otro buffer sin pausas perceptibles
+#### Scenario: Slow host while computing worktrees
+- **GIVEN** a remote session whose host takes several seconds to respond
+- **WHEN** the worktrees of its repo are computed
+- **THEN** the user can keep editing in another buffer without perceptible pauses
 
-#### Scenario: Host lento al retomar
-- **GIVEN** una sesión remota MUERTA cuyo host tarda varios segundos en responder al preflight
-- **WHEN** el usuario la retoma
-- **THEN** el comando vuelve al instante y el usuario puede seguir editando en otro buffer sin pausas perceptibles hasta que la sesión se lanza o falla
+#### Scenario: Slow host when resuming
+- **GIVEN** a MUERTA remote session whose host takes several seconds to respond to the preflight
+- **WHEN** the user resumes it
+- **THEN** the command returns instantly and the user can keep editing in another buffer without perceptible pauses until the session is launched or fails
 
-#### Scenario: Host lento al crear
-- **GIVEN** un host que tarda varios segundos en responder
-- **WHEN** el usuario crea una sesión en ese host
-- **THEN** el comando vuelve al instante y el usuario puede seguir editando en otro buffer sin pausas perceptibles
+#### Scenario: Slow host when creating
+- **GIVEN** a host that takes several seconds to respond
+- **WHEN** the user creates a session on that host
+- **THEN** the command returns instantly and the user can keep editing in another buffer without perceptible pauses
 
-#### Scenario: Esperar a que termine una sesión recién matada
-- **GIVEN** una sesión remota que el usuario acaba de terminar y cuyo proceso aún sigue vivo en el host
-- **WHEN** el usuario la retoma dentro del periodo de gracia
-- **THEN** el sistema vuelve a comprobar el host con timers hasta que el proceso termina o se agota el periodo, sin bloquear Emacs
+#### Scenario: Wait for a session that was just killed to end
+- **GIVEN** a remote session that the user has just killed and whose process is still alive on the host
+- **WHEN** the user resumes it within the grace period
+- **THEN** the system rechecks the host with timers until the process ends or the period runs out, without blocking Emacs
 
-#### Scenario: Cancelar una operación remota
-- **GIVEN** una operación remota en curso con un ssh vivo
-- **WHEN** el usuario la cancela
-- **THEN** el ssh y sus procesos hijos locales terminan
+#### Scenario: Cancel a remote operation
+- **GIVEN** a remote operation in progress with a live ssh
+- **WHEN** the user cancels it
+- **THEN** the ssh and its local child processes end
 
 ## ADDED Requirements
 
-### Requirement: Contraseña del llavero pedida al responder
-Cuando una operación remota descubre que el llavero del host está bloqueado y no hay contraseña recordada, la operación SHALL pausarse en CONFIRMAR. La contraseña SHALL pedirse en el minibuffer con entrada oculta solo cuando el usuario responde sobre esa fila, y su verificación MUST NOT bloquear Emacs.
+### Requirement: Keychain password requested when answering
+When a remote operation finds that the host's keychain is locked and there is no remembered password, the operation SHALL pause in CONFIRMAR. The password SHALL be requested in the minibuffer with hidden input only when the user answers on that row, and its verification MUST NOT block Emacs.
 
-#### Scenario: Llavero bloqueado al retomar
-- **GIVEN** una sesión remota MUERTA en un host macOS con el llavero bloqueado y sin contraseña recordada
-- **WHEN** el usuario la retoma
-- **THEN** la fila pasa a CONFIRMAR sin abrir el minibuffer
-- **AND** al pulsar la tecla de retomar sobre la fila se pide la contraseña con entrada oculta y, si es correcta, la sesión se lanza
+#### Scenario: Keychain locked when resuming
+- **GIVEN** a MUERTA remote session on a macOS host with the keychain locked and no remembered password
+- **WHEN** the user resumes it
+- **THEN** the row moves to CONFIRMAR without opening the minibuffer
+- **AND** pressing the resume key on the row asks for the password with hidden input and, if it is correct, the session is launched
 
-#### Scenario: Contraseña recordada
-- **GIVEN** una contraseña del host recordada y vigente
-- **WHEN** el usuario crea o retoma una sesión en ese host con el llavero bloqueado
-- **THEN** la operación no se pausa y la sesión se lanza sin volver a pedirla
+#### Scenario: Remembered password
+- **GIVEN** a remembered and still valid password for the host
+- **WHEN** the user creates or resumes a session on that host with the keychain locked
+- **THEN** the operation does not pause and the session is launched without asking for it again

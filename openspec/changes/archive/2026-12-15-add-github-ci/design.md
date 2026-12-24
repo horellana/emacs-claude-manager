@@ -2,120 +2,120 @@
 
 ## Context
 
-- En local los checks corren con `guix shell --pure -m manifest.scm -- make …`. Las dependencias Lisp (eat, transient) llegan por `EMACSLOADPATH`, no por `package.el`. `make` arranca Emacs con `-Q`, así que `package-initialize` no corre.
-- El manifest no fija canales (no hay `channels.scm`). Hoy resuelve Emacs 31.1, transient 0.13.8 y eat 0.9.4.
-- Los tests usan binarios reales encontrados con `executable-find`: jq, emacsclient, base64, timeout, nc (`-U`, variante OpenBSD), ssh, script y perl. Tres tests se saltan si el usuario es root.
-- `claude` nunca se ejecuta de verdad: el harness pone un stub en `PATH`.
-- ERT en batch imprime un resumen con una línea `  SKIPPED  <nombre>` por cada test saltado. Lo comprobé con el test de ssh real.
-- El repo es público y `dev` y `main` no tienen protección de rama.
+- Locally the checks run with `guix shell --pure -m manifest.scm -- make …`. The Lisp dependencies (eat, transient) arrive through `EMACSLOADPATH`, not through `package.el`. `make` starts Emacs with `-Q`, so `package-initialize` does not run.
+- The manifest does not pin channels (there is no `channels.scm`). Today it resolves Emacs 31.1, transient 0.13.8 and eat 0.9.4.
+- The tests use real binaries found with `executable-find`: jq, emacsclient, base64, timeout, nc (`-U`, OpenBSD variant), ssh, script and perl. Three tests are skipped if the user is root.
+- `claude` is never really run: the harness puts a stub in `PATH`.
+- ERT in batch prints a summary with a line `  SKIPPED  <name>` for each skipped test. I checked it with the real ssh test.
+- The repo is public and `dev` and `main` have no branch protection.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Un check obligatorio por versión de Emacs que reproduzca `make compile && make lint && make test`.
-- Que un skip inesperado o una ejecución como root cuenten como fallo, no como verde.
+- A required check per Emacs version that reproduces `make compile && make lint && make test`.
+- That an unexpected skip or a run as root count as a failure, not as green.
 
 **Non-Goals:**
-- Reproducir bit a bit el entorno Guix local.
-- Correr los tests `:ssh` (piden un host real) o `:bench`.
-- Instalar claude-code.el para T28.
-- Probar Emacs snapshot.
-- Publicar paquetes o desplegar nada.
+- Reproducing the local Guix environment bit for bit.
+- Running the `:ssh` tests (they ask for a real host) or `:bench`.
+- Installing claude-code.el for T28.
+- Testing Emacs snapshot.
+- Publishing packages or deploying anything.
 
 ## Decisions
 
-### D1. Entorno: `setup-emacs` + apt, no Guix ni contenedor
+### D1. Environment: `setup-emacs` + apt, not Guix or a container
 
-Se usa `purcell/setup-emacs` para instalar Emacs, apt para las herramientas y `package.el` contra GNU ELPA y NonGNU ELPA para las dependencias Lisp.
+`purcell/setup-emacs` is used to install Emacs, apt for the tools and `package.el` against GNU ELPA and NonGNU ELPA for the Lisp dependencies.
 
-- **Guix en el runner:** es lento en frío y difícil de cachear, porque el store vive en `/gnu/store` y depende de la base de datos del daemon. Tampoco da una versión exacta de Emacs sin fijar un commit de Guix.
-- **Contenedor:** corre como root por defecto, lo que saltaría tres tests más, y obliga a mantener una imagen.
-- **Coste aceptado:** las dependencias de CI derivan respecto al manifest local.
+- **Guix on the runner:** it is slow when cold and hard to cache, because the store lives in `/gnu/store` and depends on the daemon's database. Nor does it give an exact Emacs version without pinning a Guix commit.
+- **Container:** it runs as root by default, which would skip three more tests, and forces maintaining an image.
+- **Accepted cost:** the CI dependencies drift from the local manifest.
 
-### D2. Matriz: solo Emacs 31.1
+### D2. Matrix: only Emacs 31.1
 
-- **31.1** es la versión mínima de `Package-Requires` y la que se usa en local.
-- 30.1 se descartó tras el primer run: su checkdoc exige docstrings en imperativo y `make lint` falla. El usuario decidió soportar solo 31.x en vez de adaptar el código.
-- Se mantiene la matriz con una entrada para que el check se llame `test (31.1)` y añadir versiones no cambie su nombre.
-- `fail-fast: false`, para que un fallo en una versión no oculte el resultado de la otra.
+- **31.1** is the minimum version of `Package-Requires` and the one used locally.
+- 30.1 was dropped after the first run: its checkdoc requires docstrings in the imperative and `make lint` fails. The user decided to support only 31.x instead of adapting the code.
+- The matrix is kept with one entry so that the check is called `test (31.1)` and adding versions does not change its name.
+- `fail-fast: false`, so that a failure in one version does not hide the result of the other.
 
-### D3. Dependencias Lisp
+### D3. Lisp dependencies
 
-- **eat:** se instala desde NonGNU ELPA en un directorio del workspace.
-- **transient:** el más reciente de GNU ELPA (con sus dependencias de NonGNU ELPA). Como transient viene con Emacs, `package-install` por nombre no hace nada; se instala el descriptor del archivo, `(cadr (assq 'transient package-archive-contents))`.
+- **eat:** installed from NonGNU ELPA into a workspace directory.
+- **transient:** the most recent from GNU ELPA (with its NonGNU ELPA dependencies). Since transient ships with Emacs, `package-install` by name does nothing; the archive descriptor is installed, `(cadr (assq 'transient package-archive-contents))`.
 
-Los directorios de los paquetes instalados se exportan en `EMACSLOADPATH`, terminado en `:` para conservar el load-path estándar. Así el `Makefile` y `-Q` quedan como están.
+The directories of the installed packages are exported in `EMACSLOADPATH`, ending in `:` to keep the standard load-path. That way the `Makefile` and `-Q` stay as they are.
 
-Alternativa descartada: añadir `package-initialize` al `Makefile`. Cambiaría también el entorno local.
+Rejected alternative: adding `package-initialize` to the `Makefile`. It would change the local environment too.
 
-### D4. Herramientas del sistema (apt)
+### D4. System tools (apt)
 
-`jq`, `netcat-openbsd`, `openssh-client`, `bsdutils` (`script`) y `perl`. coreutils, procps y make ya vienen en `ubuntu-latest`.
+`jq`, `netcat-openbsd`, `openssh-client`, `bsdutils` (`script`) and `perl`. coreutils, procps and make already come in `ubuntu-latest`.
 
-Un paso previo comprueba con `command -v` que todas existen, para que una ausencia falle con un mensaje claro y no como un test raro.
+A previous step checks with `command -v` that all of them exist, so that an absence fails with a clear message and not as a strange test.
 
-Hay que verificar que `emacsclient` de setup-emacs está en `PATH`.
+It has to be verified that the `emacsclient` of setup-emacs is in `PATH`.
 
-### D5. Un job por versión, pasos en orden
+### D5. One job per version, steps in order
 
-El orden es:
+The order is:
 
-1. `id -u` distinto de 0.
+1. `id -u` different from 0.
 2. `make compile`.
 3. `make lint`.
-4. `make test`, con la salida guardada en un archivo con `tee`.
-5. Verificación de skips.
+4. `make test`, with the output saved to a file with `tee`.
+5. Skip verification.
 
-No hay jobs separados para compile, lint y test, porque repetirían la instalación. Tampoco hay un `test-unit` previo, porque `test` ya lo incluye.
+There are no separate jobs for compile, lint and test, because they would repeat the installation. Nor is there a previous `test-unit`, because `test` already includes it.
 
-### D6. Allowlist de skips
+### D6. Skip allowlist
 
-Un script en `.github/` (shell o awk) extrae los nombres de las líneas `SKIPPED` del resumen de ERT. Falla si alguno no está en la lista:
+A script in `.github/` (shell or awk) extracts the names from the `SKIPPED` lines of the ERT summary. It fails if any is not in the list:
 
 - `claude-manager-real-host-preflight-and-remote-events-reach-the-local-server`
 - `claude-manager-host-eat-nw-height-changes-are-followed-with-the-old-package-loaded-and-in-use`
 
-Se usa una lista de nombres y no un conteo, porque un conteo deja pasar un test que empieza a saltarse mientras otro deja de hacerlo.
+A list of names is used and not a count, because a count lets through a test that starts being skipped while another stops being skipped.
 
 ### D7. Triggers
 
-- `pull_request` con `branches: [dev, main]`. Prueba el commit de merge del PR.
-- `workflow_dispatch`, para lanzarlo a mano.
-- `concurrency: ci-${{ github.ref }}` con `cancel-in-progress: true`.
-- Sin `push`: la protección de rama exige "branches up to date", lo que cubre el caso de una base desactualizada.
-- Nunca `pull_request_target`: los PR desde forks corren con un token de solo lectura y sin secretos.
+- `pull_request` with `branches: [dev, main]`. It tests the PR's merge commit.
+- `workflow_dispatch`, to launch it by hand.
+- `concurrency: ci-${{ github.ref }}` with `cancel-in-progress: true`.
+- No `push`: branch protection requires "branches up to date", which covers the case of an outdated base.
+- Never `pull_request_target`: PRs from forks run with a read-only token and without secrets.
 
-### D8. Seguridad
+### D8. Security
 
-- `permissions: contents: read` a nivel de workflow.
-- Todas las actions fijadas por SHA de commit, con la versión en un comentario.
-- `actions/checkout` con `persist-credentials: false`.
-- `timeout-minutes: 20` por job.
-- Ningún secreto.
+- `permissions: contents: read` at workflow level.
+- All actions pinned by commit SHA, with the version in a comment.
+- `actions/checkout` with `persist-credentials: false`.
+- `timeout-minutes: 20` per job.
+- No secrets.
 
-### D9. Protección de ramas
+### D9. Branch protection
 
-El check obligatorio es `test (31.1)` en `dev` y `main`, con `strict: true` (rama al día).
+The required check is `test (31.1)` on `dev` and `main`, with `strict: true` (branch up to date).
 
-`tasks.md` deja el comando `gh api` exacto. Solo se ejecuta con aprobación explícita del usuario, después de que el workflow haya corrido verde al menos una vez, porque GitHub solo ofrece como obligatorios los checks que ya conoce.
+`tasks.md` leaves the exact `gh api` command. It is only run with the user's explicit approval, after the workflow has run green at least once, because GitHub only offers as required the checks it already knows.
 
-El nombre del job y de la matriz son contrato: si se renombran, la protección queda esperando un check que ya no existe.
+The job and matrix name are a contract: if they are renamed, the protection stays waiting for a check that no longer exists.
 
 ## Risks / Trade-offs
 
-- [Subir el mínimo a 31.1 deja fuera a quien use Emacs 30.] → Decisión explícita del usuario; queda marcada como BREAKING en la proposal.
-- [Las dependencias de CI derivan respecto al Guix local.] → El job 31.1 sigue de cerca el entorno local. Si una deriva molesta, se puede fijar la versión de eat.
-- [Tests sensibles a tiempo (procesos, sockets, nc) pueden fallar de forma intermitente en runners compartidos.] → Un fallo intermitente se trata como bug del test. No se añaden reintentos automáticos.
-- [Las actions fijadas por SHA no reciben parches solas.] → Actualización manual, o con Dependabot para `github-actions` si se quiere más adelante.
-- [El formato de ERT para `SKIPPED` podría cambiar entre versiones.] → El script falla también si no encuentra la línea `Ran N tests`, para no pasar en silencio.
+- [Raising the minimum to 31.1 leaves out whoever uses Emacs 30.] → Explicit decision of the user; it is marked as BREAKING in the proposal.
+- [The CI dependencies drift from the local Guix.] → The 31.1 job follows the local environment closely. If a drift bothers, the eat version can be pinned.
+- [Time-sensitive tests (processes, sockets, nc) can fail intermittently on shared runners.] → An intermittent failure is treated as a test bug. No automatic retries are added.
+- [Actions pinned by SHA do not receive patches on their own.] → Manual update, or with Dependabot for `github-actions` if wanted later.
+- [The ERT format for `SKIPPED` could change between versions.] → The script also fails if it does not find the `Ran N tests` line, so as not to pass silently.
 
 ## Migration Plan
 
-1. Mergear el workflow a `dev` por PR. Ese mismo PR ya ejecuta el CI.
-2. Tras un run verde, y con aprobación del usuario, activar la protección en `dev` y `main`.
-3. Rollback: borrar o desactivar el workflow y quitar la protección con `gh api -X DELETE …/protection`.
+1. Merge the workflow into `dev` through a PR. That same PR already runs the CI.
+2. After a green run, and with the user's approval, enable the protection on `dev` and `main`.
+3. Rollback: delete or disable the workflow and remove the protection with `gh api -X DELETE …/protection`.
 
 ## Resolved Questions
 
-- Emacs 30.1 trae transient 0.7.2.2 (`lisp/transient.el` del tag `emacs-30.1`). Ya no aplica: el mínimo pasó a 31.1. El workflow imprime `emacs-version`, `transient-version` y la versión de eat en un paso de diagnóstico, para que cada run deje constancia.
-- `purcell/nix-emacs-ci` ofrece `emacs-30-1` y `emacs-31-1`, ambas utilizables desde `setup-emacs`.
+- Emacs 30.1 ships transient 0.7.2.2 (`lisp/transient.el` of the tag `emacs-30.1`). It no longer applies: the minimum went to 31.1. The workflow prints `emacs-version`, `transient-version` and the eat version in a diagnostic step, so that each run leaves a record.
+- `purcell/nix-emacs-ci` offers `emacs-30-1` and `emacs-31-1`, both usable from `setup-emacs`.

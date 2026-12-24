@@ -2,44 +2,44 @@
 
 ## Why
 
-Hoy el panel solo administra sesiones de `claude` que corren en la misma máquina que Emacs. El usuario necesita que algunas sesiones corran en otra máquina (su Mac, alias SSH `mac`) para usar lo que está instalado allí, sin dejar de verlas y operarlas desde el panel de su Emacs local, ordenadas por atención igual que las locales.
+Today the panel only manages `claude` sessions that run on the same machine as Emacs. The user needs some sessions to run on another machine (their Mac, SSH alias `mac`) to use what is installed there, while still seeing and operating them from the panel of their local Emacs, sorted by attention just like the local ones.
 
 ## What Changes
 
-- Crear una sesión eligiendo un directorio TRAMP `/ssh:<host>:<ruta>` lanza `claude`, sin modificar, **en el host remoto**, dentro de una terminal del Emacs local, a través de `ssh`. Emacs sigue corriendo solo en la máquina local; en el remoto no hace falta Emacs.
-- Los eventos de hooks de la sesión remota vuelven al Emacs local por un socket Unix reenviado con `ssh -R`, que es propio de cada lanzamiento. En el remoto, el script de hook entrega el evento con `nc -U`, no con `emacsclient`.
-- Antes de crear o retomar una sesión remota se hace una comprobación previa en el host, con un tiempo límite. Comprueba que el host responde, que el directorio existe y que están los programas remotos (`claude`, `jq`, `base64`, `timeout` y `nc` con `-U`). Si algo falla, rechaza con un error que lo nombra, sin lanzar nada ni registrar la sesión.
-- El título generado (`ai-title`) de una sesión remota se lee del transcript del remoto de forma asíncrona, como mejor esfuerzo, con el nombre del directorio como respaldo. Ni el handler de eventos ni el panel hacen I/O remota síncrona.
-- La comprobación previa también verifica que `claude` tiene la sesión iniciada en el remoto. En macOS, las credenciales están en el llavero, que una sesión SSH solo puede usar tras `security unlock-keychain`. Si el llavero está bloqueado, Emacs pide la contraseña en el minibuffer, como lo hace TRAMP, sin que pase por argumentos, disco ni la terminal.
-- Si la sesión termina porque se perdió la conexión SSH, el panel lo indica de forma distinta a una salida normal de `claude`. La sesión remota se puede retomar con `R`. Si su proceso anterior sigue vivo en el remoto, el sistema ofrece terminarlo antes de retomar.
-- Terminar una sesión no deja procesos ni sockets en el remoto: un vigilante en el comando remoto termina la sesión cuando se cierra su conexión.
-- Los tags de una sesión remota se calculan en el remoto, con la raíz del repositorio git como raíz de proyecto.
-- El registro guarda la sesión remota con su directorio TRAMP en `:dir`. El formato del archivo no cambia: no hay claves nuevas ni cambio de versión.
-- Nunca se modifica `~/.claude/settings.json`, ni el local ni el del remoto: los hooks siguen yendo por sesión con `--settings`, y el script viaja dentro del comando del hook, sin instalar nada en el remoto.
+- Creating a session by choosing a TRAMP directory `/ssh:<host>:<path>` launches `claude`, unmodified, **on the remote host**, inside a terminal of the local Emacs, through `ssh`. Emacs still runs only on the local machine; the remote does not need Emacs.
+- The hook events of the remote session return to the local Emacs over a Unix socket forwarded with `ssh -R`, which is specific to each launch. On the remote, the hook script delivers the event with `nc -U`, not with `emacsclient`.
+- Before creating or resuming a remote session, a preflight is run on the host, with a time limit. It checks that the host responds, that the directory exists and that the remote programs are present (`claude`, `jq`, `base64`, `timeout` and `nc` with `-U`). If something fails, it refuses with an error that names it, without launching anything or registering the session.
+- The generated title (`ai-title`) of a remote session is read from the transcript on the remote asynchronously, as best effort, with the directory name as fallback. Neither the event handler nor the panel does synchronous remote I/O.
+- The preflight also verifies that `claude` is logged in on the remote. On macOS, the credentials are in the keychain, which an SSH session can only use after `security unlock-keychain`. If the keychain is locked, Emacs asks for the password in the minibuffer, as TRAMP does, without it going through arguments, disk or the terminal.
+- If the session ends because the SSH connection was lost, the panel shows it differently from a normal exit of `claude`. The remote session can be resumed with `R`. If its previous process is still alive on the remote, the system offers to kill it before resuming.
+- Killing a session leaves no processes or sockets on the remote: a watchdog in the remote command ends the session when its connection closes.
+- The tags of a remote session are computed on the remote, with the root of the git repository as project root.
+- The registry stores the remote session with its TRAMP directory in `:dir`. The file format does not change: there are no new keys and no version change.
+- `~/.claude/settings.json` is never modified, neither the local one nor the remote one: hooks are still passed per session with `--settings`, and the script travels inside the hook command, without installing anything on the remote.
 
 ## Capabilities
 
 ### New Capabilities
-- `remote-sessions`: lanzar, observar, terminar y retomar desde el panel local sesiones de Claude Code que corren en otro host por SSH. Incluye la comprobación previa en el remoto, el canal de eventos de vuelta, la lectura del título remoto, la caída de la conexión y la persistencia de la sesión remota.
+- `remote-sessions`: launch, observe, kill and resume from the local panel Claude Code sessions that run on another host over SSH. It includes the preflight on the remote, the return event channel, reading the remote title, the loss of the connection and the persistence of the remote session.
 
 ### Modified Capabilities
-<!-- Ninguna: los requisitos de `session-panel` (estados, orden, filas, nombre, persistencia, no bloqueo) se aplican sin cambios también a las sesiones remotas; lo propio de lo remoto vive en `remote-sessions`. -->
+<!-- None: the requirements of `session-panel` (states, order, rows, name, persistence, non-blocking) also apply unchanged to remote sessions; what is specific to remote lives in `remote-sessions`. -->
 
 ## Impact
 
-- **Código:**
-  - módulo nuevo `claude-manager-remote.el`: interpretar la ruta TRAMP, el quoting para la shell remota, la comprobación previa, la generación de los settings remotos y la lectura asíncrona del título;
-  - `claude-manager-core.el`: elegir el camino local o remoto al crear y al retomar;
-  - `claude-manager-hooks.el`: el comando del hook con el script incrustado;
-  - `bin/claude-manager-hook`: la rama de entrega con `nc`;
-  - `claude-manager-host-claude-code.el`: exponer el código de salida del proceso;
-  - `claude-manager-panel.el`: mostrar la marca de conexión perdida.
-- **Contrato de hospedaje:** se añade una operación para leer el código de salida. El resto no cambia, y el backend de `claude-code.el` se reutiliza lanzando `ssh` como programa.
-- **Dependencias:**
+- **Code:**
+  - new module `claude-manager-remote.el`: parsing the TRAMP path, quoting for the remote shell, the preflight, generating the remote settings and reading the title asynchronously;
+  - `claude-manager-core.el`: choosing the local or remote path when creating and resuming;
+  - `claude-manager-hooks.el`: the hook command with the embedded script;
+  - `bin/claude-manager-hook`: the delivery branch with `nc`;
+  - `claude-manager-host-claude-code.el`: exposing the process exit code;
+  - `claude-manager-panel.el`: showing the lost connection mark.
+- **Hosting contract:** one operation is added to read the exit code. The rest does not change, and the `claude-code.el` backend is reused by launching `ssh` as the program.
+- **Dependencies:**
   - local: `ssh` (OpenSSH);
-  - remoto: `claude` con la sesión iniciada, `jq`, `base64`, `timeout`, `nc` con `-U` y una shell POSIX; en macOS, además, `security`.
+  - remote: `claude` logged in, `jq`, `base64`, `timeout`, `nc` with `-U` and a POSIX shell; on macOS, also `security`.
 - **Tests:**
-  - un stub de `ssh` en `test/bin/`, que simula el remoto y el reenvío del socket;
-  - el `claude-pipeline-stub` actual, usado como `claude` remoto;
-  - opcionalmente, un test contra `ssh localhost` que no corre por defecto.
-- **Fuera de alcance:** métodos TRAMP que no sean `/ssh:` (por ejemplo `sudo` o `docker`), rutas multi-hop, sesiones que sobrevivan a la caída de la conexión (tmux o dtach en el remoto) y que el remoto necesite Emacs.
+  - an `ssh` stub in `test/bin/`, which simulates the remote and the socket forwarding;
+  - the current `claude-pipeline-stub`, used as the remote `claude`;
+  - optionally, a test against `ssh localhost` that does not run by default.
+- **Out of scope:** TRAMP methods other than `/ssh:` (for example `sudo` or `docker`), multi-hop paths, sessions that survive the loss of the connection (tmux or dtach on the remote) and the remote needing Emacs.

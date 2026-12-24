@@ -2,110 +2,110 @@
 
 ## MODIFIED Requirements
 
-### Requirement: Sin trabajo de dibujo sobrante
-La terminal de una sesión SHALL mostrar cada salida de Claude Code en cuanto Emacs la lee o, si está en reposo, junto con las demás de un mismo intervalo de agrupación. MUST NOT dejar programado trabajo posterior que vuelva a dibujar Emacs sin que haya salida nueva, tanto si el buffer de la sesión se ve como si no. El sistema MUST NOT cambiar el comportamiento de las terminales eat que no son sesiones de claude-manager.
+### Requirement: No leftover drawing work
+The terminal of a session SHALL show each Claude Code output as soon as Emacs reads it or, if it is idle, together with the others of the same batching interval. It MUST NOT leave later work scheduled that redraws Emacs without new output, whether or not the session buffer is visible. The system MUST NOT change the behavior of eat terminals that are not claude-manager sessions.
 
-#### Scenario: Salida que se dibuja al leerla
-- **GIVEN** una sesión viva con la que el usuario está interactuando, o con la agrupación desactivada
-- **WHEN** Emacs lee una salida de Claude Code
-- **THEN** el buffer de la sesión ya contiene esa salida al terminar la lectura
-- **AND** no queda pendiente ningún trabajo de dibujo para esa salida
+#### Scenario: Output drawn when read
+- **GIVEN** a live session that the user is interacting with, or with batching disabled
+- **WHEN** Emacs reads an output from Claude Code
+- **THEN** the session buffer already contains that output when the read ends
+- **AND** no drawing work is left pending for that output
 
-#### Scenario: Sesión quieta tras una salida
-- **GIVEN** una sesión viva que acaba de recibir una salida
-- **WHEN** pasan varios segundos sin salida nueva
-- **THEN** la terminal de la sesión no hace que Emacs se vuelva a dibujar
+#### Scenario: Quiet session after an output
+- **GIVEN** a live session that has just received an output
+- **WHEN** several seconds pass without new output
+- **THEN** the session terminal does not cause Emacs to redraw
 
-#### Scenario: Sesión que no se ve
-- **GIVEN** una sesión viva cuyo buffer no se muestra en ninguna ventana
-- **WHEN** Claude Code escribe una salida y pasa el intervalo de agrupación
-- **THEN** el buffer queda actualizado y no queda pendiente ningún trabajo de dibujo
+#### Scenario: Session that is not visible
+- **GIVEN** a live session whose buffer is not shown in any window
+- **WHEN** Claude Code writes an output and the batching interval passes
+- **THEN** the buffer is up to date and no drawing work is left pending
 
-#### Scenario: Salida repartida en varias lecturas
-- **GIVEN** una sesión viva
-- **WHEN** una salida larga llega a Emacs en varios trozos
-- **THEN** el contenido final del buffer es el mismo que si hubiera llegado entera
+#### Scenario: Output spread over several reads
+- **GIVEN** a live session
+- **WHEN** a long output reaches Emacs in several chunks
+- **THEN** the final content of the buffer is the same as if it had arrived whole
 
-#### Scenario: Otras terminales del usuario
-- **GIVEN** una terminal eat abierta por el usuario fuera de claude-manager
-- **WHEN** hay sesiones de claude-manager vivas
-- **THEN** esa terminal conserva los tiempos de dibujo configurados por el usuario
+#### Scenario: Other terminals of the user
+- **GIVEN** an eat terminal opened by the user outside claude-manager
+- **WHEN** there are live claude-manager sessions
+- **THEN** that terminal keeps the drawing timings configured by the user
 
 ## ADDED Requirements
 
-### Requirement: Salida agrupada en reposo
-Cuando el usuario no ha interactuado hace poco con la terminal de una sesión, el sistema SHALL agrupar su salida y mostrarla como mucho una vez por intervalo, se vea o no su buffer. Ninguna salida SHALL esperar más de un intervalo. El intervalo SHALL ser configurable, 0,2 s por defecto, y el usuario SHALL poder desactivar la agrupación. Un cambio de la opción SHALL valer también para las sesiones ya abiertas.
+### Requirement: Batched output when idle
+When the user has not recently interacted with a session's terminal, the system SHALL batch its output and show it at most once per interval, whether or not its buffer is visible. No output SHALL wait more than one interval. The interval SHALL be configurable, 0.2 s by default, and the user SHALL be able to disable batching. A change of the option SHALL also apply to sessions that are already open.
 
-#### Scenario: Indicador animado
-- **GIVEN** una sesión en reposo con el intervalo por defecto
-- **WHEN** Claude Code escribe un fotograma pequeño 20 veces por segundo
-- **THEN** la terminal se actualiza unas 5 veces por segundo
-- **AND** muestra siempre un fotograma con no más de 0,2 s de retraso
+#### Scenario: Animated indicator
+- **GIVEN** an idle session with the default interval
+- **WHEN** Claude Code writes a small frame 20 times per second
+- **THEN** the terminal updates about 5 times per second
+- **AND** it always shows a frame no more than 0.2 s late
 
-#### Scenario: Agrupación desactivada
-- **GIVEN** una sesión abierta y en reposo
-- **WHEN** el usuario desactiva la agrupación y Claude Code escribe
-- **THEN** la salida se muestra en cuanto Emacs la lee, sin reiniciar la sesión
+#### Scenario: Batching disabled
+- **GIVEN** an open, idle session
+- **WHEN** the user disables batching and Claude Code writes
+- **THEN** the output is shown as soon as Emacs reads it, without restarting the session
 
-### Requirement: Respuesta inmediata al interactuar
-Tras una tecla, un pegado o un clic que el usuario envía a la terminal de una sesión, el sistema SHALL mostrar la salida de esa sesión en cuanto Emacs la lee, hasta un segundo después de la última entrada. Interactuar con una sesión MUST NOT cambiar la agrupación de las demás.
+### Requirement: Immediate response when interacting
+After a key, a paste or a click that the user sends to a session's terminal, the system SHALL show that session's output as soon as Emacs reads it, until one second after the last input. Interacting with one session MUST NOT change the batching of the others.
 
-#### Scenario: Primera tecla con salida pendiente
-- **GIVEN** una sesión en reposo con salida leída que todavía no se muestra
-- **WHEN** el usuario pulsa una tecla y Claude Code responde con el eco
-- **THEN** al leer el eco se muestran la salida pendiente y el eco, en ese orden
+#### Scenario: First key with pending output
+- **GIVEN** an idle session with output that has been read but is not shown yet
+- **WHEN** the user presses a key and Claude Code responds with the echo
+- **THEN** when the echo is read, the pending output and the echo are shown, in that order
 
-#### Scenario: Pegar o hacer clic
-- **GIVEN** una sesión en reposo
-- **WHEN** el usuario pega texto o hace clic en su terminal y Claude Code responde
-- **THEN** la respuesta se muestra en cuanto Emacs la lee
+#### Scenario: Paste or click
+- **GIVEN** an idle session
+- **WHEN** the user pastes text or clicks in its terminal and Claude Code responds
+- **THEN** the response is shown as soon as Emacs reads it
 
-#### Scenario: Vuelta al reposo
-- **GIVEN** una sesión en la que el usuario acaba de escribir
-- **WHEN** pasa más de un segundo sin entrada y Claude Code sigue escribiendo
-- **THEN** la salida se vuelve a agrupar
+#### Scenario: Back to idle
+- **GIVEN** a session in which the user has just typed
+- **WHEN** more than one second passes without input and Claude Code keeps writing
+- **THEN** the output is batched again
 
-#### Scenario: Otra sesión en reposo
-- **GIVEN** dos sesiones con salida continua
-- **WHEN** el usuario escribe en una
-- **THEN** la salida de la otra sigue agrupada
+#### Scenario: Another idle session
+- **GIVEN** two sessions with continuous output
+- **WHEN** the user types in one
+- **THEN** the output of the other is still batched
 
-### Requirement: Consultas de la terminal sin espera
-Cuando Claude Code pide un dato a la terminal, como la posición del cursor o sus capacidades, el sistema SHALL contestar en cuanto Emacs lee la consulta, también en reposo y aunque la consulta llegue partida en dos lecturas.
+### Requirement: Terminal queries without waiting
+When Claude Code asks the terminal for data, such as the cursor position or its capabilities, the system SHALL answer as soon as Emacs reads the query, also when idle and even if the query arrives split over two reads.
 
-#### Scenario: Consulta en reposo
-- **GIVEN** una sesión en reposo con salida pendiente
-- **WHEN** Claude Code pide la posición del cursor
-- **THEN** recibe la respuesta sin esperar al intervalo
-- **AND** la posición tiene en cuenta la salida pendiente
+#### Scenario: Query when idle
+- **GIVEN** an idle session with pending output
+- **WHEN** Claude Code asks for the cursor position
+- **THEN** it receives the answer without waiting for the interval
+- **AND** the position takes the pending output into account
 
-#### Scenario: Consulta partida
-- **GIVEN** una sesión en reposo
-- **WHEN** una consulta llega a Emacs en dos lecturas
-- **THEN** se contesta al leer la segunda
+#### Scenario: Split query
+- **GIVEN** an idle session
+- **WHEN** a query reaches Emacs in two reads
+- **THEN** it is answered when the second one is read
 
-### Requirement: Salida íntegra al agrupar
-Agrupar la salida MUST NOT perder, duplicar ni reordenar nada de lo que Claude Code escribe, incluidos los títulos y las secuencias de escape o los caracteres partidos entre dos lecturas. Cuando el proceso termina, el buffer SHALL contener toda su salida.
+### Requirement: Output intact when batching
+Batching the output MUST NOT lose, duplicate or reorder anything Claude Code writes, including titles and escape sequences or characters split between two reads. When the process ends, the buffer SHALL contain all its output.
 
-#### Scenario: Mismo resultado con y sin agrupación
-- **GIVEN** una salida con texto, colores, movimientos de cursor y títulos, cortada en puntos cualesquiera
-- **WHEN** la misma salida llega a una sesión en reposo y a otra con la agrupación desactivada
-- **THEN** el texto, los colores y los títulos recibidos son los mismos en las dos
+#### Scenario: Same result with and without batching
+- **GIVEN** an output with text, colors, cursor movements and titles, cut at arbitrary points
+- **WHEN** the same output reaches an idle session and another one with batching disabled
+- **THEN** the text, colors and titles received are the same in both
 
-#### Scenario: El proceso termina con salida pendiente
-- **GIVEN** una sesión en reposo
-- **WHEN** Claude Code escribe un último mensaje y termina en el acto
-- **THEN** el buffer contiene ese mensaje
+#### Scenario: The process ends with pending output
+- **GIVEN** an idle session
+- **WHEN** Claude Code writes a last message and exits immediately
+- **THEN** the buffer contains that message
 
-### Requirement: Sin temporizadores tras terminar
-Cuando el proceso de una sesión termina o su buffer se mata, por cualquier vía y con o sin salida pendiente, el sistema MUST NOT dejar programado ningún trabajo de su terminal.
+### Requirement: No timers after ending
+When a session's process ends or its buffer is killed, by any route and with or without pending output, the system MUST NOT leave any work of its terminal scheduled.
 
-#### Scenario: Matar el buffer con salida pendiente
-- **GIVEN** una sesión en reposo con salida leída que todavía no se muestra
-- **WHEN** el usuario mata su buffer
-- **THEN** no queda ningún temporizador de esa terminal
+#### Scenario: Kill the buffer with pending output
+- **GIVEN** an idle session with output that has been read but is not shown yet
+- **WHEN** the user kills its buffer
+- **THEN** no timer of that terminal remains
 
-#### Scenario: Terminar la sesión sin salida pendiente
-- **GIVEN** una sesión cuya salida ya se mostró toda
-- **WHEN** el usuario la termina desde el panel, o Claude Code sale por su cuenta
-- **THEN** no queda ningún temporizador de esa terminal
+#### Scenario: End the session without pending output
+- **GIVEN** a session whose output has all been shown already
+- **WHEN** the user kills it from the panel, or Claude Code exits on its own
+- **THEN** no timer of that terminal remains

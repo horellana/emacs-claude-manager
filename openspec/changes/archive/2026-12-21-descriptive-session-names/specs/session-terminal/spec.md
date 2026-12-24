@@ -1,52 +1,52 @@
 ## MODIFIED Requirements
 
-### Requirement: Nombre del buffer de una sesión
-El nombre del buffer de una sesión SHALL empezar por `*claude-manager:<lugar>*`, donde `<lugar>` es el nombre del directorio de la sesión, precedido de `<host>:` si es remota. Si ya existe un buffer con ese nombre, el sistema SHALL distinguir el nuevo con un sufijo, sin preguntar al usuario. El nombre MUST NOT depender del directorio actual de Emacs, y MUST NOT ser uno que claude-code.el reconozca como buffer propio.
+### Requirement: Name of a session buffer
+The name of a session buffer SHALL start with `*claude-manager:<place>*`, where `<place>` is the name of the session's directory, preceded by `<host>:` if it is remote. If a buffer with that name already exists, the system SHALL distinguish the new one with a suffix, without asking the user. The name MUST NOT depend on the current directory of Emacs, and MUST NOT be one that claude-code.el recognizes as its own buffer.
 
-#### Scenario: Sesión local
-- **WHEN** el usuario crea una sesión en `~/work/cv-maker`
-- **THEN** su buffer se llama `*claude-manager:cv-maker*`
+#### Scenario: Local session
+- **WHEN** the user creates a session in `~/work/cv-maker`
+- **THEN** its buffer is named `*claude-manager:cv-maker*`
 
-#### Scenario: Sesión remota
-- **WHEN** el usuario crea una sesión en `/ssh:mac:/Users/hector/work/synapse-platform`
-- **THEN** su buffer se llama `*claude-manager:mac:synapse-platform*`
+#### Scenario: Remote session
+- **WHEN** the user creates a session in `/ssh:mac:/Users/hector/work/synapse-platform`
+- **THEN** its buffer is named `*claude-manager:mac:synapse-platform*`
 
-#### Scenario: Dos sesiones en el mismo directorio
-- **GIVEN** una sesión viva en `~/work/cv-maker`
-- **WHEN** el usuario crea otra sesión en el mismo directorio
-- **THEN** el buffer nuevo tiene un nombre distinto que empieza por `*claude-manager:cv-maker`
-- **AND** el sistema no le pide al usuario ningún nombre
+#### Scenario: Two sessions in the same directory
+- **GIVEN** a live session in `~/work/cv-maker`
+- **WHEN** the user creates another session in the same directory
+- **THEN** the new buffer has a different name that starts with `*claude-manager:cv-maker`
+- **AND** the system does not ask the user for any name
 
 ## ADDED Requirements
 
-### Requirement: El buffer sigue al nombre de la sesión
-Cuando la sesión tiene un nombre manual o un título generado, su buffer SHALL llamarse `*claude-manager:<lugar>* <nombre>`, con el nombre de la sesión en una sola línea y recortado a un largo máximo, y SHALL renombrarse cada vez que ese nombre cambie, sin afectar al proceso de Claude Code. Sin nombre manual ni título, el buffer SHALL llamarse `*claude-manager:<lugar>*`.
+### Requirement: The buffer follows the session name
+When the session has a manual name or a generated title, its buffer SHALL be named `*claude-manager:<place>* <name>`, with the session name on a single line and truncated to a maximum length, and it SHALL be renamed every time that name changes, without affecting the Claude Code process. Without a manual name or a title, the buffer SHALL be named `*claude-manager:<place>*`.
 
-#### Scenario: El buffer sigue al título generado
-- **GIVEN** una sesión viva sin nombre manual en `/ssh:mac:/Users/hector/work/synapse-platform`
-- **WHEN** Claude Code genera el título "Lentitud del CI en synapse"
-- **THEN** su buffer se llama `*claude-manager:mac:synapse-platform* Lentitud del CI en synapse`
-- **AND** el proceso de Claude Code sigue vivo y la terminal sigue funcionando
+#### Scenario: The buffer follows the generated title
+- **GIVEN** a live session without a manual name in `/ssh:mac:/Users/hector/work/synapse-platform`
+- **WHEN** Claude Code generates the title "Lentitud del CI en synapse"
+- **THEN** its buffer is named `*claude-manager:mac:synapse-platform* Lentitud del CI en synapse`
+- **AND** the Claude Code process is still alive and the terminal keeps working
 
-#### Scenario: El buffer sigue al nombre manual
-- **GIVEN** una sesión viva en `~/work/cv-maker` con el título generado "Fix parser"
-- **WHEN** el usuario la renombra a "diseño-estados"
-- **THEN** su buffer se llama `*claude-manager:cv-maker* diseño-estados`
-- **WHEN** el usuario la renombra con un texto vacío
-- **THEN** su buffer se llama `*claude-manager:cv-maker* Fix parser`
+#### Scenario: The buffer follows the manual name
+- **GIVEN** a live session in `~/work/cv-maker` with the generated title "Fix parser"
+- **WHEN** the user renames it to "diseño-estados"
+- **THEN** its buffer is named `*claude-manager:cv-maker* diseño-estados`
+- **WHEN** the user renames it with an empty text
+- **THEN** its buffer is named `*claude-manager:cv-maker* Fix parser`
 
-#### Scenario: Dos sesiones con el mismo nombre
-- **GIVEN** una sesión viva en `~/work/cv-maker` cuyo buffer es `*claude-manager:cv-maker* Fix parser`
-- **WHEN** otra sesión en el mismo directorio recibe también el título "Fix parser"
-- **THEN** los dos buffers tienen nombres distintos que empiezan por `*claude-manager:cv-maker* Fix parser`
-- **AND** el sistema no le pide al usuario ningún nombre
+#### Scenario: Two sessions with the same name
+- **GIVEN** a live session in `~/work/cv-maker` whose buffer is `*claude-manager:cv-maker* Fix parser`
+- **WHEN** another session in the same directory also receives the title "Fix parser"
+- **THEN** the two buffers have different names that start with `*claude-manager:cv-maker* Fix parser`
+- **AND** the system does not ask the user for any name
 
-#### Scenario: Nombre largo o con saltos de línea
-- **GIVEN** una sesión viva en `~/work/cv-maker`
-- **WHEN** su nombre tiene saltos de línea o supera el largo máximo
-- **THEN** el nombre de su buffer ocupa una sola línea y no supera `*claude-manager:cv-maker* ` más el largo máximo
+#### Scenario: Long name or with newlines
+- **GIVEN** a live session in `~/work/cv-maker`
+- **WHEN** its name has newlines or exceeds the maximum length
+- **THEN** the name of its buffer takes a single line and does not exceed `*claude-manager:cv-maker* ` plus the maximum length
 
-#### Scenario: El usuario renombró el buffer a mano
-- **GIVEN** una sesión viva cuyo buffer el usuario renombró con `M-x rename-buffer`
-- **WHEN** el nombre de la sesión cambia
-- **THEN** el buffer pasa a llamarse según el nombre de la sesión, como cualquier otro
+#### Scenario: The user renamed the buffer by hand
+- **GIVEN** a live session whose buffer the user renamed with `M-x rename-buffer`
+- **WHEN** the session name changes
+- **THEN** the buffer is renamed after the session name, like any other

@@ -2,119 +2,119 @@
 
 ## MODIFIED Requirements
 
-### Requirement: Contenido de cada fila
-Cada fila del panel SHALL mostrar el estado, el nombre, los tags, el tiempo transcurrido desde el último cambio de estado de la sesión, la herramienta en curso, los subagentes activos, el contexto usado y el host.
+### Requirement: Content of each row
+Each row of the panel SHALL show the state, the name, the tags, the time elapsed since the session's last state change, the current tool, the active subagents, the context used and the host.
 
-#### Scenario: Fila de una sesión activa
-- **GIVEN** una sesión local llamada "Fix parser" con tag `aoc-2026` que pasó a TRABAJANDO hace 10 segundos
-- **WHEN** el usuario mira el panel
-- **THEN** su fila muestra el estado TRABAJANDO, el nombre "Fix parser", el tag `aoc-2026`, un tiempo de unos 10 segundos y el host `local`
+#### Scenario: Row of an active session
+- **GIVEN** a local session named "Fix parser" with tag `aoc-2026` that moved to TRABAJANDO 10 seconds ago
+- **WHEN** the user looks at the panel
+- **THEN** its row shows the state TRABAJANDO, the name "Fix parser", the tag `aoc-2026`, a time of about 10 seconds and the host `local`
 
 ## ADDED Requirements
 
-### Requirement: Herramienta en curso
-La fila SHALL mostrar el nombre de la última herramienta que Claude Code empezó a usar en el turno en curso, mientras la sesión esté en TRABAJANDO o NECESITA-PERMISO. En cualquier otro estado la columna MUST quedar vacía.
+### Requirement: Current tool
+The row SHALL show the name of the last tool Claude Code started using in the current turn, while the session is in TRABAJANDO or NECESITA-PERMISO. In any other state the column MUST be empty.
 
-#### Scenario: Claude empieza a usar una herramienta
-- **GIVEN** una sesión en TRABAJANDO
-- **WHEN** Claude Code empieza a usar la herramienta `Bash`
-- **THEN** en a lo sumo 1 segundo la fila muestra `Bash`
+#### Scenario: Claude starts using a tool
+- **GIVEN** a session in TRABAJANDO
+- **WHEN** Claude Code starts using the `Bash` tool
+- **THEN** within at most 1 second the row shows `Bash`
 
-#### Scenario: Claude pide permiso para una herramienta
-- **GIVEN** una sesión que empezó a usar la herramienta `Edit`
-- **WHEN** Claude Code pide permiso para continuar
-- **THEN** la sesión está en NECESITA-PERMISO y la fila sigue mostrando `Edit`
+#### Scenario: Claude asks for permission for a tool
+- **GIVEN** a session that started using the `Edit` tool
+- **WHEN** Claude Code asks for permission to continue
+- **THEN** the session is in NECESITA-PERMISO and the row still shows `Edit`
 
-#### Scenario: Cambia de herramienta
-- **GIVEN** una sesión cuya fila muestra `Read`
-- **WHEN** Claude Code empieza a usar la herramienta `Grep`
-- **THEN** la fila muestra `Grep`
+#### Scenario: It switches tools
+- **GIVEN** a session whose row shows `Read`
+- **WHEN** Claude Code starts using the `Grep` tool
+- **THEN** the row shows `Grep`
 
-#### Scenario: El turno termina
-- **GIVEN** una sesión cuya fila muestra `Bash`
-- **WHEN** Claude Code termina su turno, el usuario lo interrumpe o el proceso termina
-- **THEN** la columna de herramienta queda vacía
+#### Scenario: The turn ends
+- **GIVEN** a session whose row shows `Bash`
+- **WHEN** Claude Code finishes its turn, the user interrupts it or the process ends
+- **THEN** the tool column becomes empty
 
-#### Scenario: Turno sin herramientas
-- **WHEN** el usuario envía un prompt y Claude Code responde sin usar herramientas
-- **THEN** la columna de herramienta queda vacía durante todo el turno
+#### Scenario: Turn without tools
+- **WHEN** the user sends a prompt and Claude Code responds without using tools
+- **THEN** the tool column stays empty during the whole turn
 
-### Requirement: Subagentes activos
-La fila SHALL mostrar cuántos subagentes de la sesión empezaron y aún no terminaron. Con cero subagentes activos la columna MUST quedar vacía. El conteo MUST volver a cero cuando el proceso de la sesión termina, y nunca puede ser negativo.
+### Requirement: Active subagents
+The row SHALL show how many subagents of the session have started and not ended yet. With zero active subagents the column MUST be empty. The count MUST go back to zero when the session's process ends, and it can never be negative.
 
-#### Scenario: Claude lanza dos subagentes
-- **GIVEN** una sesión sin subagentes activos
-- **WHEN** Claude Code lanza dos subagentes
-- **THEN** la fila muestra 2
+#### Scenario: Claude launches two subagents
+- **GIVEN** a session without active subagents
+- **WHEN** Claude Code launches two subagents
+- **THEN** the row shows 2
 
-#### Scenario: Un subagente termina
-- **GIVEN** una sesión con 2 subagentes activos
-- **WHEN** uno de ellos termina
-- **THEN** la fila muestra 1
+#### Scenario: A subagent ends
+- **GIVEN** a session with 2 active subagents
+- **WHEN** one of them ends
+- **THEN** the row shows 1
 
-#### Scenario: Subagentes que siguen tras el fin del turno
-- **GIVEN** una sesión con 1 subagente activo en segundo plano
-- **WHEN** Claude Code termina su turno y el subagente sigue corriendo
-- **THEN** la fila sigue mostrando 1
+#### Scenario: Subagents that continue after the end of the turn
+- **GIVEN** a session with 1 active subagent in the background
+- **WHEN** Claude Code finishes its turn and the subagent keeps running
+- **THEN** the row still shows 1
 
-#### Scenario: Fin de un subagente que no se vio empezar
-- **GIVEN** una sesión sin subagentes activos
-- **WHEN** llega el fin de un subagente cuyo inicio no se registró
-- **THEN** la columna sigue vacía
+#### Scenario: End of a subagent whose start was not seen
+- **GIVEN** a session without active subagents
+- **WHEN** the end of a subagent arrives whose start was not recorded
+- **THEN** the column stays empty
 
-#### Scenario: El proceso termina con subagentes activos
-- **GIVEN** una sesión con 1 subagente activo
-- **WHEN** el proceso de Claude Code termina
-- **THEN** la sesión pasa a MUERTA y la columna de subagentes queda vacía
+#### Scenario: The process ends with active subagents
+- **GIVEN** a session with 1 active subagent
+- **WHEN** the Claude Code process ends
+- **THEN** the session moves to MUERTA and the subagents column becomes empty
 
-### Requirement: Contexto usado
-Cuando Claude Code termina un turno, la fila SHALL mostrar qué porcentaje de la ventana de contexto del modelo ocupó ese turno, redondeado a un número entero. El valor se obtiene como mejor esfuerzo: si no se puede obtener, la fila MUST mostrar el último valor conocido o, si no hay ninguno, `—`. El panel MUST seguir funcionando en todos los casos.
+### Requirement: Context used
+When Claude Code finishes a turn, the row SHALL show what percentage of the model's context window that turn took, rounded to an integer. The value is obtained as best effort: if it cannot be obtained, the row MUST show the last known value or, if there is none, `—`. The panel MUST keep working in every case.
 
-#### Scenario: Claude termina un turno
-- **GIVEN** una sesión cuyo modelo tiene una ventana de 200 000 tokens
-- **WHEN** Claude Code termina un turno que ocupó 50 000 tokens de contexto
-- **THEN** la fila muestra `25%`
+#### Scenario: Claude finishes a turn
+- **GIVEN** a session whose model has a window of 200,000 tokens
+- **WHEN** Claude Code finishes a turn that took 50,000 tokens of context
+- **THEN** the row shows `25%`
 
-#### Scenario: Sesión renombrada a mano
-- **GIVEN** una sesión con nombre manual
-- **WHEN** Claude Code termina un turno
-- **THEN** la columna de contexto se actualiza igual que en una sesión sin nombre manual
+#### Scenario: Session renamed by hand
+- **GIVEN** a session with a manual name
+- **WHEN** Claude Code finishes a turn
+- **THEN** the context column updates the same as in a session without a manual name
 
-#### Scenario: Entradas grandes después de la respuesta
-- **GIVEN** una sesión, local o remota, cuyo transcript tiene más de 64 KiB de adjuntos escritos después de la última respuesta del asistente
-- **WHEN** Claude Code termina el turno
-- **THEN** la columna de contexto muestra el porcentaje de esa respuesta
+#### Scenario: Large entries after the response
+- **GIVEN** a session, local or remote, whose transcript has more than 64 KiB of attachments written after the assistant's last response
+- **WHEN** Claude Code finishes the turn
+- **THEN** the context column shows the percentage of that response
 
-#### Scenario: Sesión sin turnos terminados
-- **WHEN** se crea una sesión y aún no termina ningún turno
-- **THEN** la columna de contexto muestra `—`
+#### Scenario: Session without finished turns
+- **WHEN** a session is created and has not finished any turn yet
+- **THEN** the context column shows `—`
 
-#### Scenario: El dato no se puede leer
-- **GIVEN** una sesión cuya fila muestra `40%`
-- **WHEN** Claude Code termina un turno y el uso de contexto no se puede obtener
-- **THEN** la fila sigue mostrando `40%`
+#### Scenario: The data cannot be read
+- **GIVEN** a session whose row shows `40%`
+- **WHEN** Claude Code finishes a turn and the context usage cannot be obtained
+- **THEN** the row still shows `40%`
 
-#### Scenario: Sesión remota
-- **GIVEN** una sesión remota
-- **WHEN** Claude Code termina un turno
-- **THEN** la columna de contexto se actualiza sin bloquear Emacs
+#### Scenario: Remote session
+- **GIVEN** a remote session
+- **WHEN** Claude Code finishes a turn
+- **THEN** the context column updates without blocking Emacs
 
-#### Scenario: Tras reiniciar Emacs
-- **WHEN** el usuario reinicia Emacs y abre el panel
-- **THEN** la columna de contexto de cada sesión muestra `—`
+#### Scenario: After restarting Emacs
+- **WHEN** the user restarts Emacs and opens the panel
+- **THEN** the context column of each session shows `—`
 
-### Requirement: Host de la sesión
-La fila SHALL mostrar `local` para las sesiones lanzadas en la máquina de Emacs y el nombre del host SSH para las sesiones remotas, también cuando la sesión está MUERTA.
+### Requirement: Session host
+The row SHALL show `local` for sessions launched on the machine running Emacs and the SSH host name for remote sessions, also when the session is MUERTA.
 
-#### Scenario: Sesión local
-- **WHEN** el usuario crea una sesión en un directorio local
-- **THEN** su fila muestra el host `local`
+#### Scenario: Local session
+- **WHEN** the user creates a session in a local directory
+- **THEN** its row shows the host `local`
 
-#### Scenario: Sesión remota
-- **WHEN** el usuario crea una sesión en `/ssh:dev@build-box:~/proj`
-- **THEN** su fila muestra el host `build-box`
+#### Scenario: Remote session
+- **WHEN** the user creates a session in `/ssh:dev@build-box:~/proj`
+- **THEN** its row shows the host `build-box`
 
-#### Scenario: Sesión remota muerta tras reiniciar
-- **GIVEN** una sesión remota en `build-box`
-- **WHEN** el usuario reinicia Emacs y abre el panel
-- **THEN** la sesión aparece MUERTA con el host `build-box`
+#### Scenario: Dead remote session after restarting
+- **GIVEN** a remote session on `build-box`
+- **WHEN** the user restarts Emacs and opens the panel
+- **THEN** the session appears MUERTA with the host `build-box`

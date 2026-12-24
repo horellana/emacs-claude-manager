@@ -2,31 +2,31 @@
 
 ## ADDED Requirements
 
-### Requirement: Sin trabajo de dibujo sobrante
-La terminal de una sesión SHALL mostrar cada salida de Claude Code en cuanto Emacs la lee, y MUST NOT dejar programado trabajo posterior que vuelva a dibujar Emacs sin que haya salida nueva, tanto si el buffer de la sesión se ve como si no. El sistema MUST NOT cambiar el comportamiento de las terminales eat que no son sesiones de claude-manager.
+### Requirement: No leftover drawing work
+The terminal of a session SHALL show each Claude Code output as soon as Emacs reads it, and MUST NOT leave later work scheduled that redraws Emacs without new output, whether or not the session buffer is visible. The system MUST NOT change the behavior of eat terminals that are not claude-manager sessions.
 
-#### Scenario: Salida que se dibuja al leerla
-- **GIVEN** una sesión viva
-- **WHEN** Emacs lee una salida de Claude Code
-- **THEN** el buffer de la sesión ya contiene esa salida al terminar la lectura
-- **AND** no queda pendiente ningún trabajo de dibujo para esa salida
+#### Scenario: Output drawn when read
+- **GIVEN** a live session
+- **WHEN** Emacs reads an output from Claude Code
+- **THEN** the session buffer already contains that output when the read ends
+- **AND** no drawing work is left pending for that output
 
-#### Scenario: Sesión quieta tras una salida
-- **GIVEN** una sesión viva que acaba de recibir una salida
-- **WHEN** pasan varios segundos sin salida nueva
-- **THEN** la terminal de la sesión no hace que Emacs se vuelva a dibujar
+#### Scenario: Quiet session after an output
+- **GIVEN** a live session that has just received an output
+- **WHEN** several seconds pass without new output
+- **THEN** the session terminal does not cause Emacs to redraw
 
-#### Scenario: Sesión que no se ve
-- **GIVEN** una sesión viva cuyo buffer no se muestra en ninguna ventana
-- **WHEN** Claude Code escribe una salida
-- **THEN** el buffer queda actualizado y no queda pendiente ningún trabajo de dibujo
+#### Scenario: Session that is not visible
+- **GIVEN** a live session whose buffer is not shown in any window
+- **WHEN** Claude Code writes an output
+- **THEN** the buffer is up to date and no drawing work is left pending
 
-#### Scenario: Salida repartida en varias lecturas
-- **GIVEN** una sesión viva
-- **WHEN** una salida larga llega a Emacs en varios trozos
-- **THEN** el contenido final del buffer es el mismo que si hubiera llegado entera
+#### Scenario: Output spread over several reads
+- **GIVEN** a live session
+- **WHEN** a long output reaches Emacs in several chunks
+- **THEN** the final content of the buffer is the same as if it had arrived whole
 
-#### Scenario: Otras terminales del usuario
-- **GIVEN** una terminal eat abierta por el usuario fuera de claude-manager
-- **WHEN** hay sesiones de claude-manager vivas
-- **THEN** esa terminal conserva los tiempos de dibujo configurados por el usuario
+#### Scenario: Other terminals of the user
+- **GIVEN** an eat terminal opened by the user outside claude-manager
+- **WHEN** there are live claude-manager sessions
+- **THEN** that terminal keeps the drawing timings configured by the user

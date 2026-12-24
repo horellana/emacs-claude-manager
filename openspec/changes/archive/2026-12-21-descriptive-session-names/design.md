@@ -2,78 +2,78 @@
 
 ## Context
 
-Ver proposal.md (Why). Estado actual relevante:
+See proposal.md (Why). Relevant current state:
 
-- `claude-manager-naming-effective-name` ya da el orden nombre manual > título > directorio, y el panel lo usa.
-- El título solo se actualiza en `Stop`/`StopFailure`: un timer idle lee el `ai-title` del transcript (local) o hace tail+grep por ssh (remoto) y lo aplica con `claude-manager-core--apply-transcript`, que ignora el título si la sesión tiene nombre manual.
-- El buffer se nombra una vez en `claude-manager-host-eat--buffer-name` y no se renombra. Ningún código busca los buffers de sesión por nombre: todo pasa por el handle (`claude-manager-host-buffer`). `eat-exec` usa el nombre inicial como nombre de proceso, que nadie consulta después.
-- Los backends implementan `cl-defgeneric`s de `claude-manager-host.el` (`start`, `buffer`, `live-p`, `kill`, `on-exit`, `exit-status`); hay un backend falso (`test/claude-manager-host-fake.el`) y un contrato común (`test/claude-manager-host-contract.el`).
-- Observado en Claude Code 2.1.347: el título de terminal es `"<marca> <título>"`, con `✳` en reposo y un glifo giratorio (`◑`, `◐`…) mientras trabaja; el texto es el mismo `ai-title` del transcript, y llega igual en sesiones por ssh. eat lo guarda (`eat-term-title`) y llama al parámetro de terminal `set-title-function`, que eat deja en `ignore`.
+- `claude-manager-naming-effective-name` already gives the order manual name > title > directory, and the panel uses it.
+- The title is only updated on `Stop`/`StopFailure`: an idle timer reads the `ai-title` of the transcript (local) or does tail+grep over ssh (remote) and applies it with `claude-manager-core--apply-transcript`, which ignores the title if the session has a manual name.
+- The buffer is named once in `claude-manager-host-eat--buffer-name` and is not renamed. No code looks up session buffers by name: everything goes through the handle (`claude-manager-host-buffer`). `eat-exec` uses the initial name as the process name, which nobody queries afterwards.
+- The backends implement `cl-defgeneric`s of `claude-manager-host.el` (`start`, `buffer`, `live-p`, `kill`, `on-exit`, `exit-status`); there is a fake backend (`test/claude-manager-host-fake.el`) and a common contract (`test/claude-manager-host-contract.el`).
+- Observed in Claude Code 2.1.347: the terminal title is `"<mark> <title>"`, with `✳` at rest and a spinning glyph (`◑`, `◐`…) while it works; the text is the same `ai-title` of the transcript, and it arrives the same way in ssh sessions. eat stores it (`eat-term-title`) and calls the terminal parameter `set-title-function`, which eat leaves as `ignore`.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Que el título llegue por un aviso del backend, no por sondeo, y sin E/S.
-- Que el ruido del spinner no cueste nada: ni escrituras del registry ni redibujos ni renombres.
-- Un único punto que decide el nombre del buffer a partir del nombre efectivo.
+- That the title arrives through a notice from the backend, not through polling, and without I/O.
+- That the spinner noise costs nothing: no registry writes, redraws or renames.
+- A single point that decides the buffer name from the effective name.
 
 **Non-Goals:**
-- Generar o refrescar títulos con un modelo (`claude -p`).
-- Cambiar el formato del registry.
-- Cambiar el título de terminal que ve el usuario dentro del buffer.
+- Generating or refreshing titles with a model (`claude -p`).
+- Changing the registry format.
+- Changing the terminal title the user sees inside the buffer.
 
 ## Decisions
 
-### 1. Nuevo genérico `claude-manager-host-on-title (handle fn)`
+### 1. New generic `claude-manager-host-on-title (handle fn)`
 
-El backend llama a `(funcall fn title)` con el título crudo cada vez que la terminal lo cambia. En eat se instala con `(setf (eat-term-parameter eat-terminal 'set-title-function) …)` en cuanto existe el terminal (dentro de `eat-exec-hook`, donde ya se conecta el sentinel), y llama a los fns registrados. Un backend sin títulos no llama nunca.
+The backend calls `(funcall fn title)` with the raw title every time the terminal changes it. In eat it is installed with `(setf (eat-term-parameter eat-terminal 'set-title-function) …)` as soon as the terminal exists (inside `eat-exec-hook`, where the sentinel is already connected), and it calls the registered fns. A backend without titles never calls.
 
-- Alternativa: sondear `eat-term-title` desde un timer o desde el redibujo del panel. Descartada: retraso, trabajo periódico aunque nada cambie, y acoplaría core a eat.
-- Alternativa: añadir un argumento a `host-start`. Descartada: `on-exit` ya establece el patrón de registrar callbacks sobre el handle.
+- Alternative: polling `eat-term-title` from a timer or from the panel redraw. Rejected: delay, periodic work even when nothing changes, and it would couple core to eat.
+- Alternative: adding an argument to `host-start`. Rejected: `on-exit` already sets the pattern of registering callbacks on the handle.
 
-### 2. Limpieza y filtro en naming, aplicación en core
+### 2. Cleanup and filter in naming, application in core
 
-`claude-manager-naming-clean-title` (puro): quita la marca inicial (un carácter no alfanumérico seguido de espacio), colapsa espacios y saltos de línea, y devuelve nil si queda vacío. core aplica el resultado por el mismo camino que el transcript: si es nil o igual a `session-title`, no hace nada; si no, guarda, programa el guardado del registry y el redibujo, y renombra el buffer.
+`claude-manager-naming-clean-title` (pure): removes the leading mark (a non-alphanumeric character followed by a space), collapses spaces and newlines, and returns nil if it ends up empty. core applies the result through the same path as the transcript: if it is nil or equal to `session-title`, it does nothing; otherwise, it stores it, schedules the registry save and the redraw, and renames the buffer.
 
-El handler solo compara cadenas y, si cambió, actualiza el estado; el guardado y el redibujo ya están diferidos (`--schedule-save`, `events-schedule-redraw`). Cumple la restricción de no bloquear.
+The handler only compares strings and, if it changed, updates the state; the save and the redraw are already deferred (`--schedule-save`, `events-schedule-redraw`). It meets the constraint of not blocking.
 
-### 2b. Caracteres de control y bidi fuera del nombre
+### 2b. Control and bidi characters out of the name
 
-El título puede llegar de un host remoto y termina en el nombre del buffer. `clean-title` quita además los caracteres de control C0 y C1 y DEL (los espacios en blanco se colapsan a un espacio, no se quitan) y los de control bidi (U+202A–U+202E, U+2066–U+2069). `naming-buffer-name` aplica la misma limpieza al nombre manual. Validación en el borde con una lista positiva corta; la alternativa de solo colapsar espacios dejaba pasar secuencias de escape y textos que se ven distintos de lo que son.
+The title can come from a remote host and ends up in the buffer name. `clean-title` also removes the C0 and C1 control characters and DEL (whitespace is collapsed into a space, not removed) and the bidi control ones (U+202A–U+202E, U+2066–U+2069). `naming-buffer-name` applies the same cleanup to the manual name. Validation at the edge with a short positive list; the alternative of only collapsing spaces let through escape sequences and texts that look different from what they are.
 
-### 2c. Entre terminal y transcript gana el último
+### 2c. Between terminal and transcript the last one wins
 
-Las dos fuentes escriben por el mismo camino y gana el último título que llega. En la práctica ambas traen el mismo texto (el `ai-title`), así que no hace falta estado por ejecución para dar prioridad a la terminal; la alternativa (ignorar el transcript tras un título de terminal) se descartó por eso.
+Both sources write through the same path and the last title to arrive wins. In practice both bring the same text (the `ai-title`), so no per-run state is needed to give priority to the terminal; the alternative (ignoring the transcript after a terminal title) was rejected for that reason.
 
-### 3. El título se guarda aunque haya nombre manual
+### 3. The title is stored even if there is a manual name
 
-Hoy `--apply-transcript` descarta el título si hay nombre manual; así, borrar el nombre manual devuelve el nombre del directorio en vez del título (contradice el escenario "El usuario borra el nombre manual" cuando el título llegó después del rename). Se guarda siempre: el nombre efectivo ya da prioridad al manual, así que nada visible cambia mientras el manual exista. Aplica a ambas fuentes (terminal y transcript).
+Today `--apply-transcript` discards the title if there is a manual name; so removing the manual name returns the directory name instead of the title (it contradicts the scenario "The user removes the manual name" when the title arrived after the rename). It is always stored: the effective name already gives priority to the manual one, so nothing visible changes while the manual one exists. It applies to both sources (terminal and transcript).
 
-### 4. Nombre del buffer: una función y un punto de renombre
+### 4. Buffer name: one function and one rename point
 
-`claude-manager-naming-buffer-name (lugar name)` devuelve `*claude-manager:<lugar>*` si NAME es nil (nombre = directorio), o `*claude-manager:<lugar>* <NAME recortado>`, con el recorte en `claude-manager-buffer-name-max-length` (defcustom, 60) y `…` al final. `<lugar>` se sigue calculando como hoy (label del host o directorio); se guarda en el handle o se recalcula desde la sesión.
+`claude-manager-naming-buffer-name (lugar name)` returns `*claude-manager:<lugar>*` if NAME is nil (name = directory), or `*claude-manager:<lugar>* <truncated NAME>`, with the truncation at `claude-manager-buffer-name-max-length` (defcustom, 60) and `…` at the end. `<lugar>` (the place) is still computed as today (host label or directory); it is stored in the handle or recomputed from the session.
 
-`claude-manager-core--sync-buffer-name (session)`: calcula el nombre deseado, y si difiere del actual del buffer vivo, `(rename-buffer (generate-new-buffer-name deseado buf-actual))`. `generate-new-buffer-name` con el buffer actual como IGNORE evita que el buffer choque consigo mismo y añade `<N>` si otro buffer ya tiene ese nombre. Se llama al aplicar un título nuevo, en `claude-manager-rename`, y al iniciar/retomar la sesión (para que un resume arranque ya con el título guardado).
+`claude-manager-core--sync-buffer-name (session)`: computes the desired name, and if it differs from the current one of the live buffer, `(rename-buffer (generate-new-buffer-name deseado buf-actual))`. `generate-new-buffer-name` with the current buffer as IGNORE avoids the buffer clashing with itself and adds `<N>` if another buffer already has that name. It is called when applying a new title, in `claude-manager-rename`, and when starting/resuming the session (so that a resume starts already with the stored title).
 
-- Alternativa: renombrar desde el backend. Descartada: el nombre depende del nombre manual, que es de core; `rename-buffer` funciona igual para cualquier backend.
-- Comparar con el nombre deseado y no con un nombre "recordado" hace que un `rename-buffer` manual del usuario se sobrescriba en el siguiente cambio de nombre (escenario de la spec). Respetarlo exigiría detectar renombres manuales; no compensa ahora.
+- Alternative: renaming from the backend. Rejected: the name depends on the manual name, which belongs to core; `rename-buffer` works the same for any backend.
+- Comparing with the desired name and not with a "remembered" name means that a manual `rename-buffer` by the user is overwritten at the next name change (scenario of the spec). Respecting it would require detecting manual renames; it is not worth it now.
 
-### 5. Tests sin eat real para la lógica, con eat real para el cableado
+### 5. Tests without real eat for the logic, with real eat for the wiring
 
-- Unidad: `clean-title` y `buffer-name` (marcas, vacíos, saltos, recorte, sin título).
-- Backend falso: añadir una forma de emitir un título (`claude-manager-host-fake-emit-title`) y cubrir en core: nombre del panel, registry escrito una sola vez ante el spinner, renombre del buffer, manual > título, borrar manual, colisión con `<N>`.
-- Contrato: `on-title` en `host-contract.el` para fake y eat.
-- eat: el test existente de terminal (`host-eat-test`) con un programa que emite `ESC ] 0 ; ✳ título BEL` y comprueba que llega a `on-title`.
+- Unit: `clean-title` and `buffer-name` (marks, empties, newlines, truncation, no title).
+- Fake backend: add a way to emit a title (`claude-manager-host-fake-emit-title`) and cover in core: panel name, registry written only once under the spinner, buffer rename, manual > title, remove manual, collision with `<N>`.
+- Contract: `on-title` in `host-contract.el` for fake and eat.
+- eat: the existing terminal test (`host-eat-test`) with a program that emits `ESC ] 0 ; ✳ title BEL` and checks that it reaches `on-title`.
 
 ## Risks / Trade-offs
 
-- [El formato del título de terminal es interno de Claude Code y puede cambiar (otra marca, prefijo "Claude", nada)] → La limpieza solo quita un carácter de marca seguido de espacio; si cambia, el peor caso es un nombre con un carácter extra o ningún título por terminal, y el `ai-title` del transcript sigue como respaldo. Tratarlo como mejor esfuerzo, igual que `ai-title`.
-- [El spinner emite títulos varias veces por segundo] → Comparación de cadenas antes de cualquier efecto; un test cuenta las escrituras del registry.
-- [Renombrar un buffer mientras el usuario lo tiene en `C-x b` o en ibuffer] → `rename-buffer` es inmediato y seguro con el proceso vivo; ibuffer se actualiza al refrescar.
-- [Código o configuración del usuario que dependa del nombre fijo `*claude-manager:<lugar>*`, p. ej. `display-buffer-alist`] → El prefijo `*claude-manager:<lugar>*` se conserva al principio del nombre, así que una regexp de prefijo sigue funcionando; anotarlo en el README.
-- [Antes del primer prompt Claude Code emite el título genérico "Claude Code", que se toma como título] → Aceptado tras la prueba manual: se corrige solo con el primer prompt y al retomar Claude Code emite el título de la conversación.
-- [El título se congela tras el primer tema de la conversación] → Aceptado (fuera de alcance); el nombre manual (`r`) sigue disponible.
+- [The terminal title format is internal to Claude Code and may change (another mark, a "Claude" prefix, nothing)] → The cleanup only removes one mark character followed by a space; if it changes, the worst case is a name with one extra character or no title through the terminal, and the `ai-title` of the transcript remains as a fallback. Treat it as best effort, like `ai-title`.
+- [The spinner emits titles several times per second] → String comparison before any effect; a test counts the registry writes.
+- [Renaming a buffer while the user has it in `C-x b` or in ibuffer] → `rename-buffer` is immediate and safe with the live process; ibuffer updates on refresh.
+- [Code or configuration of the user that depends on the fixed name `*claude-manager:<place>*`, e.g. `display-buffer-alist`] → The prefix `*claude-manager:<place>*` is kept at the start of the name, so a prefix regexp still works; note it in the README.
+- [Before the first prompt Claude Code emits the generic title "Claude Code", which is taken as the title] → Accepted after the manual test: it corrects itself with the first prompt and on resume Claude Code emits the title of the conversation.
+- [The title freezes after the first topic of the conversation] → Accepted (out of scope); the manual name (`r`) is still available.
 
 ## Migration Plan
 
-Sin migración: el registry ya guarda `:title`. Al actualizar, los buffers ya abiertos se renombran en el siguiente cambio de título o de nombre manual; los nuevos arrancan con el nombre completo. Rollback: revertir el change; los buffers vuelven a nombrarse como antes en la siguiente sesión.
+No migration: the registry already stores `:title`. On update, the already open buffers are renamed at the next change of title or manual name; the new ones start with the full name. Rollback: revert the change; the buffers are named as before again at the next session.
