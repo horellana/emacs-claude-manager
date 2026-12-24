@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        emacs: ['31.1']
+        emacs: ['31.1', '30.1']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -146,8 +146,10 @@ jobs:
         if: ${{ needs.changes.outputs.tests == 'true' }}
         run: make compile
 
+      # Only on 31.1: the checkdoc of Emacs 30 also complains about the verb
+      # of some docstrings (support-emacs-30).
       - name: Lint
-        if: ${{ needs.changes.outputs.tests == 'true' }}
+        if: ${{ needs.changes.outputs.tests == 'true' && matrix.emacs == '31.1' }}
         run: make lint
 
       - name: Test
