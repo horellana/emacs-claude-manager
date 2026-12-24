@@ -99,7 +99,8 @@ to `claude-manager-buffer-name-max-length'."
   '(("\\[1m\\]" . 1000000)
     ("claude-3-" . 200000)
     ("claude-haiku-4-5" . 200000)
-    ("claude-\\(?:opus\\|sonnet\\)-4\\(?:-[015]\\)?\\(?:-[0-9]\\{8\\}\\)?\\'" . 200000))
+    ("claude-\\(?:opus\\|sonnet\\)-4\\(?:-[015]\\)?\\(?:[-@][0-9]\\{8\\}\\|\\'\\)"
+     . 200000))
   "Context window sizes by model, as a list of (REGEXP . TOKENS).
 Used only when Claude Code has not reported the window of the session.
 REGEXP is matched against the requested model of the transcript, or against
