@@ -93,19 +93,25 @@ state follows `claude-manager-state-next' (VISIBLE as there)."
            ((eq name 'work-resumed)
             (setq askers nil)
             (claude-manager-state-next old event))
-           ((equal name "PermissionRequest")
+           ((member name '("PermissionRequest" "Elicitation"))
             (cl-pushnew (or agent 'main) askers :test #'equal)
             'needs-permission)
            ;; The notification does not say who asks.
            ((and (equal name "Notification")
-                 (equal (plist-get event :notification-type) "permission_prompt"))
+                 (member (plist-get event :notification-type)
+                         claude-manager-state-dialog-notifications))
             (setq askers (or askers '(unknown)))
             'needs-permission)
            (t
             (pcase name
               ((or "Interrupt" 'process-exit 'resume) (setq askers nil))
-              ((or "PreToolUse" "PostToolUse" "PostToolUseFailure")
-               (setq askers (remove 'unknown (remove (or agent 'main) askers))))
+              ;; While the title says idle a dialog is still open, and the
+              ;; tool may be another one; the change of the mark tells.
+              ((or "PreToolUse" "PostToolUse" "PostToolUseFailure"
+                   "ElicitationResult")
+               (unless (claude-manager-session-title-idle session)
+                 (setq askers
+                       (remove 'unknown (remove (or agent 'main) askers)))))
               ((or "Stop" "StopFailure" "UserPromptSubmit")
                (setq askers (remq 'unknown (remq 'main askers))))
               ("SubagentStop" (setq askers (remove agent askers))))

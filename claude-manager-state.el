@@ -17,6 +17,10 @@
 
 ;;; Code:
 
+(defconst claude-manager-state-dialog-notifications
+  '("permission_prompt" "elicitation_dialog" "elicitation_url_dialog")
+  "Notification types that say a dialog is waiting for the user.")
+
 (defun claude-manager-state-next (state event &optional visible)
   "Return the state after EVENT happens to a session in STATE.
 VISIBLE non-nil means the session's buffer is in the selected window,
@@ -25,11 +29,12 @@ which makes Stop events go straight to `idle' instead of `done'."
     (cond
      ((eq state 'dead) (if (eq name 'resume) 'idle state))
      ((member name '("UserPromptSubmit" "PreToolUse" "PostToolUse"
-                     "PostToolUseFailure"))
+                     "PostToolUseFailure" "ElicitationResult"))
       'working)
-     ((equal name "PermissionRequest") 'needs-permission)
+     ((member name '("PermissionRequest" "Elicitation")) 'needs-permission)
      ((equal name "Notification")
-      (if (equal (plist-get event :notification-type) "permission_prompt")
+      (if (member (plist-get event :notification-type)
+                  claude-manager-state-dialog-notifications)
           'needs-permission
         state))
      ((member name '("Stop" "StopFailure")) (if visible 'idle 'done))
