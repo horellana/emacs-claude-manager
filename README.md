@@ -772,7 +772,7 @@ guix shell --pure -m bench/manifest.scm -- make bench REF=origin/main
 Compara tu árbol de trabajo, también lo que no está en un commit, contra `REF`
 (por defecto `origin/main`). No abre ventanas en tu escritorio. La primera vez
 Guix compila Emacs con `bench/pgtk-damage.patch` y tarda más de media hora.
-Después, cada comparación con sus 6 rondas tarda unos 8 o 9 minutos. Conviene no
+Después, cada comparación con sus 6 rondas tarda unos 10 minutos. Conviene no
 usar mucho la máquina mientras mide.
 
 Para acortarla, a cambio de un resultado menos fiable, pasa opciones en
@@ -925,7 +925,8 @@ Si falla, mira el resumen:
   `claude-manager-host-eat` que usa `bench/bench.el` y la base ya no se pueda
   medir: adapta el banco y fija una base nueva a mano (abajo).
 - **Sin base previa** (la primera vez), **quieres aceptar un empeoramiento** o
-  **fijar una base nueva**: lanza el workflow a mano en `main` con su commit actual como base. No mide
+  **fijar una base nueva**: lanza el workflow a mano en `main` con su commit
+  actual como base. No mide
   nada, termina bien y ese commit pasa a ser la base:
 
   ```sh

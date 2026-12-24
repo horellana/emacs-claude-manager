@@ -63,6 +63,8 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
    - **Sin cambios** en las fuentes del paquete desde la base, termina bien sin medir.
    - **Con una regresión, el job falla.** No bloquea nada y es lo que avisa. Como la base no avanza, seguirá fallando hasta que se arregle.
    - **Aceptar un empeoramiento, o fijar la primera base:** una ejecución manual en `main` que use como base ese mismo commit. Al terminar bien pasa a ser la base.
+   - **La base tiene que ser un antepasado** del commit medido. Si no, la búsqueda no tendría un tramo de historia que recorrer.
+   - **La entrega de eventos también hace fallar el job** si su p99 llega a 50 ms o si falta alguna de sus dos mediciones. En CI dio 0,05 a 0,11 ms.
    - `bench.py` sigue saliendo con 0 aunque haya empeoramientos, para uso local. Una opción lo hace fallar, con un código distinto del de banco roto.
 
 8. **El margen se decide con datos.** Medido el 2026-12-23 en CI (tarea 1.3), con `main` contra sí mismo en 6 ejecuciones y contra `main` sin agrupación en 2, cada una de 6 rondas y en su propio runner:
@@ -78,7 +80,7 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
 
    Cada margen queda por encima de la peor ronda suelta entre versiones iguales. Una ejecución de 6 rondas tardó unos 9 min 20 s, con la preparación incluida.
 
-   Los márgenes valen para CI. Un portátil con otras cosas en marcha es más ruidoso: en local, una ronda suelta llegó a 3,5 puntos de diferencia entre versiones iguales. Ahí conviene mirar también el mínimo y el máximo.
+   Los márgenes valen para CI. Un portátil con otras cosas en marcha es más ruidoso: en local, una ronda suelta llegó a 3,5 puntos de diferencia entre versiones iguales. Ahí conviene mirar también el mínimo y el máximo. En la comprobación final en local, `HEAD` contra sí mismo con 6 rondas no marcó nada (medianas de -0,4 a 0,0 puntos y de -0,1 a +0,3 ms), pero hubo rondas sueltas de 2,5 puntos y, en el eco tras reposo, de 5,9 ms.
 
 9. **Buscar el commit con `git bisect run`.** Arranca sola si hay regresión, y en local con un objetivo del `Makefile` que recibe el commit bueno y el malo.
    - Solo prueba commits que tocan las fuentes del paquete: `:(glob)*.el`, porque `*.el` a secas incluye también los de `test/`.
@@ -89,7 +91,7 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
    - Trabaja en un clon temporal, para no mover el `HEAD` ni los cambios sin commit de quien lo lanza.
    - Si la búsqueda falla, el job informa igual de la regresión.
 
-   Con 20 commits, que es lo que entró en `main` en la semana anterior al 2026-12-23, son unos 5 pasos. Alternativa descartada: medir todos los commits de la semana, que cuesta más y no da un resultado más claro.
+   Con 20 commits, que es lo que entró en `main` en la semana anterior al 2026-12-23, son unos 5 pasos. En CI, el 2026-12-23, con la agrupación quitada en un commit intermedio de 7, la búsqueda señaló ese commit en las dos ejecuciones, con unos 90 s por paso y 19 minutos de job en total. Alternativa descartada: medir todos los commits de la semana, que cuesta más y no da un resultado más claro.
 
 ## Risks / Trade-offs
 
