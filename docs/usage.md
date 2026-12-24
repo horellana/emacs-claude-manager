@@ -27,11 +27,11 @@ The panel sorts rows from most to least urgent:
 | `IDLE`       | Live session with nothing pending (for example, you already saw that it finished). |
 | `DEAD`       | The `claude` process no longer exists. It can be resumed.                |
 
-A session stays in `PERMISSION` while any dialog of the conversation or of its
-subagents is waiting, even if the others keep working or the turn ends. It goes
-back to `WORKING` as soon as Claude Code resumes work, which it announces in the
-terminal title (`✳` changes to `◐`). Without that change (for example, if the
-title is disabled), it goes back when the tool ends.
+A session stays in `PERMISSION` while the conversation or any of its subagents is
+waiting, even if the others keep working or the turn ends. It goes back to
+`WORKING` as soon as Claude Code resumes work, which it announces in the terminal
+title (`✳` changes to `◐`). Without that change (for example, if the title is
+disabled), it goes back when the tool ends.
 
 In a remote session, `DEAD (connection)` means that it died because the SSH
 connection was lost and not because Claude exited (see
@@ -98,7 +98,7 @@ Besides state, name, tags and time, the panel shows:
 
 | Column  | What it shows                                                               |
 |---------|-----------------------------------------------------------------------------|
-| `Tool`  | The last tool Claude started using in the turn (or the one it is asking permission for). Only in `WORKING` and `PERMISSION`; empty in the other states and between turns. |
+| `Tool`  | The last tool Claude or a subagent started using in the turn, or asked permission for. Only in `WORKING` and `PERMISSION`; empty in the other states and between turns. |
 | `Sub`   | Number of active subagents. Empty when it is zero.                          |
 | `Ctx`   | Percentage of the context window in use (`NN%`), or `—` if unknown.         |
 | `WT`    | Git worktrees of the repo under `<repo>/.claude/worktrees/`: `<n> <size>`. Empty if there are none. See below. |

@@ -12,6 +12,7 @@ No hook runs when a dialog is approved: the next one is `PostToolUse`, after the
 | Keys that do not close the dialog | no change | none, and `permission_prompt` does not run again |
 | Approved | `◐ TITLE`, 20 to 70 ms later | none |
 | Approved, with another dialog in the queue | stays `✳` | none |
+| The main conversation works while the dialog of a subagent waits | stays `✳` | `UserPromptSubmit`, `Stop` |
 | The tool ends | | `PostToolUse`, with the `agent_id` of the subagent |
 
 While a dialog of the main conversation was open, a subagent kept sending `PreToolUse` and `PostToolUse`. While the dialog of a background subagent was open, the main conversation sent `Stop`, and later `UserPromptSubmit` when another subagent ended.
