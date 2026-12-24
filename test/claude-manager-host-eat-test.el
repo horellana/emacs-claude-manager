@@ -4,7 +4,7 @@
 ;; buffer configuration (T5-T8), the keys (T9-T13), the buffer name (T14-T21),
 ;; the choice of backend (T30, T31) and the run without the old terminal
 ;; package (T37), and how output is grouped while the user does not interact
-;; (batch-idle T1-T26, at the end).  The program is test/bin/term-stub (or key-recorder), never
+;; (batch-idle T1-T27, at the end).  The program is test/bin/term-stub (or key-recorder), never
 ;; the real `claude'.  The backend is built with
 ;; (claude-manager-host-eat-create :program PATH [:label LABEL]).
 ;;
@@ -1565,6 +1565,34 @@ Return a function giving what was sent since its last call, oldest first."
       (with-current-buffer plain
         (should (eq #'eat--send-input
                     (eat-term-parameter eat-terminal 'input-function)))))))
+
+(claude-manager-host-eat-test--idle-deftest
+    claude-manager-host-eat-a-value-that-is-not-an-interval-draws-output-at-once
+    "batch-idle T27: a string, t, a symbol or a negative number draw at once; a number groups again."
+  (let ((got
+         (cl-loop
+          for value in '("0.2" t often -1)
+          collect
+          (let ((buf (claude-manager-host-eat-test--start-silent))
+                (signalled nil))
+            (claude-manager-host-eat-test--idle-read buf "PEND")
+            ;; `setq', as `setopt' only warns about a value of the wrong type.
+            (setq claude-manager-idle-output-interval value)
+            (condition-case err
+                (claude-manager-host-eat-test--read buf "ODD")
+              (error (setq signalled (car err))))
+            (let ((drawn (claude-manager-host-eat-test--drawn-p buf "PENDODD")))
+              (setq claude-manager-idle-output-interval 30)
+              (claude-manager-host-eat-test--read buf "MORE")
+              (list value
+                    :signalled signalled
+                    :drawn-at-once drawn
+                    :grouped-again
+                    (not (claude-manager-host-eat-test--drawn-p buf "MORE"))))))))
+    (should (equal (cl-loop for value in '("0.2" t often -1)
+                            collect (list value :signalled nil
+                                          :drawn-at-once t :grouped-again t))
+                   got))))
 
 ;;; Terminal queries of an idle session
 
