@@ -54,24 +54,24 @@
      "  */.git) top=${common%/.git} ;;"
      "  *) top=$(git worktree list --porcelain 2>/dev/null |"
      "       while IFS= read -r l; do"
-     "         case $l in 'worktree '*) printf '%s\\n' \"${l#worktree }\"; break ;; esac"
+     "         case $l in ('worktree '*) printf '%s\\n' \"${l#worktree }\"; break ;; esac"
      "       done) ;;"
      "esac"
      "paths=$(git worktree list --porcelain 2>/dev/null | {"
      "  p=; pr="
      "  while IFS= read -r l; do"
      "    case $l in"
-     "      'worktree '*) p=${l#worktree }; pr= ;;"
-     "      prunable*) pr=1 ;;"
-     "      '') case $p in"
-     "            \"$top\"/.claude/worktrees/?*)"
-     "              if [ -z \"$pr\" ] && [ -d \"$p\" ]; then printf '%s\\n' \"$p\"; fi ;;"
-     "          esac"
-     "          p=; pr= ;;"
+     "      ('worktree '*) p=${l#worktree }; pr= ;;"
+     "      (prunable*) pr=1 ;;"
+     "      ('') case $p in"
+     "             (\"$top\"/.claude/worktrees/?*)"
+     "               if [ -z \"$pr\" ] && [ -d \"$p\" ]; then printf '%s\\n' \"$p\"; fi ;;"
+     "           esac"
+     "           p=; pr= ;;"
      "    esac"
      "  done"
      "  case $p in"
-     "    \"$top\"/.claude/worktrees/?*)"
+     "    (\"$top\"/.claude/worktrees/?*)"
      "      if [ -z \"$pr\" ] && [ -d \"$p\" ]; then printf '%s\\n' \"$p\"; fi ;;"
      "  esac"
      "})"
@@ -96,7 +96,9 @@
   "Body of the worktrees `sh' script; DIR and MODE are set before it.
 Output lines: `COMMON PATH', `WT KB PATH', `INSIDE PATH' and `NOREPO'.  Exit 3
 for a missing directory, 4 for no git, 5 when git cannot tell its common
-dir and 6 when du did not measure every worktree.")
+dir and 6 when du did not measure every worktree.
+The `case' patterns inside `$(...)' open with `(': the /bin/sh of macOS is
+bash 3.2, which would otherwise end the substitution at their `)'.")
 
 (defun claude-manager-worktrees-command (dir &optional resolve)
   "Return the script text that measures the worktrees of the repo of DIR.
