@@ -658,9 +658,13 @@ server (`server.el`), which is no longer started or needed:
 
 Accepted risk: any process of your own user, including the agent itself (it sees
 the socket path in its `--settings`), can send fake events for a session whose
-identifier it knows. The effect is limited to the state, the order and the title
-that the panel shows; it does not execute code or change the conversation that `R`
-resumes.
+identifier it knows. They can change what the panel shows (state, order, title and
+other columns) and also the conversation that `R` resumes, by sending another valid
+UUID: the conversation of a session legitimately changes with `/clear`, `/branch`
+or `/background`, so the channel cannot tell a fake event from a real one. If that
+other conversation is running in the background and
+`claude-manager-resume-stop-running` is `t`, `R` stops it without asking. A fake
+event does not execute code.
 
 ## Upgrading from an earlier version
 
