@@ -118,4 +118,4 @@
                 (run-at-time 1 nil
                   (lambda ()
                     (message nil) (shot-export "mode-line.png")
-                    (kill-emacs 0))))))))))))
+                    (kill-emacs 0)))))))))))

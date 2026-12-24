@@ -7,6 +7,7 @@ The package has no release: the repository has no tags, so nobody can install or
 ## What Changes
 
 - `claude-manager.el` declares its `URL`.
+- New `.elpaignore`, so that installing the package compiles only the package. Without it, Emacs also tries to compile the tests, the benchmarks and the screenshot script, and reports 60 failures.
 - The tag `v0.1.0` marks the first version, on `main`, with the changes already merged there: Emacs 30, the shorter README and the mode line indicator. `Version` already is `0.1.0`.
 
 ## Capabilities
