@@ -3,7 +3,8 @@
 #        (hook payload on stdin)
 #
 # Slims the payload and writes it as one JSON line to the private event
-# channel at SOCKET, unless it runs in a fork (nothing is sent):
+# channel at SOCKET, unless it runs in a fork or in an agent launched from the
+# agent view (nothing is sent):
 #   {"v":1,"op":"event","emacs_id":ID,"event":{...}}
 # Whatever happens (wrong arguments, unusable program, bad input, no or stale
 # socket, busy Emacs) it exits 0 with no output, so Claude is never disturbed.
@@ -24,15 +25,22 @@ for prog in "$jq" "$timeout" "$nc"; do
   [ -f "$prog" ] && [ -x "$prog" ] || exit 0
 done
 
-# A /fork inherits these hooks but is another conversation: its events must not
-# reach the row.  Claude Code sets CLAUDE_JOB_DIR in every background session,
-# also in the one of the row after a visit to the agent view, so only a state
-# that names the parent of a fork counts; when in doubt the event is sent.  The
-# output is compared because `jq -e' of 1.6 succeeds on an empty file.
+# A /fork or an agent launched from the agent view inherits these hooks but is
+# another conversation: its events must not reach the row.  Claude Code sets
+# CLAUDE_JOB_DIR in every background session, also in the one of the row after a
+# visit to the agent view, so only its state tells them apart: a fork names its
+# parent; an agent has a `template' other than "bg" and no `interactiveLineage'.
+# An agent takes both signals, in case Claude Code changes one of them: an extra
+# event only changes a row's id, a wrongly dropped one freezes the row while the
+# user works in it.  When in doubt the event is sent.  The output is compared
+# because `jq -e' of 1.6 succeeds on an empty file.
 if [ -n "${CLAUDE_JOB_DIR-}" ]; then
-  fork=$("$timeout" 2 "$jq" '.forkParentSessionId? // "" | type == "string" and . != ""' \
+  skip=$("$timeout" 2 "$jq" 'objects
+    | (.forkParentSessionId | type == "string" and . != "")
+      or ((.template | type == "string" and . != "" and . != "bg")
+          and .interactiveLineage != true)' \
     "$CLAUDE_JOB_DIR/state.json" 2>/dev/null)
-  [ "$fork" != true ] || exit 0
+  [ "$skip" != true ] || exit 0
 fi
 
 line=$("$jq" -c --arg id "$id" \
