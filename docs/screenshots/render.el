@@ -104,4 +104,18 @@
             (delete-other-windows)
             (run-at-time 1 nil
               (lambda ()
-                (message nil) (shot-export "buffers.png") (kill-emacs 0))))))))))
+                (message nil) (shot-export "buffers.png")
+                ;; The indicator, while another file is edited.
+                (claude-manager-mode-line-mode 1)
+                (set-frame-size nil 112 8)
+                (switch-to-buffer (generate-new-buffer "invoices.py"))
+                (insert "def total(lines):\n"
+                        "    \"\"\"Add up the amounts of an invoice.\"\"\"\n"
+                        "    return sum(line.amount for line in lines)\n")
+                (python-mode)
+                (set-buffer-modified-p nil)
+                (delete-other-windows)
+                (run-at-time 1 nil
+                  (lambda ()
+                    (message nil) (shot-export "mode-line.png")
+                    (kill-emacs 0)))))))))))
