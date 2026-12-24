@@ -171,12 +171,24 @@ A dead row is dimmed everywhere; then the special values `—', `…', blank and
     (confirm . "Waiting for your answer: press R to answer or k to cancel"))
   "Tooltip of the State column for each step of an operation.")
 
+(defun claude-manager-panel--pending-tasks (session)
+  "Return the number of background tasks the row of SESSION shows, or nil.
+Only DONE and IDLE show it, and not while an operation has a step."
+  (let ((n (claude-manager-session-pending-tasks session)))
+    (and n (> n 0)
+         (memq (claude-manager-session-state session) '(done idle))
+         (not (claude-manager-operation-step
+               (claude-manager-session-id session)))
+         n)))
+
 (defun claude-manager-panel--state-help (session)
   "Return the tooltip of the State cell of SESSION.
-The error of its last failed operation, if any, follows the description."
+The number of background tasks the row shows and the error of its last failed
+operation, if any, follow the description."
   (let* ((id (claude-manager-session-id session))
          (step (claude-manager-operation-step id))
          (error-text (claude-manager-operation-error id))
+         (tasks (claude-manager-panel--pending-tasks session))
          (base (cond
                 (step (cdr (assq step claude-manager-panel--step-help)))
                 ((and (eq (claude-manager-session-state session) 'dead)
@@ -184,7 +196,15 @@ The error of its last failed operation, if any, follows the description."
                  "The session ended because the connection to the host was lost")
                 (t (cdr (assq (claude-manager-session-state session)
                               claude-manager-panel--state-help))))))
-    (if error-text (concat base "\n" error-text) base)))
+    (string-join
+     (delq nil (list base
+                     (and tasks
+                          (format (if (= tasks 1)
+                                      "%d background task is still running"
+                                    "%d background tasks are still running")
+                                  tasks))
+                     error-text))
+     "\n")))
 
 (defun claude-manager-panel--cell (column session text now)
   "Return TEXT as the cell of COLUMN for SESSION at NOW, with face and tooltip.
@@ -221,8 +241,11 @@ and the tooltip of its parts, so it is returned as is."
                      ((and (eq (claude-manager-session-state s) 'dead)
                            (claude-manager-session-lost-connection s))
                       "DEAD (connection)")
-                     (t (claude-manager-panel-state-label
-                         (claude-manager-session-state s))))
+                     (t (let ((label (claude-manager-panel-state-label
+                                      (claude-manager-session-state s))))
+                          (if-let* ((n (claude-manager-panel--pending-tasks s)))
+                              (format "%s +%d" label n)
+                            label))))
                     (or (funcall claude-manager-panel-name-function s) "")
                     (string-join (claude-manager-session-tags s) " ")
                     (claude-manager-panel-format-elapsed
