@@ -10,9 +10,9 @@ mide los dos, alternando cuál va primero, cada uno en su propio Emacs (variable
 EMACS) y su propio compositor `weston' sin pantalla.  La tabla va a la salida
 estándar y el resto a la de error.  Un empeoramiento se marca en la tabla y solo
 cambia el código de salida con --fail-on-regression; un banco roto lo cambia
-siempre.  Sale con 1 si el banco está roto y con 4 si se agota --max-invalid y
-todas las rondas inválidas fallaron en el árbol nuevo: no se puede medir,
-posible regresión.
+siempre.  Sale con 1 si el banco está roto y con 4 si se agota --max-invalid,
+todas las rondas inválidas fallaron en el árbol nuevo y la base se vuelve a
+medir bien: la versión nueva no se puede medir, posible regresión.
 """
 import argparse
 import contextlib
@@ -124,8 +124,8 @@ def run_rounds(measure, rounds, max_invalid):
     """ROUNDS rondas válidas, como dicts con lo que MEASURE dio de cada árbol.
 
     Una medición inválida repite su ronda entera.  Más de MAX_INVALID en toda
-    la ejecución son un banco roto, o `Unmeasurable' si todas fallaron en el
-    árbol nuevo.
+    la ejecución son un banco roto.  Si todas fueron del árbol nuevo, se mide
+    la base una vez más: si sale bien, se lanza `Unmeasurable'.
     """
     result, invalid, in_base = [], 0, False
     while len(result) < rounds:
@@ -140,8 +140,16 @@ def run_rounds(measure, rounds, max_invalid):
             message = (f"rondas inválidas: {invalid} (tope: {max_invalid}); "
                        f"la última en el árbol {TREES[tree]}: {error}")
             if invalid > max_invalid:
-                kind = BenchBroken if in_base else Unmeasurable
-                raise kind(message) from error
+                if in_base:
+                    raise BenchBroken(message) from error
+                # El banco puede haberse roto después de medir la base.
+                try:
+                    measure("base")
+                except InvalidRound as again:
+                    raise BenchBroken(
+                        f"{message}\nLa base también ha fallado al volver a "
+                        f"medirla: {again}") from again
+                raise Unmeasurable(message) from error
             log(message)
             continue
         result.append(samples)
