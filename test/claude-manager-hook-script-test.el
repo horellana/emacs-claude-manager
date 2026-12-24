@@ -794,4 +794,151 @@ CASES is a list of (LABEL . DIR); DIR is the CLAUDE_JOB_DIR of a run of the scri
         collect (cons label (claude-manager-hook-test-job-dir
                              (format "jobs/%d" i) state)))))))
 
+;;; Pending background work (show-pending-background-work)
+
+(defun claude-manager-hook-script-test--stop-with-tasks (tasks-json)
+  "A Stop payload whose `background_tasks' is the JSON text TASKS-JSON.
+With nil the payload has no `background_tasks'."
+  (format "{\"hook_event_name\":\"Stop\",\"session_id\":\"%s\"%s}"
+          claude-manager-hook-script-test--uuid-session
+          (if tasks-json (concat ",\"background_tasks\":" tasks-json) "")))
+
+(defun claude-manager-hook-script-test--counts (line)
+  "Return the list (PENDING-AGENTS PENDING-TASKS) of the recorded LINE."
+  (let ((ev (claude-manager-hook-script-test--event line)))
+    (list (alist-get 'pending_agents ev) (alist-get 'pending_tasks ev))))
+
+(defun claude-manager-hook-script-test--should-carry-no-texts (line fixture)
+  "Check that LINE has neither the list of FIXTURE nor any text of its tasks."
+  (let ((text (claude-manager-hook-test-line-text line))
+        (tasks (alist-get 'background_tasks
+                          (json-parse-string
+                           (claude-manager-test-fixture fixture)
+                           :object-type 'alist))))
+    (should-not (string-search "background_tasks" text))
+    (seq-doseq (task tasks)
+      (dolist (key '(description command))
+        (when-let* ((value (alist-get key task)))
+          (should-not (string-search value text)))))))
+
+(ert-deftest claude-manager-hook-script-sends-the-pending-work-as-two-numbers-without-texts ()
+  "B1: the captured Stops give the counts, and no text of a task leaves."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (dolist (case '(("stop" (0 0))
+                      ("stop-with-shell" (0 1))
+                      ("stop-with-subagent" (1 0))))
+        (pcase-let ((`(,name ,counts) case))
+          (ert-info (name)
+            (let ((line (claude-manager-hook-script-test--send
+                         socket (claude-manager-test-fixture name))))
+              (should (equal counts
+                             (claude-manager-hook-script-test--counts line)))
+              (claude-manager-hook-script-test--should-carry-no-texts
+               line name))))))))
+
+(ert-deftest claude-manager-hook-script-counts-subagents-and-workflows-apart-from-other-tasks ()
+  "B2: every other type, a new one or a missing one, counts as a task."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (let ((tasks (concat
+                    "[{\"type\":\"subagent\"},{\"type\":\"workflow\"},"
+                    "{\"type\":\"shell\"},{\"type\":\"monitor\"},"
+                    "{\"type\":\"teammate\"},{\"type\":\"cloud session\"},"
+                    "{\"type\":\"MCP task\"},{\"type\":\"invented\"},"
+                    "{\"id\":\"x\"}]")))
+        (should (equal '(2 7)
+                       (claude-manager-hook-script-test--counts
+                        (claude-manager-hook-script-test--send
+                         socket
+                         (claude-manager-hook-script-test--stop-with-tasks
+                          tasks)))))))))
+
+(ert-deftest claude-manager-hook-script-sends-no-numbers-when-the-background-tasks-are-not-a-list ()
+  "B3: the event still arrives and decodes, with neither number."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      ;; Control: a list, even empty, does send both numbers.
+      (should (equal '(0 0)
+                     (claude-manager-hook-script-test--counts
+                      (claude-manager-hook-script-test--send
+                       socket
+                       (claude-manager-hook-script-test--stop-with-tasks "[]")))))
+      (dolist (tasks '(nil "\"x\"" "5" "true" "false" "null" "{}"))
+        (ert-info ((format "background_tasks %s" (or tasks "absent")))
+          (let* ((line (claude-manager-hook-script-test--send
+                        socket
+                        (claude-manager-hook-script-test--stop-with-tasks tasks)))
+                 (ev (claude-manager-hook-script-test--event line))
+                 (decoded (claude-manager-events-decode
+                           (claude-manager-hook-test-line-text line))))
+            (should (equal "Stop" (alist-get 'hook_event_name ev)))
+            (should-not (assq 'pending_agents ev))
+            (should-not (assq 'pending_tasks ev))
+            (should-not (assq 'background_tasks ev))
+            (should decoded)
+            (should-not (plist-get (plist-get decoded :event) :pending-agents))
+            (should-not (plist-get (plist-get decoded :event)
+                                   :pending-tasks))))))))
+
+(ert-deftest claude-manager-hook-script-counts-an-odd-element-of-the-background-tasks-as-a-task ()
+  "B4: elements that are not objects do not lose the event."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (should (equal '(0 3)
+                     (claude-manager-hook-script-test--counts
+                      (claude-manager-hook-script-test--send
+                       socket
+                       (claude-manager-hook-script-test--stop-with-tasks
+                        "[1,\"x\",null]"))))))))
+
+(ert-deftest claude-manager-hook-script-a-long-list-of-background-tasks-gives-a-short-line ()
+  "B5: 500 commands of 1 KB each."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (let* ((task (format "{\"type\":\"shell\",\"command\":\"%s\"}"
+                           (make-string 1024 ?x)))
+             (line (claude-manager-hook-script-test--send
+                    socket
+                    (claude-manager-hook-script-test--stop-with-tasks
+                     (concat "[" (string-join (make-list 500 task) ",") "]")))))
+        (should (<= (length line) claude-manager-events--max-line))
+        (should (equal '(0 500)
+                       (claude-manager-hook-script-test--counts line)))))))
+
+(ert-deftest claude-manager-hook-script-generated-remote-command-sends-the-pending-work-as-numbers ()
+  "B6: the hook command generated for remote sessions gives the same numbers."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-hook-test-with-recorder socket
+      (let* ((programs (claude-manager-hook-test-programs))
+             (settings (claude-manager-remote--settings
+                        claude-manager-hook-test-id socket
+                        (list :jq (nth 0 programs)
+                              :timeout (nth 1 programs)
+                              :nc (nth 2 programs))))
+             (obj (json-parse-string settings :object-type 'alist))
+             (stop (aref (alist-get 'Stop (alist-get 'hooks obj)) 0))
+             (cmd (alist-get 'command (aref (alist-get 'hooks stop) 0)))
+             (n 0))
+        (dolist (case '(("stop-with-shell" (0 1))
+                        ("stop-with-subagent" (1 0))))
+          (pcase-let ((`(,name ,counts) case))
+            (ert-info (name)
+              (claude-manager-hook-test-should-be-silent
+               (claude-manager-hook-test-run
+                "sh" (list "-c" cmd) (claude-manager-test-fixture name)))
+              (setq n (1+ n))
+              (should (= n (length (claude-manager-hook-test-wait-lines n))))
+              (let ((line (car (last claude-manager-hook-test-lines))))
+                (should (equal counts
+                               (claude-manager-hook-script-test--counts line)))
+                (claude-manager-hook-script-test--should-carry-no-texts
+                 line name)))))))))
+
 ;;; claude-manager-hook-script-test.el ends here

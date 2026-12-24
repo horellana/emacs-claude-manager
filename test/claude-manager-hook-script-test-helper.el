@@ -143,7 +143,8 @@ PROGRAMS (JQ TIMEOUT NC) defaults to the real ones."
 
 (defun claude-manager-hook-test-slim (json)
   "Parse JSON text; return a sorted alist of the kept, non-null fields.
-A numeric context_window.context_window_size is included flat."
+A numeric context_window.context_window_size is included flat, and so are the
+counts of a `background_tasks' list."
   (let* ((al (json-parse-string json :object-type 'alist :null-object :null))
          (window (alist-get 'context_window al))
          (size (and (consp window) (alist-get 'context_window_size window))))
@@ -153,7 +154,8 @@ A numeric context_window.context_window_size is included flat."
                                (not (member (symbol-name (car kv))
                                             claude-manager-hook-test--kept))))
                          al)
-           (and (numberp size) `((context_window_size . ,size))))
+           (and (numberp size) `((context_window_size . ,size)))
+           (claude-manager-test-pending-counts al))
           (lambda (a b) (string< (symbol-name (car a)) (symbol-name (car b)))))))
 
 (defun claude-manager-hook-test-read-fixture-bytes (name)

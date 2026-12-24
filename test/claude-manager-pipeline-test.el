@@ -271,6 +271,46 @@ session id of the payload and defaults to ID."
                    (equal "5%" (nth 6 (claude-manager-core-test-row id))))
                  5))))))
 
+;;; Pending background work (show-pending-background-work)
+
+(ert-deftest claude-manager-pipeline-shows-the-pending-work-of-the-captured-stops ()
+  "B29: the captured Stops go through the real script and channel.
+A subagent keeps the row WORKING and a command marks it DONE +1."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let ((claude-manager-events-visible-function (lambda (_s) nil))
+          (seen nil))
+      (add-hook 'claude-manager-session-event-functions
+                (lambda (session event)
+                  (push (cons (claude-manager-session-id session)
+                              (plist-get event :name))
+                        seen)))
+      (pcase-dolist (`(,dir ,fixture ,label)
+                     '(("sub" "stop-with-subagent" "WORKING")
+                       ("cmd" "stop-with-shell" "DONE +1")))
+        (ert-info (fixture)
+          (let* ((s (claude-manager-core-test-create dir))
+                 (id (claude-manager-session-id s))
+                 (socket (claude-manager-channel-ensure))
+                 (send (lambda (name)
+                         (should (eql 0 (plist-get
+                                         (claude-manager-hook-test-run-script
+                                          id socket
+                                          (claude-manager-test-fixture name id))
+                                         :code))))))
+            (funcall send "user-prompt-submit")
+            (should (claude-manager-core-test-wait-state s 'working))
+            (funcall send fixture)
+            (should (claude-manager-test-wait-until
+                     (lambda () (member (cons id "Stop") seen))
+                     5))
+            (claude-manager-core-test-flush 2)
+            (should (equal label
+                           (substring-no-properties
+                            (nth 0 (claude-manager-core-test-row id)))))))))))
+
 ;;; T34 terminal buffer name
 
 (ert-deftest claude-manager-local-session-terminal-buffer-is-named-after-its-directory-and-visit-shows-it ()

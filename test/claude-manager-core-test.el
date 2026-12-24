@@ -2255,6 +2255,118 @@ VARS is (SAVES RENAMES REDRAWS), symbols bound to the running counts."
       (should (equal "diseño-estados" (claude-manager-naming-effective-name s)))
       (should-not (claude-manager-core-test--session-buffers "*claude-manager:proj*")))))
 
+;;; Pending background work (show-pending-background-work)
+
+(defmacro claude-manager-core-test-with-working-session (var &rest body)
+  "Run BODY with VAR bound to a WORKING session the user is not looking at."
+  (declare (indent 1))
+  `(let ((claude-manager-events-visible-function (lambda (_s) nil)))
+     (claude-manager-core-test-with-session ,var
+       (claude-manager-core-test--sized ,var "UserPromptSubmit" nil)
+       (should (eq 'working (claude-manager-session-state ,var)))
+       ,@body)))
+
+(defun claude-manager-core-test--hook-and-flush (session fixture)
+  "Deliver hook FIXTURE for SESSION, then flush."
+  (claude-manager-core-test-hook session fixture)
+  (claude-manager-core-test-flush 4))
+
+(defun claude-manager-core-test--state-cell (session)
+  "Return the State cell of the row of SESSION."
+  (nth 0 (claude-manager-core-test-row (claude-manager-session-id session))))
+
+(defun claude-manager-core-test--should-read (session label)
+  "Check that the State cell of the row of SESSION reads LABEL."
+  (should (equal label (substring-no-properties
+                        (claude-manager-core-test--state-cell session)))))
+
+(defun claude-manager-core-test--visit ()
+  "Do what a visit does when the user looks at every session."
+  (let ((claude-manager-events-visible-function (lambda (_s) t)))
+    (claude-manager-events-window-change))
+  (claude-manager-core-test-flush 4))
+
+(ert-deftest claude-manager-core-a-turn-with-a-subagent-running-updates-title-and-context ()
+  "B10: the row stays WORKING and shows what that turn says."
+  :tags '(:integration)
+  (let ((claude-manager-context-window-default 200000))
+    (claude-manager-core-test-with-working-session s
+      (claude-manager-core-test--sized
+       s "Stop" 1000000 claude-manager-core-test-usage-transcript
+       '(pending_agents . 1) '(pending_tasks . 0))
+      (claude-manager-core-test--should-read s "WORKING")
+      (claude-manager-core-test--should-show s 5)
+      (should (equal "Titulo con uso" (claude-manager-session-title s)))
+      (should (equal "Titulo con uso"
+                     (substring-no-properties
+                      (nth 1 (claude-manager-core-test-row
+                              (claude-manager-session-id s)))))))))
+
+(ert-deftest claude-manager-core-a-turn-with-a-command-running-shows-the-mark-and-its-tooltip ()
+  "B15."
+  :tags '(:integration)
+  (claude-manager-core-test-with-working-session s
+    (claude-manager-core-test--hook-and-flush s "stop-with-shell")
+    (claude-manager-core-test--should-read s "DONE +1")
+    (should (equal (concat "Finished its turn and waits for your next instruction\n"
+                           "1 background task is still running")
+                   (get-text-property
+                    0 'help-echo (claude-manager-core-test--state-cell s))))))
+
+(ert-deftest claude-manager-core-looking-at-a-session-keeps-the-mark ()
+  "B16: a visit gives IDLE +1."
+  :tags '(:integration)
+  (claude-manager-core-test-with-working-session s
+    (claude-manager-core-test--hook-and-flush s "stop-with-shell")
+    (claude-manager-core-test--should-read s "DONE +1")
+    (claude-manager-core-test--visit)
+    (claude-manager-core-test--should-read s "IDLE +1")))
+
+(ert-deftest claude-manager-core-a-turn-ending-in-view-with-a-command-running-is-idle-with-the-mark ()
+  "B16: at once."
+  :tags '(:integration)
+  (claude-manager-core-test-with-working-session s
+    (let ((claude-manager-events-visible-function (lambda (_s) t)))
+      (claude-manager-core-test--hook-and-flush s "stop-with-shell"))
+    (claude-manager-core-test--should-read s "IDLE +1")))
+
+(ert-deftest claude-manager-core-the-mark-goes-away-with-the-turn-after-the-command-ends ()
+  "B17."
+  :tags '(:integration)
+  (claude-manager-core-test-with-working-session s
+    (claude-manager-core-test--hook-and-flush s "stop-with-shell")
+    (claude-manager-core-test--should-read s "DONE +1")
+    (claude-manager-core-test--sized s "UserPromptSubmit" nil)
+    (claude-manager-core-test--should-read s "WORKING")
+    (claude-manager-core-test--hook-and-flush s "stop")
+    (claude-manager-core-test--should-read s "DONE")))
+
+(ert-deftest claude-manager-core-a-turn-with-a-subagent-and-a-command-is-working-without-a-number ()
+  "B20."
+  :tags '(:integration)
+  (claude-manager-core-test-with-working-session s
+    (claude-manager-core-test--sized
+     s "Stop" nil nil '(pending_agents . 1) '(pending_tasks . 1))
+    (claude-manager-core-test--should-read s "WORKING")))
+
+(ert-deftest claude-manager-core-what-is-pending-shows-once-the-waiting-subagent-ends ()
+  "B28: behind the dialog of a subagent the turn ends; its end reveals it."
+  :tags '(:integration)
+  (pcase-dolist (`(,agents ,tasks ,label) '((1 0 "WORKING")
+                                            (0 0 "DONE")
+                                            (0 1 "DONE +1")))
+    (ert-info ((format "agents %d, tasks %d" agents tasks))
+      (claude-manager-core-test-with-working-session s
+        (claude-manager-core-test--sized
+         s "PermissionRequest" nil nil '(agent_id . "a1"))
+        (claude-manager-core-test--sized
+         s "Stop" nil nil
+         (cons 'pending_agents agents) (cons 'pending_tasks tasks))
+        (claude-manager-core-test--should-read s "PERMISSION")
+        (claude-manager-core-test--sized
+         s "SubagentStop" nil nil '(agent_id . "a1"))
+        (claude-manager-core-test--should-read s label)))))
+
 ;;; claude-manager-core-test.el ends here
 
 ;;; descriptive-session-names: handler robustness and transcript cleaning

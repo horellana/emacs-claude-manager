@@ -752,5 +752,52 @@ a plist is wrapped.  With OBJECT, read it (a buffer) instead of STRING."
     (claude-manager-panel-faces-test--lacks
      (nth 6 live) 'claude-manager-dead-row)))
 
+;;; Pending background work (show-pending-background-work)
+
+(ert-deftest claude-manager-panel-faces-state-tooltip-says-how-many-background-tasks-run ()
+  "B25: singular and plural, in DONE and IDLE."
+  (pcase-dolist (`(,state ,tasks ,expected)
+                 '((done 1 "Finished its turn and waits for your next instruction\n1 background task is still running")
+                   (done 3 "Finished its turn and waits for your next instruction\n3 background tasks are still running")
+                   (idle 1 "Idle, with no turn in progress\n1 background task is still running")
+                   (idle 3 "Idle, with no turn in progress\n3 background tasks are still running")))
+    (ert-info ((format "%s with %d pending" state tasks))
+      (let ((cell (nth 0 (claude-manager-panel-faces-test--render
+                          state 5 :name "n" :pending-tasks tasks))))
+        (dolist (tip (claude-manager-panel-faces-test--help-echoes cell))
+          (should (equal expected tip)))))))
+
+(ert-deftest claude-manager-panel-faces-operation-error-follows-the-background-tasks-in-the-tooltip ()
+  "B25: the error is the last line."
+  (unwind-protect
+      (progn
+        (claude-manager-operation-set-error "s1" "It did not work")
+        (let ((cell (nth 0 (claude-manager-panel-faces-test--render
+                            'done 5 :name "n" :pending-tasks 1))))
+          (dolist (tip (claude-manager-panel-faces-test--help-echoes cell))
+            (should (equal (concat "Finished its turn and waits for your next instruction\n"
+                                   "1 background task is still running\n"
+                                   "It did not work")
+                           tip)))))
+    (claude-manager-operation-set-error "s1" nil)))
+
+(ert-deftest claude-manager-panel-faces-working-tooltip-does-not-mention-background-tasks ()
+  "B25."
+  (let ((cell (nth 0 (claude-manager-panel-faces-test--render
+                      'working 5 :name "n" :pending-tasks 1))))
+    (dolist (tip (claude-manager-panel-faces-test--help-echoes cell))
+      (should (equal "Working" tip)))))
+
+(ert-deftest claude-manager-panel-faces-mark-of-pending-tasks-has-the-face-of-the-state ()
+  "B26."
+  (pcase-dolist (`(,state ,label ,face)
+                 '((done "DONE +1" claude-manager-state-done)
+                   (idle "IDLE +1" claude-manager-state-idle)))
+    (ert-info (label)
+      (let ((cell (nth 0 (claude-manager-panel-faces-test--render
+                          state 5 :name "n" :pending-tasks 1))))
+        (should (equal label (substring-no-properties cell)))
+        (claude-manager-panel-faces-test--has cell face)))))
+
 (provide 'claude-manager-panel-faces-test)
 ;;; claude-manager-panel-faces-test.el ends here

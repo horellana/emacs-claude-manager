@@ -10,8 +10,10 @@
 ;;
 ;; The event object keeps only hook_event_name, session_id, notification_type,
 ;; reason, transcript_path, tool_name and agent_id (nulls dropped), plus a flat
-;; context_window_size taken from context_window when it is a number, as the
-;; hook script does.  `claude-manager-test-event-line' builds that line,
+;; context_window_size taken from context_window when it is a number, and the
+;; numbers pending_agents and pending_tasks counted from background_tasks when
+;; it is a list, as the hook script does.
+;; `claude-manager-test-event-line' builds that line,
 ;; `claude-manager-test-fixture-line' builds it from a fixture and
 ;; `claude-manager-test-deliver' pushes a line through the receiver.
 
@@ -424,7 +426,23 @@ Return PRED's last value."
 
 (defconst claude-manager-test--kept-fields
   '(hook_event_name session_id notification_type reason transcript_path
-    tool_name agent_id))
+    tool_name agent_id pending_agents pending_tasks))
+
+(defun claude-manager-test-pending-counts (payload)
+  "Return the flat counts of the `background_tasks' of the alist PAYLOAD.
+Tasks of type subagent or workflow count as `pending_agents', any other as
+`pending_tasks'.  Return nil when `background_tasks' is not a list (a vector,
+as parsed from JSON)."
+  (let ((tasks (alist-get 'background_tasks payload)))
+    (when (vectorp tasks)
+      (let ((agents (cl-count-if
+                     (lambda (task)
+                       (and (consp task)
+                            (member (alist-get 'type task)
+                                    '("subagent" "workflow"))))
+                     tasks)))
+        `((pending_agents . ,agents)
+          (pending_tasks . ,(- (length tasks) agents)))))))
 
 (defun claude-manager-test--text (json)
   "JSON as returned by `json-serialize', as a multibyte text string."
@@ -434,7 +452,10 @@ Return PRED's last value."
   "Return the line the hook script sends for PAYLOAD, ending in a newline.
 PAYLOAD is a JSON string or an alist with symbol keys; only the kept fields
 survive and null values are dropped.  A numeric
-context_window.context_window_size travels flat, as `context_window_size'."
+context_window.context_window_size travels flat, as `context_window_size'.
+A list in `background_tasks' travels as its two counts (see
+`claude-manager-test-pending-counts'); explicit `pending_agents' and
+`pending_tasks' go through as they are."
   (let* ((alist (if (stringp payload)
                     (json-parse-string payload :object-type 'alist)
                   payload))
@@ -445,7 +466,8 @@ context_window.context_window_size travels flat, as `context_window_size'."
                  (lambda (kv) (and (memq (car kv) claude-manager-test--kept-fields)
                                    (not (eq (cdr kv) :null))))
                  alist)
-                (and (numberp size) `((context_window_size . ,size))))))
+                (and (numberp size) `((context_window_size . ,size)))
+                (claude-manager-test-pending-counts alist))))
     (concat (claude-manager-test--text
              (json-serialize `((v . 1) (op . "event") (emacs_id . ,emacs-id)
                                (event . ,kept))))
