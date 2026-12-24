@@ -521,11 +521,13 @@ class UnmeasurableTreeTest(MainCase):
         """Mide bien salvo que sus primeras llamadas sigan TREES.
 
         TREES dice, por orden, qué árbol falla en cada intento; el último se
-        repite siempre.
+        repite siempre.  Las llamadas quedan en `calls'.
         """
         pending = list(trees)
+        self.calls = []
 
         def measure(tree):
+            self.calls.append(tree)
             if tree == pending[0]:
                 if len(pending) > 1:
                     pending.pop(0)
@@ -563,6 +565,45 @@ class UnmeasurableTreeTest(MainCase):
                     self.assertEqual(1, code, err)
                     self.assertIn("banco roto", err)
                     self.assertNotIn("posible regresión", output)
+
+    def test_both_trees_failing_from_an_odd_round_is_a_broken_bench(self):
+        # La segunda ronda empieza por el nuevo: los reintentos no llegan a
+        # la base aunque también falle.
+        measure = Measure([None, None,
+                           *(self.bench.InvalidRound("visible: ritmo lento")
+                             for _ in range(10))])
+        code, out, err = self.main("--rounds", "3", "--max-invalid", "2",
+                                   measure=measure)
+        self.assertEqual(1, code, err)
+        self.assertEqual(([], []), table(out))
+        self.assertIn("banco roto", err)
+        self.assertNotIn("posible regresión", (out + err).lower())
+
+    def test_base_is_measured_once_more_before_blaming_the_new_tree(self):
+        code, output, err = self.run_to_the_limit(["new"])
+        self.assertEqual(4, code, err)
+        self.assertEqual(["base", "new"] * 3 + ["base"], self.calls)
+
+    def test_base_is_checked_again_when_the_new_tree_starts_the_round(self):
+        news = iter([False])
+
+        def measure(tree):
+            calls.append(tree)
+            # El árbol nuevo solo mide bien la primera vez.
+            if tree == "new" and next(news, True):
+                raise self.bench.InvalidRound("visible: ritmo lento")
+            return {"visible": self.sample(10)}
+
+        calls = []
+        code, out, err = self.main("--rounds", "3", "--max-invalid", "2",
+                                   measure=measure)
+        self.assertEqual(4, code, err)
+        self.assertEqual(["base", "new", "new", "new", "new", "base"], calls)
+
+    def test_broken_bench_after_a_base_failure_is_not_checked_again(self):
+        code, output, err = self.run_to_the_limit(["base", "new"])
+        self.assertEqual(1, code, err)
+        self.assertEqual(["base", "base", "new", "base", "new"], self.calls)
 
 
 # Sustitutos de weston, Emacs y emacsclient para ejecutar bench.py entero.
