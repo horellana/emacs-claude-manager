@@ -167,19 +167,28 @@ usage are parsed; the scan stops once both are found."
 
 (defun claude-manager-naming--read-tail (path)
   "Return the final `claude-manager-naming--tail-bytes' of the file PATH.
-The result is a unibyte string.  Signal if PATH cannot be read."
-  (let* ((size (file-attribute-size (file-attributes path)))
-         (start (max 0 (- size claude-manager-naming--tail-bytes))))
-    (with-temp-buffer
-      (set-buffer-multibyte nil)
-      (insert-file-contents-literally path nil start size)
-      (buffer-string))))
+The result is a unibyte string.  Signal if PATH cannot be read or is not a
+regular file, after following symbolic links.  PATH is taken literally: no
+file name handler is used."
+  ;; The path comes from an event: a remote name must not open a connection,
+  ;; nor a FIFO block Emacs.
+  (let ((file-name-handler-alist nil))
+    (unless (file-regular-p path)
+      (error "Not a regular file: %s" path))
+    (let* ((size (file-attribute-size (file-attributes (file-truename path))))
+           (start (max 0 (- size claude-manager-naming--tail-bytes))))
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert-file-contents-literally path nil start size)
+        (buffer-string)))))
 
 (defun claude-manager-naming-read-transcript (transcript-path)
   "Read the tail of TRANSCRIPT-PATH: (:title TITLE :usage USAGE), or nil.
 TITLE is the last `ai-title'; USAGE the usage of the last main-chain
 assistant entry, as (:tokens N :requested-model M :model M).  Either may be
-nil.  Return nil when the file cannot be read.  Best effort: never signals."
+nil.  Return nil when the file cannot be read or is not a regular file.
+TRANSCRIPT-PATH is taken literally, with no file name handler.  Best effort:
+never signals."
   (ignore-errors
     (claude-manager-naming-parse-tail
      (claude-manager-naming--read-tail transcript-path))))

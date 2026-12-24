@@ -650,6 +650,10 @@ server (`server.el`), which is no longer started or needed:
   newline) and **never evaluates** what it receives. Anything that does not follow
   the format is silently discarded. The `session_id` is validated as a UUID before
   it is saved.
+- The transcript path of an event is used only if it is absolute, has a single line
+  and ends in `.jsonl`; otherwise the path is ignored and the rest of the event
+  applies. Emacs opens a local transcript only if it is a regular file (symbolic
+  links are followed), and never treats the path as a remote file name.
 - The macOS keychain password is delivered only once per nonce.
 
 Accepted risk: any process of your own user, including the agent itself (it sees

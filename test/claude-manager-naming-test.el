@@ -382,6 +382,95 @@
     (should (= 50000 (plist-get u :tokens)))
     (should (equal "claude-opus-5-5" (plist-get u :model)))))
 
+;;; Transcript reader: what it opens
+
+(ert-deftest claude-manager-naming-reader-returns-promptly-for-a-fifo-and-a-link-to-one ()
+  "In a child Emacs under a hard timeout: opening a FIFO never returns."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let* ((dir (claude-manager-naming-test--dir "fifo"))
+           (fifo (expand-file-name "pipe.jsonl" dir))
+           (link (expand-file-name "link.jsonl" dir)))
+      (should (eql 0 (call-process "mkfifo" nil nil nil fifo)))
+      (should (eq ?p (aref (file-attribute-modes (file-attributes fifo)) 0)))
+      (make-symbolic-link fifo link)
+      (with-temp-buffer
+        (let* ((form (format "(progn (require 'claude-manager-naming)
+  (message \"CONTROL: %%S\" (plist-get (claude-manager-naming-read-transcript %S) :title))
+  (message \"FIFO: %%S\" (claude-manager-naming-read-transcript %S))
+  (message \"LINK: %%S\" (claude-manager-naming-read-transcript %S)))"
+                             (claude-manager-naming-test--fixture "single-title.jsonl")
+                             fifo link))
+               (status (call-process
+                        "timeout" nil t nil "-k" "2" "10"
+                        (expand-file-name invocation-name invocation-directory)
+                        "-Q" "--batch"
+                        "-L" (directory-file-name
+                              (expand-file-name ".." claude-manager-test-dir))
+                        "--eval" form))
+               (output (buffer-string)))
+          (ert-info ((format "child output: %s" output))
+            (should (eql 0 status))
+            (should (string-match-p "^CONTROL: \"Unico titulo\"$" output))
+            (should (string-match-p "^FIFO: nil$" output))
+            (should (string-match-p "^LINK: nil$" output))))))))
+
+(defun claude-manager-naming-test--read-watching (regexp path)
+  "Read the transcript at PATH with a file name handler for names like REGEXP.
+The handler records the operation and signals.  Return (RESULT . OPERATIONS)."
+  (let* ((operations nil)
+         (handler (lambda (operation &rest _)
+                    (push operation operations)
+                    (error "File name handler called for %s" operation)))
+         (result (let ((file-name-handler-alist (list (cons regexp handler))))
+                   (claude-manager-naming-read-transcript path))))
+    (cons result (nreverse operations))))
+
+(ert-deftest claude-manager-naming-reader-calls-no-file-name-handler-for-a-remote-looking-path ()
+  (let ((read (claude-manager-naming-test--read-watching "\\`/ssh:" "/ssh:h:/x.jsonl")))
+    (should-not (cdr read))
+    (should-not (car read))))
+
+(ert-deftest claude-manager-naming-reader-takes-a-name-that-a-handler-matches-literally ()
+  (claude-manager-test-with-env
+    (let* ((file (claude-manager-naming-test--tmpfile
+                  (claude-manager-naming-test--title-line "Literal")))
+           (read (claude-manager-naming-test--read-watching
+                  (concat "\\`" (regexp-quote file) "\\'") file)))
+      (should-not (cdr read))
+      (should (equal "Literal" (plist-get (car read) :title))))))
+
+(defun claude-manager-naming-test--link (target)
+  "Return a new symbolic link to TARGET, named like a transcript."
+  (let ((link (expand-file-name "link.jsonl"
+                                (claude-manager-naming-test--dir "links"))))
+    (make-symbolic-link target link)
+    link))
+
+(ert-deftest claude-manager-naming-reader-follows-a-symbolic-link-to-a-transcript ()
+  (claude-manager-test-with-env
+    (let ((r (claude-manager-naming-read-transcript
+              (claude-manager-naming-test--link
+               (claude-manager-naming-test--fixture "usage-main.jsonl")))))
+      (should (equal "Titulo con uso" (plist-get r :title)))
+      (should (equal 50000 (plist-get (plist-get r :usage) :tokens))))))
+
+(ert-deftest claude-manager-naming-reader-reads-the-end-of-a-large-transcript-behind-a-symbolic-link ()
+  (claude-manager-test-with-env
+    (let ((text (concat (claude-manager-test-attachments 2200000)
+                        (claude-manager-test-title-line "At the end"))))
+      (should (> (string-bytes text) claude-manager-test-transcript-window))
+      (should (equal "At the end"
+                     (claude-manager-naming-test--title
+                      (claude-manager-naming-test--link
+                       (claude-manager-naming-test--tmpfile text))))))))
+
+(ert-deftest claude-manager-naming-reader-gives-nothing-for-a-dangling-symbolic-link ()
+  (claude-manager-test-with-env
+    (should-not (claude-manager-naming-read-transcript
+                 (claude-manager-naming-test--link
+                  (expand-file-name "gone.jsonl" claude-manager-test-root))))))
+
 ;;; Context percentage
 
 (defun claude-manager-naming-test--pct (tokens &optional requested model)
