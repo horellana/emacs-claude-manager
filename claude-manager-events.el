@@ -79,12 +79,18 @@ process exit."
   "Apply EVENT (a plist, see `claude-manager-state') to SESSION.
 On a real state change, stamp it, notify subscribers and schedule a redraw.
 An EVENT with a non-nil `:claude-id-changed' notifies subscribers even
-without a state change.  A change of tool or subagents only redraws."
+without a state change.  A change of tool or subagents only redraws.  A window
+size of the main conversation is kept without notifying or redrawing."
   (let* ((old (claude-manager-session-state session))
          (visible (and (member (plist-get event :name) '("Stop" "StopFailure"))
                        (funcall claude-manager-events-visible-function session)))
          (new (claude-manager-state-next old event visible))
          (tracked (claude-manager-events--track session event)))
+    ;; A subagent may run on a model with another window.
+    (when-let* ((size (plist-get event :context-window-size)))
+      (unless (or (plist-get event :agent-id)
+                  (equal (plist-get event :name) "SubagentStop"))
+        (setf (claude-manager-session-context-window session) size)))
     (unless (eq old new)
       (setf (claude-manager-session-state session) new
             (claude-manager-session-changed-at session) (claude-manager-now)))
@@ -141,6 +147,15 @@ It must be an absolute, single-line path ending in `.jsonl'."
          (string-match-p "\\`/.*\\.jsonl\\'" path))
        path))
 
+(defconst claude-manager-events--max-window 100000000
+  "Largest context window size, in tokens, taken as plausible.")
+
+(defun claude-manager-events--window-size (value)
+  "Return VALUE if it can be a context window size, else nil."
+  (and (integerp value)
+       (<= 1 value claude-manager-events--max-window)
+       value))
+
 (defun claude-manager-events--decode-event (table)
   "Return the event plist of the hash TABLE of a message, or nil if invalid."
   (when (hash-table-p table)
@@ -160,7 +175,10 @@ It must be an absolute, single-line path ending in `.jsonl'."
                  :transcript-path
                  (claude-manager-events--transcript-path (car path))
                  :tool-name (car tool)
-                 :agent-id (car agent))))))
+                 :agent-id (car agent)
+                 :context-window-size
+                 (claude-manager-events--window-size
+                  (gethash "context_window_size" table)))))))
 
 (defun claude-manager-events-decode (line)
   "Decode and validate LINE, a message of the private event channel.

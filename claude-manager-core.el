@@ -1160,7 +1160,8 @@ registered."
                           (claude-manager-session-id session))))
     (let ((title (plist-get transcript :title))
           (context (claude-manager-naming-context-percent
-                    (plist-get transcript :usage))))
+                    (plist-get transcript :usage)
+                    (claude-manager-session-context-window session))))
       (claude-manager-core--set-title
        session (and (stringp title) (claude-manager-naming-clean-title title)))
       (when (and context
