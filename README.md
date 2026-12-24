@@ -761,15 +761,19 @@ El banco de `bench/` compara cuánto cuesta el paquete en dos versiones del
 código: abre un Emacs PGTK en un compositor sin pantalla (`weston`), anima las
 terminales con un programa falso y mide. Solo funciona en Linux.
 
+Solo carga la terminal de las sesiones: no detecta regresiones en el panel, los
+hooks ni los procesos auxiliares. De los eventos, el workflow semanal mide solo
+su entrega.
+
 ```sh
 guix shell --pure -m bench/manifest.scm -- make bench REF=origin/main
 ```
 
 Compara tu árbol de trabajo, también lo que no está en un commit, contra `REF`
 (por defecto `origin/main`). No abre ventanas en tu escritorio. La primera vez
-Guix compila Emacs con `bench/pgtk-damage.patch` y tarda bastante. Después, cada
-comparación con sus 6 rondas tarda unos 8 o 9 minutos. Conviene no usar mucho la
-máquina mientras mide.
+Guix compila Emacs con `bench/pgtk-damage.patch` y tarda más de media hora.
+Después, cada comparación con sus 6 rondas tarda unos 8 o 9 minutos. Conviene no
+usar mucho la máquina mientras mide.
 
 Para acortarla, a cambio de un resultado menos fiable, pasa opciones en
 `BENCH_ARGS`: `--rounds N` (menos rondas) y `--scenario NOMBRE` (solo ese
@@ -812,6 +816,10 @@ Un empeoramiento solo se marca en la tabla; `make bench` termina bien. Si falla
 con `banco roto`, no se pudo medir (por ejemplo, el código no compila o hubo
 demasiadas rondas inválidas): no dice nada sobre el rendimiento.
 
+Otra cosa es `posible regresión` (`make` muestra `Error 4`): las rondas
+inválidas fallaron solo en la versión nueva. Lo normal es que el código sea tan
+lento que no se deja medir; no es un banco roto.
+
 #### Buscar el commit de una regresión
 
 ```sh
@@ -825,10 +833,13 @@ clon temporal, así que no toca tu repositorio. Admite `BENCH_ARGS='--rounds N'`
 Primero compara `GOOD` con `BAD` y elige el escenario que más empeoró. Luego usa
 `git bisect` sobre los commits que cambian algún `.el` de la raíz, midiendo solo
 ese escenario; con 20 commits son unos 5 pasos. Un commit es malo si pierde al
-menos la mitad de lo que perdió `BAD`. En total, calcula de 20 a 30 minutos (es
-una estimación, no una medición). El resultado puede ser:
+menos la mitad de lo que perdió `BAD`. En CI, buscar entre 7 commits tardó 6 min
+20 s, unos 90 s por paso; con 20, contando la comprobación final, serían unos 9
+minutos. En local hay que sumar la primera comparación completa: calcula unos 20
+minutos en total (es una estimación). El resultado puede ser:
 
-- **Commit culpable**: frente a su padre, la pérdida se confirma.
+- **Commit culpable**: frente a su padre, la pérdida se confirma. Un merge tiene
+  que confirmarla frente a todos sus padres.
 - **Commit sospechoso**: la búsqueda llega a él, pero la comparación con su padre
   no lo confirma o no se pudo hacer. Mídelo otra vez antes de actuar.
 - **Candidatos**: algunos commits no se pueden medir y queda una lista.
@@ -840,6 +851,7 @@ el banco está roto.
 #### Tests del banco
 
 El CI de los pull requests no los ejecuta: córrelos al tocar `bench/`.
+`make bench-test` tarda alrededor de minuto y medio.
 
 ```sh
 guix shell --pure -m bench/manifest.scm -- make bench-test             # sin medir
@@ -892,7 +904,8 @@ cambiar la matriz la rompe.
 
 `.github/workflows/bench.yml` corre el [banco de rendimiento](#rendimiento) los
 lunes sobre `main`, y a mano. No corre en los pull requests y no bloquea merges.
-Publica la tabla y el resultado en el resumen de la ejecución.
+Publica la tabla y el resultado en el resumen de la ejecución. Sin regresión
+tarda unos 10 minutos.
 
 Compara con el commit de la última ejecución en `main` que terminó bien. Si
 desde entonces no cambia ningún `.el` de la raíz, termina bien sin medir. Si hay
@@ -904,9 +917,15 @@ Si falla, mira el resumen:
 - **Hay una regresión**: arregla o revierte el commit que señala. La base no
   avanza, así que seguirá fallando hasta que se arregle. Cada ejecución busca un
   solo commit: si había varios, la siguiente señala otro.
+- **Posible regresión: la versión nueva no se puede medir**: no busca el commit,
+  porque los demás tampoco se podrían medir. Revisa el registro del job y los
+  cambios en los `.el` desde la base, y arregla o revierte el que lo cause.
 - **Banco roto**: no dice nada sobre el rendimiento; revisa el registro del job.
-- **Sin base previa** (la primera vez) o **quieres aceptar un empeoramiento**:
-  lanza el workflow a mano en `main` con su commit actual como base. No mide
+  Si se repite todas las semanas, puede que haya cambiado una función interna de
+  `claude-manager-host-eat` que usa `bench/bench.el` y la base ya no se pueda
+  medir: adapta el banco y fija una base nueva a mano (abajo).
+- **Sin base previa** (la primera vez), **quieres aceptar un empeoramiento** o
+  **fijar una base nueva**: lanza el workflow a mano en `main` con su commit actual como base. No mide
   nada, termina bien y ese commit pasa a ser la base:
 
   ```sh
