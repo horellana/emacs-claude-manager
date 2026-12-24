@@ -755,6 +755,97 @@ CLAUDE_MANAGER_TEST_SSH_HOST=mac guix shell --pure -m manifest.scm -- make test
 - Un archivo de test no hace `require` de otro. El código compartido va en
   `test/*-helper.el`; un test lo comprueba.
 
+### Rendimiento
+
+El banco de `bench/` compara cuánto cuesta el paquete en dos versiones del
+código: abre un Emacs PGTK en un compositor sin pantalla (`weston`), anima las
+terminales con un programa falso y mide. Solo funciona en Linux.
+
+```sh
+guix shell --pure -m bench/manifest.scm -- make bench REF=origin/main
+```
+
+Compara tu árbol de trabajo, también lo que no está en un commit, contra `REF`
+(por defecto `origin/main`). No abre ventanas en tu escritorio. La primera vez
+Guix compila Emacs con `bench/pgtk-damage.patch` y tarda bastante. Después, cada
+comparación con sus 6 rondas tarda unos 8 o 9 minutos. Conviene no usar mucho la
+máquina mientras mide.
+
+Para acortarla, a cambio de un resultado menos fiable, pasa opciones en
+`BENCH_ARGS`: `--rounds N` (menos rondas) y `--scenario NOMBRE` (solo ese
+escenario; se puede repetir):
+
+```sh
+guix shell --pure -m bench/manifest.scm -- \
+  make bench BENCH_ARGS='--rounds 3 --scenario visible --scenario "4, 1 visible"'
+```
+
+#### Leer la tabla
+
+| Escenario      | Qué mide                                                        |
+|----------------|-----------------------------------------------------------------|
+| `visible`      | CPU con una terminal visible, animada 20 veces por segundo      |
+| `4, 1 visible` | CPU con cuatro terminales animadas y una a la vista             |
+| `oculta 5000`  | CPU con una terminal oculta y 5000 líneas de historial          |
+| `quieto`       | CPU con una terminal que no cambia                              |
+| `eco reposo`   | Milisegundos hasta ver el eco de una tecla pulsada tras reposo  |
+| `eco seguido`  | Lo mismo tecleando seguido                                      |
+
+La CPU es la de Emacs, en porcentaje de un núcleo. En todos los escenarios,
+más es peor: una `diferencia` positiva significa que tu árbol cuesta más.
+
+- `base` y `nuevo`: la mediana de las rondas de `REF` y de tu árbol.
+- `diferencia`: cada ronda mide las dos versiones; es la mediana de `nuevo`
+  menos `base` de cada ronda.
+- `mínimo` y `máximo`: la menor y la mayor diferencia de una ronda.
+- `lecturas/s` y `dibujos/s`: cuántas veces por segundo Emacs leyó la salida de
+  las terminales y `eat` las redibujó, en tu árbol. En los escenarios de eco no
+  se miden.
+- `resultado`: `empeora` si la diferencia llega al margen: 1 punto de CPU (0,5
+  en `quieto`) o 1 ms de eco.
+
+Los márgenes salen del ruido medido en CI. Un portátil es más ruidoso: antes de
+creer un `empeora`, mira también `mínimo` y `máximo`. Los números de dos máquinas
+no se comparan entre sí.
+
+Un empeoramiento solo se marca en la tabla; `make bench` termina bien. Si falla
+con `banco roto`, no se pudo medir (por ejemplo, el código no compila o hubo
+demasiadas rondas inválidas): no dice nada sobre el rendimiento.
+
+#### Buscar el commit de una regresión
+
+```sh
+guix shell --pure -m bench/manifest.scm -- make bench-bisect GOOD=abc1234 BAD=HEAD
+```
+
+`GOOD` es un commit sin la regresión y `BAD` (por defecto `HEAD`) un descendiente
+suyo que la tiene. Solo mira commits, no los cambios sin commit. Trabaja en un
+clon temporal, así que no toca tu repositorio. Admite `BENCH_ARGS='--rounds N'`.
+
+Primero compara `GOOD` con `BAD` y elige el escenario que más empeoró. Luego usa
+`git bisect` sobre los commits que cambian algún `.el` de la raíz, midiendo solo
+ese escenario; con 20 commits son unos 5 pasos. Un commit es malo si pierde al
+menos la mitad de lo que perdió `BAD`. En total, calcula de 20 a 30 minutos (es
+una estimación, no una medición). El resultado puede ser:
+
+- **Commit culpable**: frente a su padre, la pérdida se confirma.
+- **Commit sospechoso**: la búsqueda llega a él, pero la comparación con su padre
+  no lo confirma o no se pudo hacer. Mídelo otra vez antes de actuar.
+- **Candidatos**: algunos commits no se pueden medir y queda una lista.
+- **No concluyente**: ningún commit llega a perder la mitad; puede ser ruido.
+
+También puede responder que no hay regresión, que las fuentes no cambian o que
+el banco está roto.
+
+#### Tests del banco
+
+El CI de los pull requests no los ejecuta: córrelos al tocar `bench/`.
+
+```sh
+guix shell --pure -m bench/manifest.scm -- make bench-test             # sin medir
+guix shell --pure -m bench/manifest.scm -- make bench-test-integration # con weston y Emacs
+```
+
 ### Integración continua
 
 GitHub Actions (`.github/workflows/ci.yml`) corre en cada pull request a `dev`
@@ -796,6 +887,46 @@ guix shell --pure -m manifest.scm -- make -j4 test \
 
 El nombre `test (31.1)` lo usa la protección de ramas: renombrar el job o
 cambiar la matriz la rompe.
+
+#### Rendimiento semanal
+
+`.github/workflows/bench.yml` corre el [banco de rendimiento](#rendimiento) los
+lunes sobre `main`, y a mano. No corre en los pull requests y no bloquea merges.
+Publica la tabla y el resultado en el resumen de la ejecución.
+
+Compara con el commit de la última ejecución en `main` que terminó bien. Si
+desde entonces no cambia ningún `.el` de la raíz, termina bien sin medir. Si hay
+una regresión, busca el commit que la introdujo y falla. También falla si el
+banco está roto o si la entrega de eventos tarda 50 ms o más en el p99.
+
+Si falla, mira el resumen:
+
+- **Hay una regresión**: arregla o revierte el commit que señala. La base no
+  avanza, así que seguirá fallando hasta que se arregle. Cada ejecución busca un
+  solo commit: si había varios, la siguiente señala otro.
+- **Banco roto**: no dice nada sobre el rendimiento; revisa el registro del job.
+- **Sin base previa** (la primera vez) o **quieres aceptar un empeoramiento**:
+  lanza el workflow a mano en `main` con su commit actual como base. No mide
+  nada, termina bien y ese commit pasa a ser la base:
+
+  ```sh
+  git fetch
+  gh workflow run bench.yml --ref main -f base="$(git rev-parse origin/main)"
+  ```
+
+Cualquier ejecución manual en `main` que termine bien mueve la base, sea cual
+sea la base que le hayas dado.
+
+Antes de un paso delicado a producción, lánzalo sobre `dev` (también desde
+Actions, «Run workflow»). No mueve la base:
+
+```sh
+git fetch
+gh workflow run bench.yml --ref dev -f base="$(git merge-base origin/main origin/dev)"
+```
+
+GitHub desactiva los cron de un repositorio público tras 60 días sin actividad;
+se reactivan a mano en la pestaña Actions.
 
 ## Prueba manual (walking skeleton)
 
