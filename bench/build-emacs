@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Compila el Emacs del banco: PGTK, con pgtk-damage.patch y sin compilación
+# nativa.  Uso: bench/build-emacs PREFIJO
+# Las dependencias son las de bench/apt-build-packages (Debian y Ubuntu).
+# Si el parche deja de aplicar, falla: no hay vuelta a un Emacs sin parche.
+set -euo pipefail
+
+version=31.1
+sha256=1da5790d9580c81932b5bf700633114468da7b3412d69faa767daebf974f4586
+
+prefix=${1:?uso: bench/build-emacs PREFIJO}
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+curl -fsSL --connect-timeout 20 --max-time 300 --retry 3 \
+  -o "$work/emacs.tar.xz" "https://ftp.gnu.org/gnu/emacs/emacs-$version.tar.xz"
+echo "$sha256  $work/emacs.tar.xz" | sha256sum -c -
+tar -C "$work" -xf "$work/emacs.tar.xz"
+cd "$work/emacs-$version"
+patch -p1 --fuzz=0 < "$here/pgtk-damage.patch"
+
+./configure --prefix="$prefix" --with-pgtk --without-native-compilation \
+  --without-sound --without-dbus --without-gsettings --without-gpm \
+  --without-tree-sitter --without-imagemagick --without-rsvg \
+  --without-tiff --without-gif --without-jpeg --without-webp \
+  --without-lcms2 --without-libsystemd --with-mailutils
+make -j"$(nproc)"
+make install
