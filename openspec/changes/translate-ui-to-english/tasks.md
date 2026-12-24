@@ -4,7 +4,7 @@
 
 - [ ] 1.1 Update the expected texts of the panel, faces and worktrees tests (state and step labels, column headers, tooltips) to those in design.md, and verify that they fail only because of the text
 - [ ] 1.2 Translate the texts of `claude-manager-panel.el` and `claude-manager-worktrees.el`, and the labels named in the docstrings of `claude-manager-panel.el` and `claude-manager-faces.el`; verify that the tests of 1.1 pass
-- [ ] 1.3 Update the label tables, the columns and the colors sections of `README.md`; verify that `grep -nE 'PERMISO|TERMINÓ|TRABAJANDO|ESPERA|MUERTA|INICIANDO|RETOMANDO|DETENIENDO|CONFIRMAR|Herr\.|Tiempo|Estado' README.md` finds nothing
+- [ ] 1.3 Update the label tables, the columns and the colors sections of `README.md`; verify that `grep -nE 'PERMISO|TERMINÓ|TRABAJANDO|ESPERA|MUERTA|INICIANDO|RETOMANDO|DETENIENDO|CONFIRMAR|Herr\.|Tiempo|Estado' README.md` finds nothing outside the upgrade section, which lists the old labels (3.2)
 
 ## 2. Operations and remote sessions
 
