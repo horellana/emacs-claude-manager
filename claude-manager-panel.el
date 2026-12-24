@@ -65,14 +65,10 @@
   "Label shown in place of the state while an operation is in this step.")
 
 (defun claude-manager-panel--rank (session)
-  "Return the position of SESSION in the order of attention.
-A session waiting for the answer to a question ranks with PERMISSION."
-  (let ((state (if (eq 'confirm (claude-manager-operation-step
-                                 (claude-manager-session-id session)))
-                   'needs-permission
-                 (claude-manager-session-state session))))
-    (or (cl-position state claude-manager-panel--state-order)
-        most-positive-fixnum)))
+  "Return the position of SESSION in the order of attention."
+  (or (cl-position (claude-manager-session-attention-state session)
+                   claude-manager-panel--state-order)
+      most-positive-fixnum))
 
 (defun claude-manager-panel-sort (sessions)
   "Return SESSIONS ordered by attention, then oldest state change, then id."
