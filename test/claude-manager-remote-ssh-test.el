@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-ssh-test.el --- Tests against a real ssh host  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T119 and T120 (task 7.2).  T120 talks to a real host through the real ssh,
 ;; so it only runs when CLAUDE_MANAGER_TEST_SSH_HOST names one (for example
 ;; `mac'): the host must accept `ssh -o BatchMode=yes HOST' with the user's

@@ -1,5 +1,8 @@
 ;;; claude-manager-bench-base-test.el --- Tests for .github/scripts/bench-base  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; performance-benchmarks, decision 7: the weekly benchmark compares HEAD with
 ;; the commit of the last successful run on `main', unless a manual run names
 ;; the base.  These tests run the real script, `.github/scripts/bench-base HEAD

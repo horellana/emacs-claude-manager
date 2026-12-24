@@ -1,5 +1,8 @@
 ;;; claude-manager-panel-faces-test.el --- Tests for the panel faces  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Tests of the change add-panel-faces (T1-T34).  They look at the `face' and
 ;; `help-echo' text properties of the cells, never at colors, so they do not
 ;; depend on the theme.  Text properties are ignored by `equal', so every check

@@ -1,5 +1,8 @@
 ;;; claude-manager-test-await-test.el --- Tests of the await helper  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; non-blocking-session-ops, slice 1 (task 2.3, plan T1-T6): the helper
 ;; `claude-manager-test-await' of claude-manager-test-helper.el drives an
 ;; operation that ends in a callback.  There is no production code here: the

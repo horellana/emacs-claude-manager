@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-operations-test.el --- Remote operations that do not block Emacs  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; non-blocking-session-ops, slice 2 (plan T40-T66c): creating and resuming
 ;; remote sessions end to end without waiting for the host.  The provisional
 ;; row of a creation, the keychain password asked by R on a paused row and

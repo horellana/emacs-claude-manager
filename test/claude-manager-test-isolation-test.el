@@ -1,5 +1,8 @@
 ;;; claude-manager-test-isolation-test.el --- Test files do not load each other  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; speed-up-ci-tests, D5: every test file must run alone (one Emacs per file
 ;; under `make -j'), so no test/*-test.el may `require' a feature provided by
 ;; another test/*-test.el.  Shared code goes in test/*-helper.el modules.

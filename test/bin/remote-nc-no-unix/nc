@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Fake `nc' without -U (like a netcat that lacks Unix sockets).
 usage() {
   echo 'usage: nc [-46CDdFhklNnrStuvZz] [-I length] [-i interval] [-M ttl]' >&2

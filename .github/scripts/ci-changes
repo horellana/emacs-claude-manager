@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Usage: git diff --name-only --no-renames BASE HEAD | ci-changes
 # Reads from stdin the paths that a PR changes, one per line, and prints in the
 # format of $GITHUB_OUTPUT:

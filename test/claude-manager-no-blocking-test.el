@@ -1,5 +1,8 @@
 ;;; claude-manager-no-blocking-test.el --- Static guards: nothing waits in Emacs' thread  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; non-blocking-session-ops, task 5 (plan T80, T83-T85).  These tests read the
 ;; source files with the Lisp reader, not with grep: a docstring, a comment or
 ;; a longer symbol (`claude-manager-remote--run-async',

@@ -1,5 +1,8 @@
 ;;; claude-manager-worktrees.el --- Claude worktrees of the repo of a session  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; The WT column: how many git worktrees Claude Code created under

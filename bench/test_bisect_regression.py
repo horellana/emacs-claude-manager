@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Tests of the commit search with real git and the fake benchmark.
 
     python3 -m unittest discover -s bench -p test_bisect_regression.py

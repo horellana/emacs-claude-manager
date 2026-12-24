@@ -1,5 +1,8 @@
 ;;; claude-manager-core-test-helper.el --- Harness for the core-level tests  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; The harness shared by the core, remote-core, commands, pipeline, remote-panel,
 ;; remote-pipeline and remote-ssh tests (`claude-manager-core-test-with' and its
 ;; helpers).  It lives here so that no test file has to load another one.

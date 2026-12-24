@@ -1,5 +1,8 @@
 ;;; claude-manager-channel-test.el --- Tests for the private event channel  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; The channel is a Unix socket server inside Emacs.  These tests talk to it

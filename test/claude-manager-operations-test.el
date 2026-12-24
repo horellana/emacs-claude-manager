@@ -1,5 +1,8 @@
 ;;; claude-manager-operations-test.el --- Operations that do not block Emacs  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; non-blocking-session-ops, slice 1 (plan T7-T31 and T39b): the operation of
 ;; a session (RESUMING, CONFIRM, cancellation, errors after the command
 ;; returned) seen through `claude-manager-resume', `claude-manager-kill', the

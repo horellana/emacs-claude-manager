@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Usage: gh run list --json databaseId,headSha,headBranch,status,conclusion,createdAt |
 #          bench-base HEAD [MANUAL_BASE]
 # Chooses the base of the performance comparison: MANUAL_BASE or, if empty, the

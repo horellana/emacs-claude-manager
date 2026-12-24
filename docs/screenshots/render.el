@@ -1,4 +1,8 @@
 ;;; Render the panel with demo sessions and export PNG screenshots.
+
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Needs a graphical Emacs built with Cairo and an X display, e.g. from the
 ;; repository root:
 ;;   guix shell -m manifest.scm xorg-server font-dejavu fontconfig -- sh -c \

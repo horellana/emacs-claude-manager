@@ -1,5 +1,8 @@
 ;;; claude-manager-timeouts-test.el --- Timing variables of the generated scripts  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T10-T15g of speed-up-ci-tests.  The scripts that run on the host
 ;; (`claude-manager-core--stop-background-script', the remote launch script and
 ;; `claude-manager-core--end-orphan-script') carry their timings as integers

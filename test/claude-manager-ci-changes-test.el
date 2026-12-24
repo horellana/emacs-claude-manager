@@ -1,5 +1,8 @@
 ;;; claude-manager-ci-changes-test.el --- Tests for .github/scripts/ci-changes  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; skip-tests-on-spec-only, D3: the CI decides from the list of files a PR
 ;; changes whether to run the test suite (some path outside openspec/) and
 ;; whether to validate OpenSpec (some path under openspec/).  These tests run

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Benchmark tests with real processes: fake program, Emacs and weston.
 
 They need weston, a PGTK Emacs (variable EMACS) and eat and transient in

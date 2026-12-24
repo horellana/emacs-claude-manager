@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Compare the cost of two trees of the package.
 
 Usage: bench.py BASE NEW [--rounds N] [--max-invalid N] [--scenario NAME]...

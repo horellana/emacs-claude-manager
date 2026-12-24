@@ -1,5 +1,8 @@
 ;;; claude-manager-host-fake.el --- Fake host backend for tests  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Spawns a real subprocess (test/bin/fake-claude) instead of `claude'.  It
 ;; records its cwd and argv and then waits until told to exit.  Test
 ;; infrastructure only.

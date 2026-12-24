@@ -1,5 +1,8 @@
 ;;; claude-manager-hooks-test.el --- Tests for the --settings hook generation  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; --settings generation (T81, T82), dependency check (T77-T80) and the
 ;; removal of the server.el entry points (T117).  Uses the recorder of
 ;; claude-manager-hook-script-test-helper.el.

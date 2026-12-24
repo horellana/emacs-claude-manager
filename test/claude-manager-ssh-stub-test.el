@@ -1,5 +1,8 @@
 ;;; claude-manager-ssh-stub-test.el --- Tests of the ssh stub and the fake remote  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T1-T15.  These pin the behavior of the test infrastructure the remote
 ;; sessions are tested with: test/bin/ssh-stub, the fake remote programs in
 ;; test/bin/remote/ and test/bin/remote-nc-no-unix/, the test/bin/ssh guard,

@@ -1,5 +1,8 @@
 ;;; claude-manager-hooks.el --- Per-session hook settings for claude  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Builds the JSON passed to `claude --settings': one command hook per event

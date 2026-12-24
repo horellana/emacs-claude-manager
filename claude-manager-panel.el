@@ -1,5 +1,8 @@
 ;;; claude-manager-panel.el --- Session panel rendering  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; A flat `tabulated-list-mode' buffer listing every session, most urgent

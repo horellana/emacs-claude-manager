@@ -1,5 +1,8 @@
 ;;; claude-manager-host-contract.el --- Contract tests for host backends  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; (claude-manager-host-contract-define NAME MAKE-BACKEND-FORM) defines the
 ;; integration tests every host backend must pass.  MAKE-BACKEND-FORM is
 ;; evaluated inside `claude-manager-test-with-env' for each test.

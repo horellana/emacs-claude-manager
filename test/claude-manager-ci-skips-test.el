@@ -1,5 +1,8 @@
 ;;; claude-manager-ci-skips-test.el --- Tests for .github/scripts/check-skips  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; add-github-ci, D6: the CI fails when a test is skipped that is not on the
 ;; allowlist.  These tests run the real script, `.github/scripts/check-skips
 ;; OUTPUT_FILE ALLOWLIST_FILE', on ERT output files (committed under

@@ -1,5 +1,8 @@
 ;;; claude-manager-host-eat-nw-test.el --- Terminal size of eat sessions in a tty Emacs  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T22-T28.  eat resizes its process from redisplay, which only runs for real
 ;; frames, so each case starts `emacs -nw' under `script' (a pty of 40 rows by
 ;; 120 columns) with test/claude-manager-host-eat-nw-driver.el, which creates a

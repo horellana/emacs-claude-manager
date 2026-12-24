@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-core-test.el --- Remote sessions in core  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T78-T111 (tasks 3.5 core side, 5.1, 5.2, 5.3 and 6.1 core side) at the
 ;; level of `claude-manager-create', `claude-manager-resume',
 ;; `claude-manager-kill' and the title reader, for sessions whose directory is

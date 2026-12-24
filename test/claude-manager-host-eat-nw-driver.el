@@ -1,5 +1,8 @@
 ;;; claude-manager-host-eat-nw-driver.el --- Driver run inside a child `emacs -nw'  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Not a test: claude-manager-host-eat-nw-test.el starts `emacs -nw -Q -l' this
 ;; file under `script', so the child has a real tty frame (the case where eat
 ;; resizes processes from redisplay).  Environment of the child:

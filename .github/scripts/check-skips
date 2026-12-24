@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Usage: check-skips OUTPUT_FILE ALLOWLIST_FILE
 # Fails if the ERT output has no summary, if some skipped test
 # (lines "  SKIPPED  <name>") is not in the allowlist, or if a name appears on

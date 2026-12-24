@@ -1,5 +1,8 @@
 ;;; claude-manager-blocking-bench-test.el --- How long session commands block  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Baseline and after measurement of change non-blocking-session-ops.  Each

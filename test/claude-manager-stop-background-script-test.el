@@ -1,5 +1,8 @@
 ;;; claude-manager-stop-background-script-test.el --- Tests for the stop-background script  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T21-T26 of resume-background-session: the script of
 ;; `claude-manager-core--stop-background-script' run by the real `dash' and
 ;; `bash' against the agents stub (test/bin/claude-agents-stub, reached through

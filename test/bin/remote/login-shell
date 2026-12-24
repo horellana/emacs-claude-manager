@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Fake login shell of the "remote" host.  Understands -c CMD, -lc CMD and
 # -l -c CMD.  With -l it prepends $SSH_STUB_LOGIN_PATH to PATH and, when
 # SSH_STUB_MOTD is set, prints it as a banner on stdout; then it runs CMD

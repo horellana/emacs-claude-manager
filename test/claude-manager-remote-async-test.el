@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-async-test.el --- Tests for the asynchronous ssh core  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T155-T164 (add-worktrees-column, 1.1 and 1.2): `claude-manager-remote--run-async'
 ;; runs a command locally (REMOTE nil, `sh -c') or through ssh (the stub of
 ;; test/bin/ssh-stub) without blocking Emacs.

@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-panel-test.el --- Remote entries in the panel  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T75, T76 (task 6.2): a registry with remote (TRAMP) entries opens in the
 ;; panel as dead rows without any network access.
 

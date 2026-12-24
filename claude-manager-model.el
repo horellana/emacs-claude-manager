@@ -1,5 +1,8 @@
 ;;; claude-manager-model.el --- Session model and registry  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; The session record, the in-memory registry keyed by Emacs-side id, an

@@ -1,5 +1,8 @@
 ;;; claude-manager-host-eat-test.el --- Tests for the eat terminal backend  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; The shared host contract (T1), the lifecycle of the buffer (T3, T4), the
 ;; buffer configuration (T5-T8), the keys (T9-T13), the buffer name (T14-T21),
 ;; the choice of backend (T30, T31) and the run without the old terminal

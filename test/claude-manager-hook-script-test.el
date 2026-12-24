@@ -1,5 +1,8 @@
 ;;; claude-manager-hook-script-test.el --- Tests for bin/claude-manager-hook  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T64-T76: the real script, run against a raw listener on a Unix socket that
 ;; records what it receives (`claude-manager-hook-test-with-recorder').  The
 ;; script is called as

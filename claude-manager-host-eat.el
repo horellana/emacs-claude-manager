@@ -1,5 +1,8 @@
 ;;; claude-manager-host-eat.el --- Host backend on top of eat  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Sessions run in a buffer of their own, in `eat-mode', started with

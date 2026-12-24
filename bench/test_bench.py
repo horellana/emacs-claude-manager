@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Benchmark tests without a screen or Emacs: maths, rounds, table and trees.
 
     python3 -m unittest discover -s bench -p test_bench.py
