@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-test-helper.el --- Fake remote host for tests  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Test infrastructure for remote sessions: `claude-manager-remote-test-with'
 ;; builds a fake "remote" host (a HOME directory plus a PATH of symlinks) that
 ;; test/bin/ssh-stub runs commands in, points `claude-manager-ssh-program' at

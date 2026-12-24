@@ -1,5 +1,8 @@
 ;;; claude-manager-core-test.el --- Tests for the session lifecycle  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T86-T92 and T100-T106 at the level of `claude-manager-core': create, kill,
 ;; forget, resume, rename, tags, startup, the title updater and the private event channel.
 ;; They run against the fake host backend (a real subprocess, never `claude').

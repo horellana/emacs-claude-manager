@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Find the commit that introduced a regression, with `git bisect run'.
 
 Usage: bisect_regression.py GOOD BAD [--rounds N] [--result JSON]

@@ -1,5 +1,8 @@
 ;;; claude-manager-commands-test.el --- Tests for the panel commands  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T93-T99, T105 (command level), T107-T111.  The readers
 ;; `claude-manager--read-directory', `--read-name', `--read-tags' and
 ;; `--confirm' are stubbed with `cl-letf'; sessions run on the fake backend.

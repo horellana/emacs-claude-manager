@@ -1,5 +1,8 @@
 ;;; claude-manager-state.el --- Session state machine  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; A pure transition function.  The resulting state depends only on the

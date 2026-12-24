@@ -1,5 +1,8 @@
 ;;; claude-manager-host-eat-nw-claude-code.el --- Driver for the claude-code.el independence case  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Not a test: loaded by `emacs -nw -l' from claude-manager-host-eat-nw-test.el
 ;; (T28).  Loads claude-code.el when installed, turns its window-resize
 ;; optimization on, opens one of its own sessions, then runs the T24 scenario on

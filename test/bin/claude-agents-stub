@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Stub of the `agents' and `stop' commands of the real `claude' CLI (Claude
 # Code background sessions).  Invoked under the name `claude': locally through
 # a symlink in a directory placed first in PATH, on the fake remote through

@@ -984,3 +984,14 @@ stays intact:
    not notice any wait because of Emacs.
 4. Repeat `sha256sum ~/.claude/settings.json`: the hash must be identical to the one in
    step 1.
+
+## License
+
+Copyright (C) 2026 Hector Orellana
+
+claude-manager is free software: you can redistribute it and/or modify it under the terms
+of the GNU General Public License, version 3 or (at your option) any later version. See
+[LICENSE](LICENSE).
+
+`bench/pgtk-damage.patch` is a patch to GNU Emacs and keeps the license of Emacs (GPL 3 or
+later).

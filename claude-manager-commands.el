@@ -1,5 +1,8 @@
 ;;; claude-manager-commands.el --- Panel commands  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; The interactive entry point, the commands bound in the panel and the

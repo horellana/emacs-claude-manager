@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Answers terminal-size questions.  Whenever $HOME/stub-rec/$$/ask-N appears
 # ($$ is the pid of the terminal process), writes `stty size' ("ROWS COLS" as
 # the kernel has it for its pty) to size-N in the same directory.  `ready' is

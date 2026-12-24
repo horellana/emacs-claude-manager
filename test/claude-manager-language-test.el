@@ -1,5 +1,8 @@
 ;;; claude-manager-language-test.el --- Static guard: the package speaks English  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; translate-ui-to-english (plan T12, T13).  Every string literal of the
 ;; package, docstrings included, is read with the Lisp reader and checked for
 ;; Spanish letters, punctuation and words.  Comments are not checked: the

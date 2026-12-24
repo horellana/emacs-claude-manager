@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Fake git: only `-C DIR rev-parse --show-toplevel'.  Walks the physical path
 # of DIR upwards looking for `.git'; outside a repository exits 128.
 if [ "$1" = -C ] && [ "$3" = rev-parse ] && [ "$4" = --show-toplevel ]; then

@@ -1,5 +1,8 @@
 ;;; claude-manager-worktrees-script-test.el --- Tests for the worktrees script  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T167-T176, T217, T218: the script of `claude-manager-worktrees-command' run
 ;; by the real `dash' and `bash' against real git repositories (two names for
 ;; every case, `-under-dash' and `-under-bash').  T182-T184 run it through the

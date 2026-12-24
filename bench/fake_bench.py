@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Fake benchmark for the search tests (test_bisect_regression.py).
 
 It takes the arguments of bench.py and uses its `main' with a made-up

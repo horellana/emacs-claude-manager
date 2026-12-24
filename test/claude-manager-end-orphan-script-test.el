@@ -1,5 +1,8 @@
 ;;; claude-manager-end-orphan-script-test.el --- Tests for the end-orphan script  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T147-T154: the script of `claude-manager-core--end-orphan-script' run by
 ;; the real `dash' and `bash' against real process groups started with
 ;; `setsid'.  The script must work under both shells: dash rejects the `--'

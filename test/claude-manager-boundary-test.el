@@ -1,5 +1,8 @@
 ;;; claude-manager-boundary-test.el --- The project does not depend on the old terminal package  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; The sessions run on the terminal backend of claude-manager-host-eat.el, which
 ;; uses eat alone.  The old terminal package may appear only in the two files
 ;; that test independence from it (the nw test and its driver) and in this

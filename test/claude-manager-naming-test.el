@@ -1,5 +1,8 @@
 ;;; claude-manager-naming-test.el --- Tests for tags and names  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Code:
 
 (require 'ert)

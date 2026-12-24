@@ -1,5 +1,8 @@
 ;;; claude-manager-chain-test-helper.el --- Transcripts of continued conversations  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Task group 6 of resume-background-session: `/background' continues a
 ;; conversation under another id, and the transcript of the old one gets a
 ;; `continued-in' entry.  This file holds the ids, the transcript writers and

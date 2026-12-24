@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-preflight-test.el --- Integration tests of claude-manager-remote.el  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T38 (quote round trip), T41-T60 (preflight and password verification),
 ;; T13-T20 of resume-background-session (:background of the preflight),
 ;; T63 (remote hook command), T65-T70 (asynchronous title read), all against

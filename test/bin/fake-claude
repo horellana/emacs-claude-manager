@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Fake `claude` process for the fake host backend.
 # usage: fake-claude RECORD-DIR [ARG...]
 # Records cwd and argv under RECORD-DIR (one base64 line per arg, so spaces,

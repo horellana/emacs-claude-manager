@@ -1,5 +1,8 @@
 ;;; claude-manager-local-operations-test.el --- Local resume that does not block Emacs  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; non-blocking-session-ops, slice 3 (plan T67-T77 and T78s): resuming a
 ;; local session whose conversation may run in background, end to end.  `claude
 ;; agents --json' and `claude stop' are asynchronous processes (the stub of

@@ -1,5 +1,8 @@
 ;;; claude-manager-remote.el --- Claude sessions on hosts reached over ssh  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Everything specific to remote (ssh) sessions that is not the launch itself:

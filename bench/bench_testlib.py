@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Shared helpers of the benchmark tests."""
 import hashlib
 import io

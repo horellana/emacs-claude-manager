@@ -1,5 +1,8 @@
 ;;; claude-manager-conversation-chain-test.el --- The chain of a local conversation  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T610-T633 of resume-background-session (task 6.1):
 ;;
 ;;   (claude-manager-naming-conversation-chain CLAUDE-ID)

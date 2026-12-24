@@ -1,5 +1,8 @@
 ;;; claude-manager-faces.el --- Faces of the session panel  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; The faces of the panel.  Each one only inherits from a standard face and

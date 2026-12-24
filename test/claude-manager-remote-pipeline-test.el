@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-pipeline-test.el --- End-to-end tests of remote sessions  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; End-to-end cases (T99-T108 of private-event-channel and the older T91,
 ;; T103, T115-T118).  An end-to-end case drives the real
 ;; eat backend -> test/bin/ssh-stub -> a fake remote shell ->

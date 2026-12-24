@@ -1,5 +1,8 @@
 ;;; claude-manager-pipeline-test.el --- End-to-end tests of the manager  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T112-T115.  T113 and T114 run the real terminal backend (eat) on
 ;; test/bin/claude-pipeline-stub, which replays hook events through the real
 ;; bin/claude-manager-hook into the private event channel the manager opens in

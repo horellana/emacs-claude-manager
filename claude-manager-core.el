@@ -1,5 +1,8 @@
 ;;; claude-manager-core.el --- Session lifecycle  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Creates, resumes, kills, forgets and edits sessions, and wires the

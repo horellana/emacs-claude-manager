@@ -1,5 +1,8 @@
 ;;; claude-manager-remote-test.el --- Unit tests of claude-manager-remote.el  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Hector Orellana
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; T32-T37 (parse), T39 (quote), T40 (preflight output parser), T61 (password
 ;; handoff), T62 and T64 (remote settings JSON).  The integration cases of the
 ;; same module are in claude-manager-remote-preflight-test.el.

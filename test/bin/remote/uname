@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Fake uname: `-s' (or nothing) prints $SSH_STUB_UNAME (default Linux).
 case $1 in
   -s|"") printf '%s\n' "${SSH_STUB_UNAME:-Linux}" ;;
