@@ -24,8 +24,9 @@ LABEL, when non-nil, names the buffer instead of the session directory."
 
 (defcustom claude-manager-idle-output-interval 0.2
   "Seconds that the output of an idle session may wait to be drawn.
-A session is idle a second after the last input sent to it.  nil or 0 draw
-every read at once.  It applies to the sessions already open."
+A session is idle a second after the last input sent to it.  nil, 0 or a
+value that is not a number draw every read at once.  It applies to the
+sessions already open."
   :type '(choice (number :tag "Segundos")
                  (const :tag "Sin agrupar" nil))
   :group 'claude-manager)
@@ -145,7 +146,9 @@ QUERY non-nil means the read completes a terminal query."
                       (and last (< (- (claude-manager-now) last)
                                    claude-manager-host-eat--input-window)))
                   0
-                (or claude-manager-idle-output-interval 0))))
+                (if (numberp claude-manager-idle-output-interval)
+                    claude-manager-idle-output-interval
+                  0))))
         (setq-local eat-minimum-latency latency)
         (setq-local eat-maximum-latency latency)))))
 

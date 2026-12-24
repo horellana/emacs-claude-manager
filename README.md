@@ -478,7 +478,9 @@ Para desactivarlo y mostrar siempre todo en el acto:
 (setopt claude-manager-idle-output-interval nil)
 ```
 
-El cambio vale también para las sesiones ya abiertas.
+El cambio vale también para las sesiones ya abiertas. Un valor que no sea un
+número cuenta como `nil`. Si Claude Code pide seguir el ratón, moverlo sobre la
+sesión también cuenta como entrada.
 
 ## Sesiones remotas
 

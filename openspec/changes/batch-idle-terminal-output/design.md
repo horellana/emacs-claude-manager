@@ -36,13 +36,13 @@ Dos costes son de eat y ocurren en cada pasada: vuelve a poner propiedades de te
    - Dejar de leer el pty durante el intervalo: ahorra también los despertares, sobre todo en sesiones ocultas (11,7 % → 4,4 % con cuatro). Pero frenaría a Claude Code cuando escribe mucho, porque el pty se llena.
    - `process-adaptive-read-buffering`: su espera es demasiado corta para esta cadencia. No se midió.
 
-2. **Detectar la entrada en el parámetro `input-function` de la terminal.** Las teclas, el pegado y los clics pasan por él. Se envuelve la función que pone `eat-exec`, y solo anota la hora. También pasan las respuestas a consultas y los eventos de foco: abren un segundo de modo inmediato, que no molesta.
+2. **Detectar la entrada en el parámetro `input-function` de la terminal.** Las teclas, el pegado y los clics pasan por él. Se envuelve la función que pone `eat-exec`, y solo anota la hora. También pasan las respuestas a consultas y, si el programa lo pide, los movimientos del ratón sobre la ventana: abren un segundo de modo inmediato, que no molesta. Un programa que consultara la terminal más de una vez por segundo nunca se agruparía; en la prueba manual, Claude Code no lo hizo.
 
-3. **Reconocer las consultas por su forma**, con la cola de la lectura anterior para las partidas. Son las que eat 0.9.4 contesta: DA (`c`), DSR (`n`), atributos de gráficos (`CSI ? … S`), colores (OSC 10 y 11 con `?`) y portapapeles (OSC 52 con `?`). Las que eat no contesta no se ven afectadas. Una coincidencia de más solo adelanta una actualización. Una consulta no reconocida tarda como mucho un intervalo.
+3. **Reconocer las consultas por su forma**, con la cola de la lectura anterior para las partidas. Son las que eat 0.9.4 contesta, salvo la de historial de su integración con el shell (OSC 51), que Claude Code no usa: DA (`c`), DSR (`n`), atributos de gráficos (`CSI ? … S`), colores (OSC 10 y 11 con `?`) y portapapeles (OSC 52 con `?`). Las que eat no contesta no se ven afectadas. Una coincidencia de más solo adelanta una actualización. Una consulta no reconocida tarda como mucho un intervalo.
 
 4. **Cancelar los temporizadores de eat antes de su sentinel y en `kill-buffer-hook`.** Comprobado con eat 0.9.4: al terminar un proceso sin salida pendiente, el sentinel programa otro temporizador de corrección y cancela solo ese, así que el anterior queda vivo hasta una hora. Al matar el buffer con salida pendiente queda el de la cola. Con solo el hook del buffer sigue quedando el primero. Se cancelan también los dos temporizadores propios que ajustan el tamaño tras arrancar (0,3 y 2 s), si la sesión termina antes.
 
-5. **Opción `claude-manager-idle-output-interval`**, un número de segundos o `nil`. Se consulta en cada lectura, así que vale para las sesiones abiertas. El segundo de modo inmediato es una constante.
+5. **Opción `claude-manager-idle-output-interval`**, un número de segundos o `nil`. Se consulta en cada lectura, así que vale para las sesiones abiertas. Un valor que no sea un número cuenta como `nil`: `setopt` solo avisa y, sin esa guarda, cada lectura fallaría y la pantalla quedaría congelada. El segundo de modo inmediato es una constante.
 
 ### Dependencias de eat
 
@@ -59,7 +59,7 @@ Las variables internas se leen solo si existen y contienen un temporizador, para
 
 - [El texto de Claude avanza a saltos de 0,2 s mientras el usuario solo mira] → La opción permite acortar el intervalo o quitarlo. Se juzga en la prueba manual.
 - [Si cambia el tamaño de la ventana con salida pendiente, eat redimensiona antes de procesarla] → Ya pasa con las latencias normales de eat, con menos margen. Claude Code redibuja al cambiar el tamaño. Se comprueba en la prueba manual.
-- [Si un eat futuro contesta una consulta que no reconocemos, y el proceso termina con ella pendiente, eat intenta contestar a un proceso muerto y su sentinel falla, así que la sesión no se marcaría como terminada] → Con eat 0.9.4 no ocurre, porque se reconocen todas las que contesta. Al actualizar eat hay que revisar la lista.
+- [Si un eat futuro contesta una consulta que no reconocemos, y el proceso termina con ella pendiente, eat intenta contestar a un proceso muerto y su sentinel falla, así que la sesión no se marcaría como terminada] → Con eat 0.9.4 solo puede pasar con la consulta de historial del shell (OSC 51), que Claude Code no usa. Al actualizar eat hay que revisar la lista.
 - [Las mediciones usan un programa falso, no Claude Code] → La prueba manual incluye una sesión real. El ahorro medido no se extrapola.
 - [El ruido entre rondas llega a 9 puntos] → Se compara alternando y con mínimo y máximo.
 
