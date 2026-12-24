@@ -459,5 +459,56 @@ The row goes to working and then done, and the new conversation is stored."
                   5))))
       (should (equal new (claude-manager-session-claude-session-id s))))))
 
+;;; Agents launched from the agent view (ignore-agent-view-events)
+
+(ert-deftest claude-manager-events-of-an-agent-leave-the-row-of-its-session-unchanged ()
+  "agent-view T5: an agent's events change neither state, label nor conversation.
+The later events of the session still update the row."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let* ((s (claude-manager-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (agent-id "44444444-5555-4666-8777-888888888888")
+           (socket (claude-manager-channel-ensure))
+           (session-dir (claude-manager-hook-test-job-dir
+                         "jobs/session" claude-manager-hook-test-returned-state))
+           (agent-dir (claude-manager-hook-test-job-dir
+                       "jobs/agent" claude-manager-hook-test-agent-state)))
+      (cl-labels
+          ((run (dir fixture claude-id)
+             (let ((process-environment
+                    (cons (concat "CLAUDE_JOB_DIR=" dir) process-environment)))
+               (should (= 0 (claude-manager-pipeline-test--run-script
+                             id socket fixture claude-id)))))
+           (row ()
+             (list (claude-manager-session-state s)
+                   (nth 0 (claude-manager-core-test-row id))
+                   (claude-manager-session-claude-session-id s)))
+           (leaves-row-unchanged (fixture)
+             (claude-manager-core-test-flush)
+             (let ((before (row)))
+               (run agent-dir fixture agent-id)
+               ;; The script writes detached: give a wrong event time to arrive.
+               (claude-manager-test-settle 0.5)
+               (claude-manager-core-test-flush)
+               (should (equal before (row)))))
+           (session-reaches (fixture state label)
+             (run session-dir fixture id)
+             (should (claude-manager-test-wait-until
+                      (lambda ()
+                        (claude-manager-core-test-flush 1)
+                        (equal (list state label id) (row)))
+                      5))))
+        (ert-info ("agent user-prompt-submit")
+          (leaves-row-unchanged "user-prompt-submit"))
+        (ert-info ("session user-prompt-submit")
+          (session-reaches "user-prompt-submit" 'working "TRABAJANDO"))
+        (ert-info ("agent stop")
+          (leaves-row-unchanged "stop"))
+        (ert-info ("session stop")
+          (session-reaches "stop" 'done "TERMINÓ"))))))
+
 (provide 'claude-manager-pipeline-test)
 ;;; claude-manager-pipeline-test.el ends here
