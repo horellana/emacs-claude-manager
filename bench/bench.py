@@ -10,7 +10,9 @@ mide los dos, alternando cuál va primero, cada uno en su propio Emacs (variable
 EMACS) y su propio compositor `weston' sin pantalla.  La tabla va a la salida
 estándar y el resto a la de error.  Un empeoramiento se marca en la tabla y solo
 cambia el código de salida con --fail-on-regression; un banco roto lo cambia
-siempre.
+siempre.  Sale con 1 si el banco está roto y con 4 si se agota --max-invalid y
+todas las rondas inválidas fallaron en el árbol nuevo: no se puede medir,
+posible regresión.
 """
 import argparse
 import contextlib
@@ -34,6 +36,10 @@ FAKE_PROGRAM = HERE / "fake-program"
 WIDTH, HEIGHT = 3840, 2128
 # El código de salida de --fail-on-regression; un banco roto es 1.
 REGRESSION = 3
+# El de una versión nueva que no se puede medir.
+UNMEASURABLE = 4
+# Segundos tras la última tecla en los que un eco aún llega, aunque lento.
+ECHO_WAIT = 5.0
 # El nombre de cada árbol en la tabla y en los mensajes.
 TREES = {"base": "base", "new": "nuevo"}
 
@@ -44,6 +50,10 @@ class InvalidRound(Exception):
 
 class BenchBroken(Exception):
     """El banco no puede medir."""
+
+
+class Unmeasurable(BenchBroken):
+    """Solo ha fallado el árbol nuevo: es posible que tenga una regresión."""
 
 
 class Interrupted(BaseException):
@@ -63,7 +73,8 @@ class Scenario:
 
 
 # Cada margen supera la mayor diferencia que dio en CI una ronda suelta entre dos
-# versiones iguales (2026-12-23: 0,91 puntos y 0,50 ms).  Una sesión deja de estar en reposo durante 1 s tras una tecla.
+# versiones iguales (2026-12-23: 0,91 puntos y 0,50 ms).  Una sesión deja de estar
+# en reposo durante 1 s tras una tecla.
 SCENARIOS = {
     "visible": Scenario("%", 1.0),
     "4, 1 visible": Scenario("%", 1.0, terminals=4),
@@ -113,9 +124,10 @@ def run_rounds(measure, rounds, max_invalid):
     """ROUNDS rondas válidas, como dicts con lo que MEASURE dio de cada árbol.
 
     Una medición inválida repite su ronda entera.  Más de MAX_INVALID en toda
-    la ejecución son un banco roto.
+    la ejecución son un banco roto, o `Unmeasurable' si todas fallaron en el
+    árbol nuevo.
     """
-    result, invalid = [], 0
+    result, invalid, in_base = [], 0, False
     while len(result) < rounds:
         order = ("base", "new") if len(result) % 2 == 0 else ("new", "base")
         samples = {}
@@ -124,10 +136,12 @@ def run_rounds(measure, rounds, max_invalid):
                 samples[tree] = measure(tree)
         except InvalidRound as error:
             invalid += 1
+            in_base = in_base or tree == "base"
             message = (f"rondas inválidas: {invalid} (tope: {max_invalid}); "
                        f"la última en el árbol {TREES[tree]}: {error}")
             if invalid > max_invalid:
-                raise BenchBroken(message) from error
+                kind = BenchBroken if in_base else Unmeasurable
+                raise kind(message) from error
             log(message)
             continue
         result.append(samples)
@@ -402,6 +416,18 @@ class Emacs:
         time.sleep(1)
         return counters
 
+    def echo_times(self, scenario):
+        """Teclea como pide SCENARIO; devuelve los ms de cada eco que llega."""
+        self.call("bench-echo-start", scenario.keys, scenario.gap)
+        end = time.monotonic() + scenario.keys * scenario.gap + ECHO_WAIT
+        # Con un respiro para el eco de la última tecla.
+        time.sleep(scenario.keys * scenario.gap + 0.8)
+        while True:
+            times = self.call("bench-echo-results")
+            if len(times) >= scenario.keys or time.monotonic() >= end:
+                return times
+            time.sleep(0.1)
+
     def sample(self, scenario, seconds):
         """Mide SCENARIO, durante SECONDS si es de CPU."""
         counters = self.open_terminals(scenario)
@@ -411,10 +437,7 @@ class Emacs:
 
         if scenario.keys:
             first, begin = frames(), time.monotonic()
-            self.call("bench-echo-start", scenario.keys, scenario.gap)
-            # Con un respiro para el eco de la última tecla.
-            time.sleep(scenario.keys * scenario.gap + 0.8)
-            times = self.call("bench-echo-results")
+            times = self.echo_times(scenario)
             last, elapsed = frames(), time.monotonic() - begin
             status = self.call("bench-status")
             check_echoes(scenario.keys, len(times))
@@ -465,11 +488,14 @@ def measure_tree(emacs, tree, names, seconds, directory):
 
 @contextlib.contextmanager
 def interruptible():
-    """Convierte SIGINT y SIGTERM en `Interrupted', una sola vez.
+    """Convierte SIGINT, SIGTERM y SIGHUP en `Interrupted', una sola vez.
 
-    Las señales que lleguen después se ignoran, para no cortar la limpieza.
+    SIGHUP sigue ignorada si ya lo estaba, como con `nohup'.  Las señales que
+    lleguen después se ignoran, para no cortar la limpieza.
     """
-    signals = (signal.SIGINT, signal.SIGTERM)
+    signals = [signal.SIGINT, signal.SIGTERM]
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+        signals.append(signal.SIGHUP)
 
     def interrupt(signum, _frame):
         for other in signals:
@@ -575,6 +601,9 @@ def main(argv=None, measure=None):
     except Interrupted as interruption:
         log("interrumpido")
         return 128 + interruption.args[0]
+    except Unmeasurable as error:
+        log(f"no se puede medir la versión nueva, posible regresión: {error}")
+        return UNMEASURABLE
     except BenchBroken as error:
         log(f"banco roto: {error}")
         return 1

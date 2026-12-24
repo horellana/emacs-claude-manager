@@ -123,6 +123,8 @@ def compare(state, base, new, scenario=None, group=True):
     bench.log(f"comparando {short(base)} con {short(new)}")
     try:
         code = run(command, state["clone"], time_limit(state["rounds"]), group)
+        if code == bench.UNMEASURABLE:
+            raise bench.Unmeasurable(f"el banco no puede medir {short(new)}")
         if code:
             raise bench.BenchBroken(f"el banco salió con código {code}")
         return read_rows(result)
@@ -190,22 +192,33 @@ def candidates(clone, bad, *good):
 
 
 def confirm(state, commit, summary):
-    """El veredicto sobre COMMIT, comparado con su primer padre."""
+    """El veredicto sobre COMMIT, comparado con cada uno de sus padres.
+
+    Frente a un solo padre, una unión carga con todo lo que trae la otra rama:
+    solo es culpable si llega al corte frente a todos.
+    """
     clone = state["clone"]
-    found = describe(clone, commit)
-    try:
-        parent = bench.git(clone, "rev-parse", "--verify",
-                           f"{commit}^1").decode().strip()
-        diff = loss(state, parent, commit)
-    except bench.BenchBroken as error:
-        bench.log(f"banco roto en la comprobación: {error}")
-        return (f"## Commit sospechoso\n\n{found}\n\n{summary}\n\n"
-                "No se pudo comprobar frente a su primer padre.")
     unit = bench.SCENARIOS[state["scenario"]].unit
-    title = "culpable" if diff >= state["cut"] else "sospechoso"
-    return (f"## Commit {title}\n\n{found}\n\n{summary}\n\n"
-            f"Frente a su primer padre `{short(parent)}`: "
-            f"{diff:+.1f} {unit}.")
+    parents = bench.git(clone, "rev-list", "--parents", "-n", "1",
+                        commit).decode().split()[1:]
+    confirmed, checks = bool(parents), []
+    for parent in parents:
+        try:
+            diff = loss(state, parent, commit)
+        except bench.BenchBroken as error:
+            bench.log(f"no se pudo comprobar {short(commit)}: {error}")
+            confirmed = False
+            checks.append("No se pudo comprobar frente a su padre "
+                          f"`{short(parent)}`.")
+        else:
+            confirmed = confirmed and diff >= state["cut"]
+            checks.append(f"Frente a su padre `{short(parent)}`: "
+                          f"{diff:+.1f} {unit}.")
+    title = "culpable" if confirmed else "sospechoso"
+    return "\n\n".join([
+        f"## Commit {title}", describe(clone, commit), summary,
+        "\n".join(f"- {check}" for check in checks)
+        or "No tiene padres con los que comprobarlo."])
 
 
 def bisect(state, summary):
@@ -348,7 +361,11 @@ def main(argv=None):
         return 2
     except Exception as error:
         title = "Búsqueda abortada"
-        if isinstance(error, bench.BenchBroken):
+        if isinstance(error, bench.Unmeasurable):
+            # Los demás tampoco se podrían medir: no se busca.
+            title += ": la versión nueva no se puede medir, posible regresión"
+            bench.log(str(error))
+        elif isinstance(error, bench.BenchBroken):
             title += ": banco roto"
             bench.log(f"banco roto: {error}")
         else:
