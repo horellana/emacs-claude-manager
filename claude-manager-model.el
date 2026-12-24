@@ -127,6 +127,14 @@ It is `starting', `resuming', `stopping' or `confirm'."
       (puthash id step claude-manager--operation-steps)
     (remhash id claude-manager--operation-steps)))
 
+(defun claude-manager-session-attention-state (session)
+  "Return the state of SESSION as far as the user's attention goes.
+A session waiting for the answer to a question counts as `needs-permission'."
+  (if (eq 'confirm (claude-manager-operation-step
+                    (claude-manager-session-id session)))
+      'needs-permission
+    (claude-manager-session-state session)))
+
 (defun claude-manager-operation-error (id)
   "Return the error text of the last failed operation of session ID, or nil."
   (gethash id claude-manager--operation-errors))

@@ -47,6 +47,7 @@
 (require 'claude-manager-panel)
 (require 'claude-manager-core)
 (require 'claude-manager-commands)
+(require 'claude-manager-mode-line)
 
 (provide 'claude-manager)
 ;;; claude-manager.el ends here

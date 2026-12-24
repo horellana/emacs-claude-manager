@@ -105,6 +105,12 @@ Then:
 4. Back in the panel, the rows that need you are at the top: first `PERMISSION`,
    then `DONE`.
 
+To see in the mode line how many sessions need you, even with the panel closed,
+add `(claude-manager-mode-line-mode 1)` to your configuration (see
+[Mode-line indicator](docs/usage.md#mode-line-indicator)):
+
+![Mode line with three sessions waiting and one finished](docs/screenshots/mode-line.png)
+
 `?` opens the command menu:
 
 ![Panel command menu](docs/screenshots/dispatch.png)
@@ -114,8 +120,8 @@ The screenshots use sample sessions; regenerate them with
 
 ## Documentation
 
-- [Usage](docs/usage.md): keys, states, columns, colors, names, resuming and
-  options.
+- [Usage](docs/usage.md): keys, states, columns, colors, the mode-line
+  indicator, names, resuming and options.
 - [Remote sessions](docs/remote-sessions.md): requirements of the remote host,
   connection loss and security.
 - [How it works](docs/how-it-works.md): hooks and the security of the event
