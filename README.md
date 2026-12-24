@@ -650,13 +650,21 @@ server (`server.el`), which is no longer started or needed:
   newline) and **never evaluates** what it receives. Anything that does not follow
   the format is silently discarded. The `session_id` is validated as a UUID before
   it is saved.
+- The transcript path of an event is used only if it is absolute, has a single line
+  and ends in `.jsonl`; otherwise the path is ignored and the rest of the event
+  applies. Emacs opens a local transcript only if it is a regular file (symbolic
+  links are followed), and never treats the path as a remote file name.
 - The macOS keychain password is delivered only once per nonce.
 
 Accepted risk: any process of your own user, including the agent itself (it sees
 the socket path in its `--settings`), can send fake events for a session whose
-identifier it knows. The effect is limited to the state, the order and the title
-that the panel shows; it does not execute code or change the conversation that `R`
-resumes.
+identifier it knows. They can change what the panel shows (state, order, title and
+other columns) and also the conversation that `R` resumes, by sending another valid
+UUID: the conversation of a session legitimately changes with `/clear`, `/branch`
+or `/background`, so the channel cannot tell a fake event from a real one. If that
+other conversation is running in the background and
+`claude-manager-resume-stop-running` is `t`, `R` stops it without asking. A fake
+event does not execute code.
 
 ## Upgrading from an earlier version
 

@@ -617,11 +617,18 @@ MULTIBYTE the padding is made of 3-byte characters (plus ASCII for the rest)."
   (dolist (field '(notification_type reason transcript_path tool_name agent_id))
     (dolist (fill '(?x ?ñ))
       (ert-info ((format "%s filled with %c" field fill))
-        (let* ((ok (make-string 4096 fill))
-               (long (make-string 4097 fill))
+        ;; A transcript path also has a shape, so the one at the limit has it,
+        ;; and over the limit both a well formed and a plain one are tried.
+        (let* ((pathp (eq field 'transcript_path))
+               (path (lambda (length)
+                       (concat "/" (make-string (- length 7) fill) ".jsonl")))
+               (ok (if pathp (funcall path 4096) (make-string 4096 fill)))
+               (longs (cons (make-string 4097 fill)
+                            (and pathp (list (funcall path 4097)))))
                (ev (claude-manager-events-test--decoded-event
                     (claude-manager-events-test--envelope
                      (claude-manager-events-test--event "Stop" (cons field ok))))))
+          (should (= 4096 (length ok)))
           (should ev)
           (should (equal ok (plist-get
                              ev (pcase field
@@ -630,9 +637,42 @@ MULTIBYTE the padding is made of 3-byte characters (plus ASCII for the rest)."
                                   ('transcript_path :transcript-path)
                                   ('tool_name :tool-name)
                                   ('agent_id :agent-id)))))
-          (should-not (claude-manager-events-decode
-                       (claude-manager-events-test--envelope
-                        (claude-manager-events-test--event "Stop" (cons field long))))))))))
+          (dolist (long longs)
+            (should (= 4097 (length long)))
+            (should-not (claude-manager-events-decode
+                         (claude-manager-events-test--envelope
+                          (claude-manager-events-test--event "Stop" (cons field long)))))))))))
+
+(defun claude-manager-events-test--stop-with-path (path)
+  "The decoded event of a `Stop' line whose transcript path is PATH."
+  (claude-manager-events-test--decoded-event
+   (claude-manager-events-test--envelope
+    (claude-manager-events-test--event
+     "Stop" '(reason . "r") (cons 'transcript_path path)))))
+
+(ert-deftest claude-manager-events-decode-ignores-an-unusable-transcript-path-and-keeps-the-event ()
+  "Only an absolute, single-line `.jsonl' path is kept."
+  (let ((case-fold-search t))           ; the rule sets its own case sensitivity
+    (dolist (path '("" "notes.jsonl" "./t.jsonl" "~/t.jsonl" "/etc/passwd"
+                    "/tmp/t.json" "/tmp/tjsonl" "/tmp/t.jsonl.gz" "/tmp/t.JSONL"
+                    "/tmp/t.jsonl\n" "/tmp/a\nb.jsonl" "\n/tmp/t.jsonl"
+                    "x\n/tmp/t.jsonl"))
+      (ert-info ((format "%S" path))
+        (let ((ev (claude-manager-events-test--stop-with-path path)))
+          (should ev)
+          (should (equal "Stop" (plist-get ev :name)))
+          (should (equal claude-manager-events-test--old-id
+                         (plist-get ev :session-id)))
+          (should (equal "r" (plist-get ev :reason)))
+          (should-not (plist-get ev :transcript-path)))))))
+
+(ert-deftest claude-manager-events-decode-keeps-an-unusual-but-valid-transcript-path-unchanged ()
+  (dolist (path '("/home/u/my projects/a b.jsonl"
+                  "/tmp/it's \"quoted\" $(true).jsonl"
+                  "/ssh:h:/x.jsonl"))
+    (ert-info ((format "%S" path))
+      (should (equal path (plist-get (claude-manager-events-test--stop-with-path path)
+                                     :transcript-path))))))
 
 (ert-deftest claude-manager-events-decode-drops-an-event-whose-optional-field-is-not-text ()
   (dolist (field '(notification_type reason transcript_path tool_name agent_id))

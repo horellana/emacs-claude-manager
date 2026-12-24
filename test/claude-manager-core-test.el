@@ -402,6 +402,79 @@
       (should (equal "proj" (claude-manager-naming-effective-name s)))
       (should-not (claude-manager-session-title s)))))
 
+;; Transcript path of an event
+
+(defun claude-manager-core-test--deliver (session name &optional path)
+  "Deliver event NAME for SESSION as a channel line, with transcript PATH."
+  (let ((id (claude-manager-session-id session)))
+    (claude-manager-test-deliver
+     (claude-manager-test-event-line
+      id `((hook_event_name . ,name) (session_id . ,id)
+           ,@(and path `((transcript_path . ,path))))))))
+
+(defun claude-manager-core-test--working-session ()
+  "Create a working session with a known title and context 40."
+  (let ((s (claude-manager-core-test-create "proj")))
+    (claude-manager-core-test--deliver s "UserPromptSubmit")
+    (claude-manager-core-test-flush 4)
+    (setf (claude-manager-session-title s) "Known title"
+          (claude-manager-session-context s) 40)
+    (should (eq 'working (claude-manager-session-state s)))
+    s))
+
+(ert-deftest claude-manager-stop-with-an-unusable-transcript-path-reads-nothing ()
+  "A relative path, even to a titled file, or a file of another kind."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((claude-manager-events-visible-function (lambda (_s) nil))
+           (s (claude-manager-core-test--working-session))
+           (calls 0)
+           (orig (symbol-function 'claude-manager-naming-read-transcript)))
+      (claude-manager-test-write-transcript
+       (expand-file-name "notes.jsonl" default-directory)
+       (claude-manager-test-title-line "Relative title"))
+      (cl-letf (((symbol-function 'claude-manager-naming-read-transcript)
+                 (lambda (&rest args) (cl-incf calls) (apply orig args))))
+        (dolist (path '("notes.jsonl" "/etc/passwd"))
+          (ert-info (path)
+            (claude-manager-core-test--deliver s "UserPromptSubmit")
+            (setq calls 0)
+            (claude-manager-core-test--deliver s "Stop" path)
+            (claude-manager-core-test-flush 4)
+            (should (eq 'done (claude-manager-session-state s)))
+            (should (= 0 calls))
+            (should (equal "Known title" (claude-manager-session-title s)))
+            (should (= 40 (claude-manager-session-context s)))))
+        ;; The counter does count: a usable path is read once.
+        (claude-manager-core-test--deliver s "UserPromptSubmit")
+        (setq calls 0)
+        (claude-manager-core-test--deliver
+         s "Stop" claude-manager-core-test-usage-transcript)
+        (claude-manager-core-test-flush 4)
+        (should (= 1 calls))
+        (should (equal "Titulo con uso" (claude-manager-session-title s)))))))
+
+(ert-deftest claude-manager-stop-with-a-remote-looking-transcript-path-calls-no-handler ()
+  "The session is done and keeps its title and context."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (claude-manager-startup)
+    (let* ((claude-manager-events-visible-function (lambda (_s) nil))
+           (s (claude-manager-core-test--working-session))
+           (operations nil)
+           (handler (lambda (operation &rest _)
+                      (push operation operations)
+                      (error "File name handler called for %s" operation))))
+      (let ((file-name-handler-alist
+             (cons (cons "\\`/ssh:" handler) file-name-handler-alist)))
+        (claude-manager-core-test--deliver s "Stop" "/ssh:host:/tmp/t.jsonl")
+        (claude-manager-core-test-flush 4))
+      (should (eq 'done (claude-manager-session-state s)))
+      (should-not operations)
+      (should (equal "Known title" (claude-manager-session-title s)))
+      (should (= 40 (claude-manager-session-context s))))))
+
 ;; Context usage
 
 

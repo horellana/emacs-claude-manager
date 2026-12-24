@@ -171,10 +171,13 @@ an outcome, or after `claude-manager-channel--probe-lifetime' seconds."
              (when (process-live-p proc) (delete-process proc))
              t)))
       (condition-case nil
-          (let ((probe (make-network-process
-                        :name "cm-channel-probe" :family 'local :service file
-                        :nowait t :noquery t
-                        :sentinel (lambda (proc _event) (settle proc)))))
+          ;; The error text of a local socket is stored by the connect itself,
+          ;; translated; the C locale keeps the one `settle' compares with.
+          (let ((probe (let ((system-messages-locale "C"))
+                         (make-network-process
+                          :name "cm-channel-probe" :family 'local :service file
+                          :nowait t :noquery t
+                          :sentinel (lambda (proc _event) (settle proc))))))
             (unless (settle probe)
               (setq timer (claude-manager-run-at
                            claude-manager-channel--probe-lifetime

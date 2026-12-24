@@ -3,3 +3,4 @@
 # Any other skipped test fails the job.
 claude-manager-real-host-preflight-and-remote-events-reach-the-local-server
 claude-manager-host-eat-nw-height-changes-are-followed-with-the-old-package-loaded-and-in-use
+claude-manager-channel-ensure-removes-abandoned-sockets-with-spanish-system-messages
