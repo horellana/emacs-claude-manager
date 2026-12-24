@@ -52,6 +52,8 @@ line=$("$jq" -c --arg id "$id" \
 
 # The write runs fully detached (stdio on /dev/null, in the background) so this
 # script returns at once even while Emacs is busy; `timeout' only reaps an nc
-# that hangs.
-{ trap "" HUP; printf '%s\n' "$line" | "$timeout" 60 "$nc" -U "$socket"; } >/dev/null 2>&1 &
+# that hangs.  HUP is ignored before the fork, so that a terminal that closes as
+# this script exits cannot kill the write before it starts.
+trap "" HUP
+{ printf '%s\n' "$line" | "$timeout" 60 "$nc" -U "$socket"; } >/dev/null 2>&1 &
 exit 0
