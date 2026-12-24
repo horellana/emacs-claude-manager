@@ -162,22 +162,23 @@ guix shell --pure -m bench/manifest.scm -- make bench-test-integration # with we
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request to `dev` and
 `main`, and by hand with `workflow_dispatch`. There is one job per supported Emacs
-version; today only `test (31.1)`, the minimum in `Package-Requires`, with recent `eat`
-and `transient` from ELPA.
+version: `test (31.1)`, the one of `manifest.scm`, and `test (30.1)`, the minimum in
+`Package-Requires`. Both use recent `eat` and `transient` from ELPA.
 
 Emacs is installed with `purcell/setup-emacs`, the tools (`jq`, `netcat-openbsd`,
 `openssh-client`, `bsdutils`, `perl`) with `apt`, and `eat` from NonGNU ELPA. CI does not
 use Guix, so its dependencies may diverge from `manifest.scm`.
 
-Each job checks that it is not running as root and runs `make compile`, `make lint` and
-`make -j4 test`. Then `.github/scripts/check-skips` reads `test/.logs/all.log` and fails
+Each job checks that it is not running as root and runs `make compile` and
+`make -j4 test`; `make lint` runs only on 31.1, because the `checkdoc` of Emacs 30 also
+complains about the verb of some docstrings. Then `.github/scripts/check-skips` reads `test/.logs/all.log` and fails
 if any skipped test is not listed in `.github/ci-allowed-skips`, or if the same test name
 appears twice. Today that file allows only the test against a real SSH host and T28
 (coexistence with `claude-code.el`), which cannot run in CI.
 
 A prior job, `changes`, looks at which files the PR changes with
-`.github/scripts/ci-changes`. If the PR only touches `openspec/`, `test (31.1)` skips all
-its steps and ends green, without running the suite: the job still exists so that the
+`.github/scripts/ci-changes`. If the PR only touches `openspec/`, the `test` jobs skip all
+their steps and end green, without running the suite: they still exist so that the
 required check reports. When the PR touches `openspec/`, the `openspec` job installs the
 CLI (`@fission-ai/openspec`, version pinned in the workflow) and runs
 `openspec validate --all --strict`. Any other file, including `README.md` or the workflow
@@ -193,8 +194,8 @@ guix shell --pure -m manifest.scm -- make -j4 test \
   && .github/scripts/check-skips test/.logs/all.log .github/ci-allowed-skips
 ```
 
-The name `test (31.1)` is used by branch protection: renaming the job or changing the
-matrix breaks it.
+The name `test (31.1)` is used by branch protection: renaming the job or removing
+31.1 from the matrix breaks it.
 
 ### Weekly performance
 

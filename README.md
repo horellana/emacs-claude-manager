@@ -33,7 +33,7 @@ There are other ways to run agents from Emacs. This is what their READMEs said o
   Claude CLI in a terminal buffer (`eat`, `vterm` or `ghostel`), with several
   instances that you switch with a selection command, and notifies you when
   Claude finishes. It needs Emacs 30.0 or later. **It is the better choice** if
-  you want to pick the terminal, want that notification, or are on Emacs 30.
+  you want to pick the terminal or want that notification.
 - [claude-code-ide.el](https://github.com/manzaltu/claude-code-ide.el) runs the
   CLI in a terminal buffer (`vterm`, `eat` or `ghostel`), lists instances across
   projects and adds IDE integration through MCP: ediff diffs, selection tracking
@@ -42,7 +42,7 @@ There are other ways to run agents from Emacs. This is what their READMEs said o
 
 ## Requirements
 
-- Emacs 31.1 or later.
+- Emacs 30.1 or later.
 - `eat` (the terminal `claude` runs in) and `transient` (the `?` menu). No other
   Emacs package is needed.
 - `jq`, `timeout` and `nc` with Unix socket support (`-U`, for example
