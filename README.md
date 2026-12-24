@@ -845,8 +845,8 @@ minutos en total (es una estimación). El resultado puede ser:
 - **Candidatos**: algunos commits no se pueden medir y queda una lista.
 - **No concluyente**: ningún commit llega a perder la mitad; puede ser ruido.
 
-También puede responder que no hay regresión, que las fuentes no cambian o que
-el banco está roto.
+También puede responder que no hay regresión, que las fuentes no cambian, que el
+banco está roto o que la versión nueva no se puede medir (posible regresión).
 
 #### Tests del banco
 
