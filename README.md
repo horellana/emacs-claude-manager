@@ -97,6 +97,9 @@ Then:
 ## First steps
 
 1. `M-x claude-manager` opens the panel (`*claude-manager*`).
+
+   ![Empty panel naming the keys to start](docs/screenshots/empty-panel.png)
+
 2. Press `c` and choose a directory to create a session. A directory such as
    `/ssh:host:/path` starts it on that host (see
    [Remote sessions](docs/remote-sessions.md)).

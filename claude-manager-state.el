@@ -12,7 +12,8 @@
 ;;
 ;; An event is a plist whose `:name' is a hook event name (a string, with
 ;; optional `:notification-type' and `:reason') or one of the pseudo-events
-;; `visit', `resume' and `process-exit'.
+;; `visit', `resume', `work-resumed' (the terminal title says Claude went back
+;; to work) and `process-exit'.
 
 ;;; Code:
 
@@ -33,6 +34,7 @@ which makes Stop events go straight to `idle' instead of `done'."
         state))
      ((member name '("Stop" "StopFailure")) (if visible 'idle 'done))
      ((equal name "Interrupt") 'idle)
+     ((eq name 'work-resumed) (if (eq state 'needs-permission) 'working state))
      ((eq name 'process-exit) 'dead)
      ((eq name 'visit) (if (eq state 'done) 'idle state))
      (t state))))

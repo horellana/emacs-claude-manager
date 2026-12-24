@@ -9,6 +9,13 @@ validates the line, queues it, and the work is deferred with timers, so receivin
 events does not block Emacs. The state is deduced from those events and from the
 death of the process, not from interpreting the text of the terminal.
 
+The one exception is the status mark of the terminal title. No hook runs when a
+permission dialog is approved (the next one comes after the tool), so a change
+from `✳` to a working mark (`◐`, `◑`, `◒`, `◓`) moves a session in `PERMISSION`
+to `WORKING`. Any other mark, or a title without one, changes nothing. Emacs also
+remembers who is asking, the main conversation or a subagent, so that the events
+of the others do not clear the warning.
+
 The absolute paths of `jq`, `timeout` and `nc` that Emacs found are passed to the
 script, which uses exactly those binaries even if Claude's `PATH` is different. If
 one of those paths disappears later (for example, with `guix gc` of a path that is
@@ -39,6 +46,8 @@ server (`server.el`), which is no longer started or needed:
   and ends in `.jsonl`; otherwise the path is ignored and the rest of the event
   applies. Emacs opens a local transcript only if it is a regular file (symbolic
   links are followed), and never treats the path as a remote file name.
+- The context window size of an event is used only if it is an integer between 1
+  and 100,000,000; otherwise it is ignored and the rest of the event applies.
 - The macOS keychain password is delivered only once per nonce.
 
 Accepted risk: any process of your own user, including the agent itself (it sees

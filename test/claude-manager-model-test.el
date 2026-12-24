@@ -129,18 +129,23 @@
   (let ((s (make-claude-manager-session :id "e1")))
     (should-not (claude-manager-session-tool s))
     (should-not (claude-manager-session-subagents s))
-    (should-not (claude-manager-session-context s)))
+    (should-not (claude-manager-session-context s))
+    (should-not (claude-manager-session-context-window s)))
   (let ((s (make-claude-manager-session :id "e2" :tool "Bash"
-                                        :subagents '("a1") :context 40)))
+                                        :subagents '("a1") :context 40
+                                        :context-window 200000)))
     (should (equal "Bash" (claude-manager-session-tool s)))
     (should (equal '("a1") (claude-manager-session-subagents s)))
     (should (= 40 (claude-manager-session-context s)))
+    (should (= 200000 (claude-manager-session-context-window s)))
     (setf (claude-manager-session-tool s) "Grep"
           (claude-manager-session-subagents s) nil
-          (claude-manager-session-context s) 0)
+          (claude-manager-session-context s) 0
+          (claude-manager-session-context-window s) 1000000)
     (should (equal "Grep" (claude-manager-session-tool s)))
     (should-not (claude-manager-session-subagents s))
-    (should (= 0 (claude-manager-session-context s)))))
+    (should (= 0 (claude-manager-session-context s)))
+    (should (= 1000000 (claude-manager-session-context-window s)))))
 
 ;;; Attention state: the rule the panel and the mode line indicator share
 

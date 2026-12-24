@@ -27,6 +27,12 @@ The panel sorts rows from most to least urgent:
 | `IDLE`       | Live session with nothing pending (for example, you already saw that it finished). |
 | `DEAD`       | The `claude` process no longer exists. It can be resumed.                |
 
+A session stays in `PERMISSION` while the conversation or any of its subagents is
+waiting, even if the others keep working or the turn ends. It goes back to
+`WORKING` as soon as Claude Code resumes work, which it announces in the terminal
+title (`✳` changes to `◐`). Without that change (for example, if the title is
+disabled), it goes back when the tool ends.
+
 In a remote session, `DEAD (connection)` means that it died because the SSH
 connection was lost and not because Claude exited (see
 [Remote sessions](remote-sessions.md)).
@@ -92,7 +98,7 @@ Besides state, name, tags and time, the panel shows:
 
 | Column  | What it shows                                                               |
 |---------|-----------------------------------------------------------------------------|
-| `Tool`  | The last tool Claude started using in the turn (or the one it is asking permission for). Only in `WORKING` and `PERMISSION`; empty in the other states and between turns. |
+| `Tool`  | The last tool Claude or a subagent started using in the turn, or asked permission for. Only in `WORKING` and `PERMISSION`; empty in the other states and between turns. |
 | `Sub`   | Number of active subagents. Empty when it is zero.                          |
 | `Ctx`   | Percentage of the context window in use (`NN%`), or `—` if unknown.         |
 | `WT`    | Git worktrees of the repo under `<repo>/.claude/worktrees/`: `<n> <size>`. Empty if there are none. See below. |
@@ -106,8 +112,9 @@ The colors of the columns are explained in [Colors](#colors).
 `Ctx` is best effort: it is read from the Claude Code transcript at the end of a
 turn (`Stop`), from the last token usage of the main thread (input, cache created
 and cache read; the synthetic entries Claude writes after an API error are
-skipped). If it cannot be read, it keeps the last known value. It is not saved in
-the registry, so after restarting Emacs it shows `—` until the next end of turn.
+skipped), as a share of the model's context window. If it cannot be read, it
+keeps the last known value. It is not saved in the registry, so after restarting
+Emacs it shows `—` until the next end of turn.
 `Tool` and `Sub` are not saved either.
 
 `WT` counts the git worktrees registered under `<repo>/.claude/worktrees/` (where
@@ -136,23 +143,27 @@ where the repo is; they are optional: without them, `WT` shows `?`. It is not
 saved in the registry, so after restarting Emacs it is empty until the next
 computation.
 
-The size of the window does not appear in the transcript and changes with the
-model, so it is configured:
+The size of the window does not appear in the transcript. It comes from Claude
+Code (2.1.345 or later), which reports it in its hook events, and that value
+always wins. Only when it is not reported do these options apply:
 
 - `claude-manager-context-windows`: list of `(REGEXP . TOKENS)` pairs. Each
   expression is compared with the requested model (`requestedModel`) and, if there
-  is none, with the model; the first match wins. Defaults to
-  `(("\\[1m\\]" . 1000000))`.
+  is none, with the model; the first match wins. By default, models with `[1m]`
+  get `1000000`, and the older ones get `200000`: Claude 3, Haiku 4.5, and Opus
+  and Sonnet 4, 4.1 and 4.5.
 - `claude-manager-context-window-default`: the window if no expression matches.
-  Defaults to `200000`.
+  Defaults to `1000000`.
 
 ```elisp
-(setopt claude-manager-context-windows
-        '(("\\[1m\\]" . 1000000)))
-(setopt claude-manager-context-window-default 200000)
+;; For a Claude Code that does not report the window.
+(with-eval-after-load 'claude-manager
+  (add-to-list 'claude-manager-context-windows '("my-model" . 200000)))
+(setopt claude-manager-context-window-default 1000000)
 ```
 
-If the configured window is not the real one, the percentage is misleading.
+In that case, if the configured window is not the real one, the percentage is
+misleading.
 
 ## Colors
 

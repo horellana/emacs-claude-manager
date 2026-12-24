@@ -59,7 +59,7 @@ The panel SHALL list exactly the sessions launched from Emacs with this system, 
 - **THEN** the panel shows three rows in a single list, without sections per project
 
 ### Requirement: Observable state of each session
-The system SHALL keep for each session one of these states: PERMISSION, DONE, WORKING, IDLE or DEAD, derived from the Claude Code events and from the process, and reflect it in the panel within at most 1 second of the event.
+The system SHALL keep for each session one of these states: PERMISSION, DONE, WORKING, IDLE or DEAD, derived from the Claude Code events and from the process, and reflect it in the panel within at most 1 second of the event. A session MUST stay in PERMISSION while any permission dialog of its main conversation or of its subagents is waiting, as far as Claude Code lets it be known.
 
 #### Scenario: The user sends a prompt
 - **WHEN** the user sends a prompt to a session
@@ -73,7 +73,7 @@ The system SHALL keep for each session one of these states: PERMISSION, DONE, WO
 #### Scenario: The user grants the permission
 - **GIVEN** a session in PERMISSION
 - **WHEN** the user answers and Claude Code continues working
-- **THEN** the session goes back to WORKING
+- **THEN** the session goes back to WORKING within at most 1 second, without waiting for the tool to finish
 
 #### Scenario: The user rejects the permission
 - **GIVEN** a session in PERMISSION
@@ -122,6 +122,36 @@ The system SHALL keep for each session one of these states: PERMISSION, DONE, WO
 #### Scenario: The process ends
 - **WHEN** the Claude Code process of a session ends for any reason
 - **THEN** the session moves to DEAD
+
+#### Scenario: Keys that do not answer the dialog
+- **GIVEN** a session in PERMISSION
+- **WHEN** the user moves through the options or types text without answering
+- **THEN** the session stays in PERMISSION
+
+#### Scenario: A subagent works while the main conversation waits
+- **GIVEN** a session in PERMISSION because of the main conversation
+- **WHEN** a subagent starts or finishes using tools
+- **THEN** the session stays in PERMISSION
+
+#### Scenario: The turn ends while a subagent waits
+- **GIVEN** a session in PERMISSION because of a background subagent
+- **WHEN** the turn of the main conversation ends
+- **THEN** the session stays in PERMISSION
+
+#### Scenario: Two permissions waiting
+- **GIVEN** two subagents waiting for a permission each
+- **WHEN** the user grants the first one and that subagent finishes its tool
+- **THEN** the session stays in PERMISSION until the second one is answered
+
+#### Scenario: The waiting subagent ends
+- **GIVEN** a session in PERMISSION only because of a subagent, whose main turn already ended
+- **WHEN** the subagent ends without the permission having been granted
+- **THEN** the session moves to DONE
+
+#### Scenario: Claude Code does not set the terminal title
+- **GIVEN** a session in PERMISSION whose terminal title never changes
+- **WHEN** the user grants the permission
+- **THEN** the session goes back to WORKING when the tool finishes
 
 ### Requirement: Order by attention
 The panel SHALL sort sessions by state in this order: PERMISSION, DONE, WORKING, IDLE, DEAD; and, within the same state, by the oldest state change first. A session whose operation is waiting for a confirmation from the user SHALL be sorted together with those in PERMISSION.
@@ -209,10 +239,10 @@ The row SHALL show how many subagents of the session have started and not ended 
 - **THEN** the session moves to DEAD and the subagents column becomes empty
 
 ### Requirement: Context used
-When Claude Code finishes a turn, the row SHALL show what percentage of the model's context window that turn took, rounded to an integer. The value is obtained as best effort: if it cannot be obtained, the row MUST show the last known value or, if there is none, `—`. The panel MUST keep working in every case.
+When Claude Code finishes a turn, the row SHALL show what percentage of the model's context window that turn took, rounded to an integer. The window SHALL be the one Claude Code last reported for the main conversation of the session; if it reported none, the one configured for the model. The value is obtained as best effort: if it cannot be obtained, the row MUST show the last known value or, if there is none, `—`. The panel MUST keep working in every case.
 
 #### Scenario: Claude finishes a turn
-- **GIVEN** a session whose model has a window of 200,000 tokens
+- **GIVEN** a session whose model has a window of 200,000 tokens, according to Claude Code
 - **WHEN** Claude Code finishes a turn that took 50,000 tokens of context
 - **THEN** the row shows `25%`
 
@@ -243,6 +273,26 @@ When Claude Code finishes a turn, the row SHALL show what percentage of the mode
 #### Scenario: After restarting Emacs
 - **WHEN** the user restarts Emacs and opens the panel
 - **THEN** the context column of each session shows `—`
+
+#### Scenario: Model with a window of one million
+- **GIVEN** a session on a model without `[1m]` in its name, for which Claude Code reports a window of 1,000,000 tokens
+- **WHEN** Claude Code finishes a turn that took 50,000 tokens of context
+- **THEN** the row shows `5%`
+
+#### Scenario: The reported window contradicts the configured one
+- **GIVEN** a model configured with a window of 200,000 tokens, for which Claude Code reports 1,000,000
+- **WHEN** Claude Code finishes a turn that took 50,000 tokens of context
+- **THEN** the row shows `5%`
+
+#### Scenario: Claude Code does not report the window
+- **GIVEN** a Claude Code version that does not report the window, and the default configuration
+- **WHEN** a turn that took 50,000 tokens finishes
+- **THEN** the row shows `5%` on a current model and `25%` on a model with a window of 200,000 tokens, such as Haiku 4.5
+
+#### Scenario: Subagent on another model
+- **GIVEN** a session with a window of 1,000,000 tokens and a subagent on a model of 200,000
+- **WHEN** the subagent uses tools or ends, and then Claude Code finishes a turn that took 50,000 tokens
+- **THEN** the row shows `5%`
 
 ### Requirement: Session host
 The row SHALL show `local` for sessions launched on the machine running Emacs and the SSH host name for remote sessions, also when the session is DEAD.
@@ -955,3 +1005,48 @@ Disabling the indicator SHALL remove it from the mode line at once and leave unt
 - **GIVEN** a mode line where another package shows information
 - **WHEN** the user enables the indicator twice and disables it once
 - **THEN** the indicator is gone and the information of the other package is still there
+
+### Requirement: Hint in an empty panel
+With no sessions, the panel SHALL say so and name the keys that create a session and that open the command menu, as they are bound at that moment. The hint MUST NOT behave as a row, and MUST disappear as soon as there is a session.
+
+#### Scenario: First time
+- **GIVEN** a user without any session
+- **WHEN** they open the panel
+- **THEN** it says that there are no sessions and which keys create one and show the commands
+
+#### Scenario: Keys changed by the user
+- **GIVEN** a user who bound the command that creates a session to another key
+- **WHEN** they open the empty panel
+- **THEN** the hint names that key
+
+#### Scenario: First session
+- **GIVEN** the panel showing the hint
+- **WHEN** a session is created
+- **THEN** the hint is replaced by the row of the session
+
+#### Scenario: Last session forgotten
+- **GIVEN** a panel with one session
+- **WHEN** the user forgets it
+- **THEN** the hint is shown
+
+#### Scenario: Row command on the hint
+- **GIVEN** the panel showing the hint
+- **WHEN** the user presses a key that acts on a row
+- **THEN** it answers the same as on a place without a session, and nothing changes
+
+### Requirement: Functions set by the user are kept
+The system SHALL use the function the user chose for the text of the name column and for making the terminal backend, whether it was set before or after loading the package, and MUST NOT replace it when it is loaded or started.
+
+#### Scenario: Name function set before opening the panel
+- **GIVEN** a user who set their own function for the name column in their configuration
+- **WHEN** they open the panel for the first time
+- **THEN** the name column shows what that function returns
+
+#### Scenario: Backend function set before loading the terminal
+- **GIVEN** a user who set their own backend function before the default terminal was loaded
+- **WHEN** the default terminal is loaded
+- **THEN** new sessions are still made by the user's function
+
+#### Scenario: Nothing set
+- **WHEN** a user without any of these settings opens the panel and creates a session
+- **THEN** the name column shows the manual name, the title or the directory name, and the session runs in the default terminal
