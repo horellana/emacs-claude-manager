@@ -358,21 +358,23 @@
     (should (eq 'event (plist-get msg :op)))
     (should (equal claude-manager-events-test--eid (plist-get msg :emacs-id)))
     (should (= 6 (length msg)))
-    (should (= 14 (length ev)))
+    (should (= 16 (length ev)))
     (should (equal "PreToolUse" (plist-get ev :name)))
     (should (equal claude-manager-events-test--old-id (plist-get ev :session-id)))
     (should (equal "idle_prompt" (plist-get ev :notification-type)))
     (should (equal "r" (plist-get ev :reason)))
     (should (equal "/tmp/t.jsonl" (plist-get ev :transcript-path)))
     (should (equal "Bash" (plist-get ev :tool-name)))
-    (should (equal "a1" (plist-get ev :agent-id)))))
+    (should (equal "a1" (plist-get ev :agent-id)))
+    (should-not (plist-get ev :context-window-size))))
 
 (ert-deftest claude-manager-events-decode-leaves-absent-optional-fields-nil ()
   (let ((ev (claude-manager-events-test--decoded-event
              (claude-manager-events-test--envelope
               (claude-manager-events-test--event "Stop")))))
     (should (equal "Stop" (plist-get ev :name)))
-    (dolist (key '(:notification-type :reason :transcript-path :tool-name :agent-id))
+    (dolist (key '(:notification-type :reason :transcript-path :tool-name :agent-id
+                   :context-window-size))
       (should-not (plist-get ev key)))))
 
 (ert-deftest claude-manager-events-decode-accepts-the-line-with-or-without-its-newline ()
@@ -784,6 +786,140 @@ MULTIBYTE the padding is made of 3-byte characters (plus ASCII for the rest)."
                '(reason . "añejo 日本語 😀 ß"))))))
     (should (equal "/tmp/ñandú/日本.jsonl" (plist-get ev :transcript-path)))
     (should (equal "añejo 日本語 😀 ß" (plist-get ev :reason)))))
+
+;;; Context window size (C6-C13)
+
+(defconst claude-manager-events-test--invalid-sizes
+  '("0" "-1" "100000001" "1000000000000000000000000000000" "1.5" "1000000.0"
+    "\"1000000\"" "true" "false" "null" "[]" "{}")
+  "JSON texts that are not an acceptable window size.")
+
+(defun claude-manager-events-test--sized-event (name size)
+  "JSON text of event NAME whose `context_window_size' is the JSON text SIZE."
+  (format "{\"hook_event_name\":\"%s\",\"session_id\":\"%s\",\"context_window_size\":%s}"
+          name claude-manager-events-test--old-id size))
+
+(defun claude-manager-events-test--send-sized (session name size &rest more)
+  "Deliver event NAME for SESSION with window SIZE (a number or nil).
+MORE are extra alist entries of the payload; `session_id' among them replaces
+the conversation id of SESSION."
+  (claude-manager-test-deliver
+   (claude-manager-test-event-line
+    (claude-manager-session-id session)
+    (append `((hook_event_name . ,name))
+            more
+            (unless (assq 'session_id more)
+              `((session_id . ,(claude-manager-session-claude-session-id session))))
+            (and size `((context_window . ((context_window_size . ,size)))))))))
+
+(ert-deftest claude-manager-events-decode-keeps-a-plausible-window-size ()
+  "C6: a positive integer of a plausible size is kept."
+  (dolist (size '(1 200000 1000000 100000000))
+    (ert-info ((number-to-string size))
+      (let ((ev (claude-manager-events-test--decoded-event
+                 (claude-manager-events-test--raw-envelope
+                  (claude-manager-events-test--sized-event
+                   "Stop" (number-to-string size))))))
+        (should (eql size (plist-get ev :context-window-size)))))))
+
+(ert-deftest claude-manager-events-decode-ignores-an-invalid-window-size-and-keeps-the-event ()
+  "C7: any other value counts as absent and the event still applies."
+  (dolist (size claude-manager-events-test--invalid-sizes)
+    (ert-info (size)
+      (let ((ev (claude-manager-events-test--decoded-event
+                 (claude-manager-events-test--raw-envelope
+                  (claude-manager-events-test--sized-event "Stop" size)))))
+        (should ev)
+        (should (equal "Stop" (plist-get ev :name)))
+        (should-not (plist-get ev :context-window-size))))))
+
+(ert-deftest claude-manager-events-a-main-conversation-event-gives-the-session-its-window-size ()
+  "C8: tool, permission and stop events set the size and move the state as usual."
+  (claude-manager-events-test--with-env
+    (dolist (case '(("PreToolUse" idle working)
+                    ("PostToolUse" idle working)
+                    ("PostToolUseFailure" idle working)
+                    ("PermissionRequest" working needs-permission)
+                    ("Stop" working done)))
+      (ert-info ((car case))
+        (let ((s (claude-manager-events-test--session (nth 1 case))))
+          (claude-manager-events-test--send-sized s (car case) 1000000)
+          (should (eql 1000000 (claude-manager-session-context-window s)))
+          (should (eq (nth 2 case) (claude-manager-session-state s))))))))
+
+(ert-deftest claude-manager-events-an-invalid-window-size-keeps-the-one-the-session-had ()
+  "C9: the session moves to DONE and keeps its size."
+  (claude-manager-events-test--with-env
+    (dolist (size claude-manager-events-test--invalid-sizes)
+      (ert-info (size)
+        (let ((s (claude-manager-events-test--session 'working)))
+          (claude-manager-events-test--send-sized s "PreToolUse" 200000)
+          (claude-manager-test-deliver
+           (format "{\"v\":1,\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":%s}\n"
+                   (claude-manager-session-id s)
+                   (claude-manager-events-test--sized-event "Stop" size)))
+          (should (eq 'done (claude-manager-session-state s)))
+          (should (eql 200000 (claude-manager-session-context-window s))))))))
+
+(ert-deftest claude-manager-events-the-last-reported-window-size-stays-until-a-new-one ()
+  "C10: a new size replaces the old one; events without a size keep it."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send-sized s "PreToolUse" 200000)
+      (should (eql 200000 (claude-manager-session-context-window s)))
+      (claude-manager-events-test--send-sized s "PreToolUse" 1000000)
+      (should (eql 1000000 (claude-manager-session-context-window s)))
+      (claude-manager-events-test--send-sized s "UserPromptSubmit" nil)
+      (should (eql 1000000 (claude-manager-session-context-window s)))
+      (claude-manager-events-test--send-sized s "StopFailure" nil)
+      (should (eql 1000000 (claude-manager-session-context-window s))))))
+
+(ert-deftest claude-manager-events-a-subagent-does-not-change-the-window-size ()
+  "C11: events with an agent id, and SubagentStop, leave the size alone."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send-sized s "PreToolUse" 1000000)
+      (dolist (name '("PreToolUse" "PostToolUse" "PostToolUseFailure"
+                      "PermissionRequest" "SubagentStop"))
+        (ert-info (name)
+          (claude-manager-events-test--send-sized s name 200000
+                                                  '(agent_id . "a1"))
+          (should (eql 1000000 (claude-manager-session-context-window s)))))
+      (ert-info ("SubagentStop without an agent id")
+        (claude-manager-events-test--send-sized s "SubagentStop" 200000)
+        (should (eql 1000000 (claude-manager-session-context-window s)))))))
+
+(ert-deftest claude-manager-events-a-new-conversation-keeps-the-window-size-until-it-reports-one ()
+  "C12: a new conversation id does not clear the size."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send-sized s "PreToolUse" 1000000)
+      (claude-manager-events-test--send-sized
+       s "UserPromptSubmit" nil
+       (cons 'session_id claude-manager-events-test--new-id))
+      (should (equal claude-manager-events-test--new-id
+                     (claude-manager-session-claude-session-id s)))
+      (should (eql 1000000 (claude-manager-session-context-window s)))
+      (claude-manager-events-test--send-sized
+       s "PreToolUse" 200000
+       (cons 'session_id claude-manager-events-test--after-clear-id))
+      (should (eql 200000 (claude-manager-session-context-window s))))))
+
+(ert-deftest claude-manager-events-a-new-window-size-alone-notifies-and-redraws-nothing ()
+  "C13: an event that only brings another size changes nothing visible."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working))
+          (calls 0))
+      (setf (claude-manager-session-tool s) "Bash")
+      (add-hook 'claude-manager-session-event-functions
+                (lambda (&rest _) (cl-incf calls)))
+      (claude-manager-test-set-clock 200.0)
+      (claude-manager-events-test--send-sized s "PreToolUse" 1000000
+                                              '(tool_name . "Bash"))
+      (should (eql 1000000 (claude-manager-session-context-window s)))
+      (should-not (claude-manager-events-test--new-timers))
+      (should (= 0 calls))
+      (should (= 1.0 (claude-manager-session-changed-at s))))))
 
 ;;; Subscribers (T29)
 

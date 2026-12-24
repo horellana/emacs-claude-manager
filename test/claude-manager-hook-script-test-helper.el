@@ -142,13 +142,18 @@ PROGRAMS (JQ TIMEOUT NC) defaults to the real ones."
     "tool_name" "agent_id"))
 
 (defun claude-manager-hook-test-slim (json)
-  "Parse JSON text; return a sorted alist of the kept, non-null fields."
-  (let ((al (json-parse-string json :object-type 'alist :null-object :null)))
-    (sort (cl-remove-if (lambda (kv)
-                          (or (eq (cdr kv) :null)
-                              (not (member (symbol-name (car kv))
-                                           claude-manager-hook-test--kept))))
-                        al)
+  "Parse JSON text; return a sorted alist of the kept, non-null fields.
+A numeric context_window.context_window_size is included flat."
+  (let* ((al (json-parse-string json :object-type 'alist :null-object :null))
+         (window (alist-get 'context_window al))
+         (size (and (consp window) (alist-get 'context_window_size window))))
+    (sort (append
+           (cl-remove-if (lambda (kv)
+                           (or (eq (cdr kv) :null)
+                               (not (member (symbol-name (car kv))
+                                            claude-manager-hook-test--kept))))
+                         al)
+           (and (numberp size) `((context_window_size . ,size))))
           (lambda (a b) (string< (symbol-name (car a)) (symbol-name (car b)))))))
 
 (defun claude-manager-hook-test-read-fixture-bytes (name)

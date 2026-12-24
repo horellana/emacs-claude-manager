@@ -477,16 +477,17 @@ The handler records the operation and signals.  Return (RESULT . OPERATIONS)."
   (claude-manager-naming-context-percent
    (list :tokens tokens :requested-model requested :model model)))
 
-(ert-deftest claude-manager-naming-context-percent-uses-the-200k-default-window ()
-  (should (= 25 (claude-manager-naming-test--pct 50000 nil "claude-opus-5-5"))))
+(ert-deftest claude-manager-naming-context-percent-uses-the-1m-default-window ()
+  (should (= 5 (claude-manager-naming-test--pct 50000 nil "claude-opus-5-5"))))
 
 (ert-deftest claude-manager-naming-context-percent-rounds-to-nearest ()
-  (should (= 50 (claude-manager-naming-test--pct 100999 nil "m")))
-  (should (= 51 (claude-manager-naming-test--pct 101001 nil "m")))
+  (should (= 50 (claude-manager-naming-test--pct 504999 nil "m")))
+  (should (= 51 (claude-manager-naming-test--pct 505001 nil "m")))
   (should (= 0 (claude-manager-naming-test--pct 1 nil "m"))))
 
 (ert-deftest claude-manager-naming-context-percent-is-clamped-to-0-100 ()
-  (should (= 100 (claude-manager-naming-test--pct 250000 nil "m")))
+  (should (= 100 (claude-manager-naming-test--pct 1250000 nil "m")))
+  (should (= 25 (claude-manager-naming-test--pct 250000 nil "m")))
   (should (= 0 (claude-manager-naming-test--pct 0 nil "m"))))
 
 (ert-deftest claude-manager-naming-context-window-1m-requested-model-gives-a-1m-window ()
@@ -499,8 +500,8 @@ The handler records the operation and signals.  Return (RESULT . OPERATIONS)."
                       (list :tokens 1 :requested-model nil :model "x[1m]")))))
 
 (ert-deftest claude-manager-naming-context-window-uses-default-when-nothing-matches-and-first-match-wins ()
-  (should (= 200000 (claude-manager-naming-context-window
-                     (list :tokens 1 :requested-model "plain" :model "plain"))))
+  (should (= 1000000 (claude-manager-naming-context-window
+                      (list :tokens 1 :requested-model "plain" :model "plain"))))
   (let ((claude-manager-context-window-default 100000))
     (should (= 50 (claude-manager-naming-test--pct 50000 "plain" "plain"))))
   (let ((claude-manager-context-windows '(("opus" . 500000) ("claude" . 300000))))
@@ -519,11 +520,57 @@ The handler records the operation and signals.  Return (RESULT . OPERATIONS)."
                     (error (list 'signaled err)))))))
 
 (ert-deftest claude-manager-naming-context-window-defaults-are-the-documented-ones ()
-  (should (equal '(("\\[1m\\]" . 1000000))
-                 (default-value 'claude-manager-context-windows)))
-  (should (= 200000 (default-value 'claude-manager-context-window-default)))
+  (let ((windows (default-value 'claude-manager-context-windows)))
+    (should (equal '("\\[1m\\]" . 1000000) (car windows)))
+    (dolist (entry (cdr windows))
+      (should (= 200000 (cdr entry)))))
+  (should (= 1000000 (default-value 'claude-manager-context-window-default)))
   (should (custom-variable-p 'claude-manager-context-windows))
   (should (custom-variable-p 'claude-manager-context-window-default)))
+
+(defun claude-manager-naming-test--window (model)
+  "The window of MODEL under the default options."
+  (let ((claude-manager-context-windows
+         (default-value 'claude-manager-context-windows))
+        (claude-manager-context-window-default
+         (default-value 'claude-manager-context-window-default)))
+    (claude-manager-naming-context-window
+     (list :tokens 1 :requested-model model :model model))))
+
+(ert-deftest claude-manager-naming-older-models-have-a-200k-window-by-default ()
+  "C22: Claude 3, Haiku 4.5, and Opus and Sonnet 4, 4.1 and 4.5, dated or not."
+  (dolist (model (append
+                  '("claude-3-opus-20240229" "claude-3-5-sonnet-20241022"
+                    "claude-3-7-sonnet-latest" "claude-3-haiku-20240307"
+                    "claude-haiku-4-5" "claude-haiku-4-5-20251001")
+                  (cl-loop for family in '("opus" "sonnet")
+                           nconc (mapcar (lambda (version)
+                                           (format "claude-%s-%s" family version))
+                                         '("4" "4-20250514" "4-1" "4-1-20250805"
+                                           "4-5" "4-5-20250929")))))
+    (ert-info (model)
+      (should (= 200000 (claude-manager-naming-test--window model)))))
+  (should (= 25 (claude-manager-naming-test--pct 50000 nil "claude-haiku-4-5"))))
+
+(ert-deftest claude-manager-naming-current-and-unknown-models-have-a-1m-window-by-default ()
+  "C23: later versions, bare aliases and unknown names."
+  (dolist (model '("claude-opus-5-5" "claude-haiku-5" "claude-sonnet-5"
+                   "claude-opus-4-6" "claude-sonnet-4-6" "claude-opus-4-7"
+                   "opus" "some-unknown-model"))
+    (ert-info (model)
+      (should (= 1000000 (claude-manager-naming-test--window model))))))
+
+(ert-deftest claude-manager-naming-the-1m-mark-wins-over-an-older-model-name ()
+  "C24: an older model asked for with [1m] has the large window."
+  (dolist (model '("claude-sonnet-4-5[1m]" "claude-sonnet-4-20250514[1m]"))
+    (ert-info (model)
+      (should (= 1000000 (claude-manager-naming-test--window model))))))
+
+(ert-deftest claude-manager-naming-the-4-0-aliases-have-a-200k-window-by-default ()
+  "C25."
+  (dolist (model '("claude-opus-4-0" "claude-sonnet-4-0"))
+    (ert-info (model)
+      (should (= 200000 (claude-manager-naming-test--window model))))))
 
 ;;; Terminal title cleaning (descriptive-session-names, task 1.1)
 

@@ -9,8 +9,9 @@
 ;;   {"v":1,"op":"event","emacs_id":"EMACS-ID","event":{...}}\n
 ;;
 ;; The event object keeps only hook_event_name, session_id, notification_type,
-;; reason, transcript_path, tool_name and agent_id (nulls dropped), as the hook
-;; script does.  `claude-manager-test-event-line' builds that line,
+;; reason, transcript_path, tool_name and agent_id (nulls dropped), plus a flat
+;; context_window_size taken from context_window when it is a number, as the
+;; hook script does.  `claude-manager-test-event-line' builds that line,
 ;; `claude-manager-test-fixture-line' builds it from a fixture and
 ;; `claude-manager-test-deliver' pushes a line through the receiver.
 
@@ -432,14 +433,19 @@ Return PRED's last value."
 (defun claude-manager-test-event-line (emacs-id payload)
   "Return the line the hook script sends for PAYLOAD, ending in a newline.
 PAYLOAD is a JSON string or an alist with symbol keys; only the kept fields
-survive and null values are dropped."
+survive and null values are dropped.  A numeric
+context_window.context_window_size travels flat, as `context_window_size'."
   (let* ((alist (if (stringp payload)
                     (json-parse-string payload :object-type 'alist)
                   payload))
-         (kept (cl-remove-if-not
-                (lambda (kv) (and (memq (car kv) claude-manager-test--kept-fields)
-                                  (not (eq (cdr kv) :null))))
-                alist)))
+         (window (alist-get 'context_window alist))
+         (size (and (consp window) (alist-get 'context_window_size window)))
+         (kept (append
+                (cl-remove-if-not
+                 (lambda (kv) (and (memq (car kv) claude-manager-test--kept-fields)
+                                   (not (eq (cdr kv) :null))))
+                 alist)
+                (and (numberp size) `((context_window_size . ,size))))))
     (concat (claude-manager-test--text
              (json-serialize `((v . 1) (op . "event") (emacs_id . ,emacs-id)
                                (event . ,kept))))

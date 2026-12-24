@@ -499,8 +499,8 @@
            (id (claude-manager-session-id s)))
       (should-not (claude-manager-session-context s))
       (claude-manager-core-test--stop s claude-manager-core-test-usage-transcript)
-      (should (= 25 (claude-manager-session-context s)))
-      (should (equal "25%" (nth 6 (claude-manager-core-test-row id))))
+      (should (= 5 (claude-manager-session-context s)))
+      (should (equal "5%" (nth 6 (claude-manager-core-test-row id))))
       (should (equal "Titulo con uso" (claude-manager-session-title s))))))
 
 (ert-deftest claude-manager-core-stop-finds-the-context-behind-a-large-attachment-after-the-reply ()
@@ -515,8 +515,8 @@
                   (concat (claude-manager-test-main-line 50000)
                           (claude-manager-test-attachments 100000)))))
       (claude-manager-core-test--stop s path)
-      (should (equal 25 (claude-manager-session-context s)))
-      (should (equal "25%" (nth 6 (claude-manager-core-test-row id)))))))
+      (should (equal 5 (claude-manager-session-context s)))
+      (should (equal "5%" (nth 6 (claude-manager-core-test-row id)))))))
 
 (ert-deftest claude-manager-core-tool-from-the-hook-shows-in-the-row-after-one-flush ()
   :tags '(:integration)
@@ -542,7 +542,7 @@
            (id (claude-manager-session-id s)))
       (claude-manager-rename id "mio")
       (claude-manager-core-test--stop s claude-manager-core-test-usage-transcript)
-      (should (= 25 (claude-manager-session-context s)))
+      (should (= 5 (claude-manager-session-context s)))
       (should (equal "Titulo con uso" (claude-manager-session-title s)))
       (should (equal "Titulo con uso"
                      (plist-get (claude-manager-core-test-saved-entry id) :title)))
@@ -599,7 +599,7 @@
     (let ((s (claude-manager-core-test-create "proj")))
       (claude-manager-core-test--stop
        s claude-manager-core-test-synthetic-transcript "StopFailure")
-      (should (= 25 (claude-manager-session-context s))))))
+      (should (= 5 (claude-manager-session-context s))))))
 
 (ert-deftest claude-manager-core-stop-reads-the-transcript-once-for-title-and-context ()
   :tags '(:integration)
@@ -613,7 +613,96 @@
         (claude-manager-core-test--stop s claude-manager-core-test-usage-transcript))
       (should (= 1 calls))
       (should (equal "Titulo con uso" (claude-manager-session-title s)))
-      (should (= 25 (claude-manager-session-context s))))))
+      (should (= 5 (claude-manager-session-context s))))))
+
+;;; Window size reported by Claude Code (C14-C19)
+
+(defun claude-manager-core-test--sized (session name size &optional path &rest more)
+  "Deliver event NAME for SESSION as a channel line, with window SIZE and PATH.
+SIZE and PATH may be nil.  MORE are extra alist entries of the payload.  Then
+flush."
+  (let ((id (claude-manager-session-id session)))
+    (claude-manager-test-deliver
+     (claude-manager-test-event-line
+      id (append `((hook_event_name . ,name) (session_id . ,id))
+                 (and size
+                      `((context_window . ((context_window_size . ,size)))))
+                 (and path `((transcript_path . ,path)))
+                 more))))
+  (claude-manager-core-test-flush 4))
+
+(defmacro claude-manager-core-test-with-session (var &rest body)
+  "Run BODY with the panel open and VAR bound to a new session."
+  (declare (indent 1))
+  `(claude-manager-core-test-with
+     (claude-manager-startup)
+     (claude-manager-panel-open)
+     (let ((,var (claude-manager-core-test-create "proj")))
+       ,@body)))
+
+(defun claude-manager-core-test--should-show (session percent)
+  "Check that SESSION holds PERCENT of context and that its row shows it."
+  (should (eql percent (claude-manager-session-context session)))
+  (should (equal (format "%d%%" percent)
+                 (nth 6 (claude-manager-core-test-row
+                         (claude-manager-session-id session))))))
+
+(ert-deftest claude-manager-core-stop-measures-the-context-against-the-reported-window ()
+  "C14: the reported size wins over the default."
+  :tags '(:integration)
+  (let ((claude-manager-context-window-default 200000))
+    (claude-manager-core-test-with-session s
+      (claude-manager-core-test--sized
+       s "Stop" 1000000 claude-manager-core-test-usage-transcript)
+      (claude-manager-core-test--should-show s 5))))
+
+(ert-deftest claude-manager-core-the-reported-window-wins-over-the-configured-one-for-the-model ()
+  "C15."
+  :tags '(:integration)
+  (let ((claude-manager-context-windows '(("claude-opus" . 200000))))
+    (claude-manager-core-test-with-session s
+      (claude-manager-core-test--sized
+       s "Stop" 1000000 claude-manager-core-test-usage-transcript)
+      (claude-manager-core-test--should-show s 5))))
+
+(ert-deftest claude-manager-core-a-small-reported-window-wins-over-the-default ()
+  "C16."
+  :tags '(:integration)
+  (claude-manager-core-test-with-session s
+    (claude-manager-core-test--sized
+     s "Stop" 200000 claude-manager-core-test-usage-transcript)
+    (claude-manager-core-test--should-show s 25)))
+
+(ert-deftest claude-manager-core-a-turn-that-ends-without-a-window-uses-the-last-reported-one ()
+  "C17: StopFailure carries no size."
+  :tags '(:integration)
+  (let ((claude-manager-context-window-default 200000))
+    (claude-manager-core-test-with-session s
+      (claude-manager-core-test--sized s "PreToolUse" 1000000)
+      (claude-manager-core-test--sized
+       s "StopFailure" nil claude-manager-core-test-usage-transcript)
+      (claude-manager-core-test--should-show s 5))))
+
+(ert-deftest claude-manager-core-a-subagent-window-does-not-change-the-percentage ()
+  "C18: a subagent may run on a model with another window."
+  :tags '(:integration)
+  (let ((claude-manager-context-window-default 200000))
+    (claude-manager-core-test-with-session s
+      (claude-manager-core-test--sized s "PreToolUse" 1000000)
+      (dolist (name '("PostToolUse" "SubagentStop"))
+        (claude-manager-core-test--sized s name 200000 nil '(agent_id . "a1")))
+      (claude-manager-core-test--sized
+       s "Stop" nil claude-manager-core-test-usage-transcript)
+      (claude-manager-core-test--should-show s 5))))
+
+(ert-deftest claude-manager-core-a-window-without-readable-usage-keeps-the-last-context ()
+  "C19: the transcript is missing."
+  :tags '(:integration)
+  (claude-manager-core-test-with-session s
+    (setf (claude-manager-session-context s) 40)
+    (claude-manager-core-test--sized
+     s "Stop" 1000000 (expand-file-name "missing.jsonl" (getenv "HOME")))
+    (should (= 40 (claude-manager-session-context s)))))
 
 ;;; T92 rename
 
