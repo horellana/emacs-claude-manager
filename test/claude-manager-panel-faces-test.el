@@ -600,7 +600,7 @@ a plist is wrapped.  With OBJECT, read it (a buffer) instead of STRING."
 
 (ert-deftest claude-manager-panel-faces-state-tooltips-say-what-each-state-and-step-means-in-english ()
   "The `help-echo' of the State cell, for each state, a lost connection and each step."
-  (dolist (case '((needs-permission nil nil "Waiting for your permission to use a tool")
+  (dolist (case '((needs-permission nil nil "Waiting for your answer to a permission or a form")
                   (done nil nil "Finished its turn and waits for your next instruction")
                   (working nil nil "Working")
                   (idle nil nil "Idle, with no turn in progress")

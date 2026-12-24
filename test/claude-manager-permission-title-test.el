@@ -32,7 +32,8 @@
 (defun claude-manager-permission-title-test--send (session name &rest fields)
   "Deliver hook event NAME for SESSION.
 FIELDS is a plist of :agent-id, :tool-name, :notification-type, :path, the
-transcript path, and :size, the context window size."
+transcript path, :size, the context window size, and :pending-agents and
+:pending-tasks, the counts of the background work still running."
   (claude-manager-test-deliver
    (claude-manager-test-event-line
     (claude-manager-session-id session)
@@ -41,7 +42,9 @@ transcript path, and :size, the context window size."
       ,@(cl-loop for (key field) in '((:agent-id agent_id)
                                       (:tool-name tool_name)
                                       (:notification-type notification_type)
-                                      (:path transcript_path))
+                                      (:path transcript_path)
+                                      (:pending-agents pending_agents)
+                                      (:pending-tasks pending_tasks))
                  when (plist-get fields key)
                  collect (cons field (plist-get fields key)))
       ,@(when-let* ((size (plist-get fields :size)))
@@ -618,6 +621,138 @@ and the session must stay in `needs-permission' from then on."
     (should (eq 'needs-permission (claude-manager-session-state s)))
     (claude-manager-permission-title-test--send s "PostToolUse")
     (should (eq 'working (claude-manager-session-state s)))))
+
+;;; Background work behind a dialog
+
+(ert-deftest claude-manager-permission-title-a-subagent-dialog-outlives-the-turns-ending-around-it ()
+  "S1: the measured sequence of a dialog of a subagent while another one works."
+  :tags '(:integration)
+  (claude-manager-permission-title-test--with s
+    (claude-manager-permission-title-test--titles s "◐ T")
+    (claude-manager-permission-title-test--send s "UserPromptSubmit")
+    (claude-manager-permission-title-test--ask s "a1")
+    (should (eq 'needs-permission (claude-manager-session-state s)))
+    (claude-manager-permission-title-test--send s "Stop" :pending-agents 2)
+    (should (eq 'needs-permission (claude-manager-session-state s)))
+    (should (eq 'needs-permission
+                (claude-manager-permission-title-test--titles s "✳ T")))
+    (cl-loop for (name . fields)
+             in '(("PreToolUse" :agent-id "a2" :tool-name "Bash")
+                  ("PostToolUse" :agent-id "a2" :tool-name "Bash")
+                  ("SubagentStop" :agent-id "a2")
+                  ("UserPromptSubmit")
+                  ("Stop" :pending-agents 1)
+                  ("Notification" :notification-type "permission_prompt"))
+             do (ert-info (name)
+                  (apply #'claude-manager-permission-title-test--send s name fields)
+                  (should (eq 'needs-permission
+                              (claude-manager-session-state s)))))
+    (should (eq 'working (claude-manager-permission-title-test--titles s "◐ T")))))
+
+(ert-deftest claude-manager-permission-title-a-subagent-that-ends-without-an-answer-leaves-working-until-claude-is-idle ()
+  "S2: the turn said the subagent was running, and Claude Code does not go on."
+  :tags '(:integration)
+  (claude-manager-permission-title-test--with s
+    (claude-manager-permission-title-test--ask s "a1")
+    (claude-manager-permission-title-test--titles s "✳ T")
+    (claude-manager-permission-title-test--send s "Stop" :pending-agents 1)
+    (should (eq 'needs-permission (claude-manager-session-state s)))
+    (claude-manager-permission-title-test--send s "PostToolUse" :agent-id "a1")
+    (should (eq 'needs-permission (claude-manager-session-state s)))
+    (claude-manager-permission-title-test--send s "SubagentStop" :agent-id "a1")
+    (should (eq 'working (claude-manager-session-state s)))
+    (claude-manager-permission-title-test--send
+     s "Notification" :notification-type "idle_prompt")
+    (should (eq 'done (claude-manager-session-state s)))))
+
+(ert-deftest claude-manager-permission-title-the-idle-reminder-keeps-the-dialog-of-the-main-conversation ()
+  "S3"
+  :tags '(:integration)
+  (claude-manager-permission-title-test--with s
+    (claude-manager-permission-title-test--ask s)
+    (claude-manager-permission-title-test--titles s "✳ T")
+    (claude-manager-permission-title-test--send
+     s "Notification" :notification-type "idle_prompt")
+    (should (eq 'needs-permission (claude-manager-session-state s)))
+    (should (eq 'working (claude-manager-permission-title-test--titles s "◐ T")))))
+
+(ert-deftest claude-manager-permission-title-the-idle-reminder-keeps-the-dialog-of-a-subagent ()
+  "S4: once the subagent ends, nothing is left running."
+  :tags '(:integration)
+  (claude-manager-permission-title-test--with s
+    (claude-manager-permission-title-test--ask s "a1")
+    (claude-manager-permission-title-test--titles s "✳ T")
+    (claude-manager-permission-title-test--send s "Stop" :pending-agents 1)
+    (claude-manager-permission-title-test--send
+     s "Notification" :notification-type "idle_prompt")
+    (should (eq 'needs-permission (claude-manager-session-state s)))
+    (claude-manager-permission-title-test--send s "SubagentStop" :agent-id "a1")
+    (should (eq 'done (claude-manager-session-state s)))))
+
+(ert-deftest claude-manager-permission-title-pending-tasks-show-only-once-the-dialog-is-gone ()
+  "S5: a form of a subagent with a command in the background."
+  :tags '(:integration)
+  (claude-manager-permission-title-test--with s
+    (claude-manager-permission-title-test--send s "Elicitation" :agent-id "a1")
+    (claude-manager-permission-title-test--titles s "✳ T")
+    (claude-manager-permission-title-test--send s "Stop" :pending-tasks 1)
+    (should (equal "PERMISSION" (claude-manager-permission-title-test--label s)))
+    (claude-manager-permission-title-test--send s "SubagentStop" :agent-id "a1")
+    (should (equal "DONE +1" (claude-manager-permission-title-test--label s)))))
+
+(ert-deftest claude-manager-permission-title-work-resuming-shows-no-pending-tasks ()
+  "S6"
+  :tags '(:integration)
+  (claude-manager-permission-title-test--with s
+    (claude-manager-permission-title-test--ask s "a1")
+    (claude-manager-permission-title-test--send s "Stop" :pending-tasks 1)
+    (should (eq 'needs-permission
+                (claude-manager-permission-title-test--titles s "✳ T")))
+    (claude-manager-permission-title-test--titles s "◐ T")
+    (should (equal "WORKING" (claude-manager-permission-title-test--label s)))))
+
+(ert-deftest claude-manager-permission-title-a-turn-ending-with-subagents-during-a-dialog-notifies-once ()
+  "S7"
+  :tags '(:integration)
+  (claude-manager-permission-title-test--with s
+    (let ((calls 0))
+      (claude-manager-permission-title-test--titles s "✳ T")
+      (claude-manager-permission-title-test--ask s "a1")
+      (add-hook 'claude-manager-session-event-functions
+                (lambda (_session _event) (cl-incf calls)))
+      (claude-manager-permission-title-test--send s "Stop" :pending-agents 1)
+      (should (eq 'needs-permission (claude-manager-session-state s)))
+      (should (= 1 calls)))))
+
+(ert-deftest claude-manager-permission-title-an-approved-subagent-is-working-until-the-last-turn-ends ()
+  "S9: the measured sequence of an approval after the main turn ended."
+  :tags '(:integration)
+  (claude-manager-permission-title-test--with s
+    (let (states)
+      (cl-flet ((send (name &rest fields)
+                  (apply #'claude-manager-permission-title-test--send s name fields)
+                  (push (claude-manager-session-state s) states))
+                (title (title)
+                  (push (claude-manager-permission-title-test--titles s title)
+                        states)))
+        (title "◐ T")
+        (send "UserPromptSubmit")
+        (send "PermissionRequest" :agent-id "a1" :tool-name "Bash")
+        (title "✳ T")
+        (send "Stop" :pending-agents 1)
+        (send "PreToolUse" :agent-id "a1" :tool-name "Read")
+        (send "PostToolUse" :agent-id "a1" :tool-name "Read")
+        (title "◐ T")
+        (send "PostToolUse" :agent-id "a1" :tool-name "Bash")
+        (send "SubagentStop" :agent-id "a1")
+        (send "UserPromptSubmit")
+        (send "Stop" :pending-agents 0 :pending-tasks 0))
+      (should (equal '(idle working
+                       needs-permission needs-permission needs-permission
+                       needs-permission needs-permission
+                       working working working working
+                       done)
+                     (nreverse states))))))
 
 (provide 'claude-manager-permission-title-test)
 ;;; claude-manager-permission-title-test.el ends here

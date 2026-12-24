@@ -3,7 +3,7 @@
 ;; Copyright (C) 2026 Hector Orellana
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
-;; J1-J15: `claude-manager-next-waiting'.  Sessions run on the fake backend and
+;; J1-J15 and S8: `claude-manager-next-waiting'.  Sessions run on the fake backend and
 ;; are moved between states by their hooks.  The test clock is set before each
 ;; change, so the order of the panel is known.
 
@@ -454,6 +454,36 @@
              "^;;;###autoload\n(\\(?:cl-\\)?defun claude-manager-next-waiting\\_>"
              nil t)))
   (should-not (where-is-internal 'claude-manager-next-waiting global-map)))
+
+;;; S8 forms and background work
+
+(ert-deftest claude-manager-next-waiting-visits-a-form-and-a-turn-with-tasks-but-no-running-subagent ()
+  "S8: the form, the DONE with a command running and the form again."
+  :tags '(:integration)
+  (claude-manager-next-waiting-test-with
+    (let ((form (claude-manager-core-test-create "form"))
+          (finished (claude-manager-core-test-create "finished"))
+          (working (claude-manager-core-test-create "working")))
+      (claude-manager-next-waiting-test--edit)
+      (claude-manager-next-waiting-test--hook
+       form "elicitation" 1001.0 'needs-permission)
+      (claude-manager-next-waiting-test--hook
+       finished "stop-with-shell" 1002.0 'done)
+      (claude-manager-next-waiting-test--hook
+       working "stop-with-subagent" 1003.0 'working)
+      (cl-loop for expected in (list form finished form)
+               for time from 1010.0
+               for call from 1
+               do (claude-manager-test-set-clock time)
+               (claude-manager-next-waiting-test--edit)
+               (ert-info ((format "call %d" call))
+                 (should (eq (claude-manager-next-waiting-test--terminal expected)
+                             (claude-manager-next-waiting-test--run)))))
+      (claude-manager-panel-open)
+      (claude-manager-core-test-flush)
+      (should (equal "IDLE +1"
+                     (nth 0 (claude-manager-core-test-row
+                             (claude-manager-session-id finished))))))))
 
 (provide 'claude-manager-next-waiting-test)
 ;;; claude-manager-next-waiting-test.el ends here
