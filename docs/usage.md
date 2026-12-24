@@ -27,6 +27,12 @@ The panel sorts rows from most to least urgent:
 | `IDLE`       | Live session with nothing pending (for example, you already saw that it finished). |
 | `DEAD`       | The `claude` process no longer exists. It can be resumed.                |
 
+A session stays in `PERMISSION` while any dialog of the conversation or of its
+subagents is waiting, even if the others keep working or the turn ends. It goes
+back to `WORKING` as soon as Claude Code resumes work, which it announces in the
+terminal title (`✳` changes to `◐`). Without that change (for example, if the
+title is disabled), it goes back when the tool ends.
+
 In a remote session, `DEAD (connection)` means that it died because the SSH
 connection was lost and not because Claude exited (see
 [Remote sessions](remote-sessions.md)).
