@@ -189,28 +189,28 @@ a warning instead of an error, without setting a specific color:
 
 The faces, all in the `claude-manager-faces` group:
 
-| Face                                    | Inherits from              | Colors                           |
-|-----------------------------------------|----------------------------|----------------------------------|
-| `claude-manager-state-needs-permission` | `error`, `bold`            | `PERMISSION` state               |
-| `claude-manager-state-done`             | `success`, `bold`          | `DONE` state                     |
-| `claude-manager-state-working`          | `default`                  | `WORKING` state                  |
-| `claude-manager-state-idle`             | `shadow`                   | `IDLE` state                     |
-| `claude-manager-state-dead`             | `shadow`                   | `DEAD` state                     |
-| `claude-manager-state-lost-connection`  | `warning`                  | `DEAD (connection)` state        |
+| Face                                    | Inherits from              | Colors                             |
+|-----------------------------------------|----------------------------|------------------------------------|
+| `claude-manager-state-needs-permission` | `error`, `bold`            | `PERMISSION` state                 |
+| `claude-manager-state-done`             | `success`, `bold`          | `DONE` state                       |
+| `claude-manager-state-working`          | `default`                  | `WORKING` state                    |
+| `claude-manager-state-idle`             | `shadow`                   | `IDLE` state                       |
+| `claude-manager-state-dead`             | `shadow`                   | `DEAD` state                       |
+| `claude-manager-state-lost-connection`  | `warning`                  | `DEAD (connection)` state          |
 | `claude-manager-name-attention`         | `bold`                     | name in `PERMISSION` and `DONE`    |
-| `claude-manager-dead-row`               | `shadow`                   | all the cells of a `DEAD` row    |
-| `claude-manager-tags`                   | `font-lock-doc-face`       | `Tags`                           |
-| `claude-manager-elapsed`                | `shadow`                   | `Time`                           |
-| `claude-manager-elapsed-overdue`        | `warning`                  | `Time` after a long wait         |
-| `claude-manager-tool`                   | `font-lock-function-name-face` | `Tool`                       |
-| `claude-manager-tool-permission`        | `error`                    | `Tool` in `PERMISSION`           |
-| `claude-manager-context-high`           | `warning`                  | `Ctx` from the low threshold     |
-| `claude-manager-context-critical`       | `error`                    | `Ctx` from the high threshold    |
-| `claude-manager-host-local`             | `shadow`                   | `local`                          |
-| `claude-manager-host-remote`            | `font-lock-constant-face`  | remote host                      |
-| `claude-manager-worktree-inside`        | `bold`                     | the `*` mark of `WT`             |
-| `claude-manager-unknown`                | `warning`                  | `?` in `WT` and `Host`           |
-| `claude-manager-empty`                  | `shadow`                   | `—`, `…` and empty cells         |
+| `claude-manager-dead-row`               | `shadow`                   | all the cells of a `DEAD` row      |
+| `claude-manager-tags`                   | `font-lock-doc-face`       | `Tags`                             |
+| `claude-manager-elapsed`                | `shadow`                   | `Time`                             |
+| `claude-manager-elapsed-overdue`        | `warning`                  | `Time` after a long wait           |
+| `claude-manager-tool`                   | `font-lock-function-name-face` | `Tool`                         |
+| `claude-manager-tool-permission`        | `error`                    | `Tool` in `PERMISSION`             |
+| `claude-manager-context-high`           | `warning`                  | `Ctx` from the low threshold       |
+| `claude-manager-context-critical`       | `error`                    | `Ctx` from the high threshold      |
+| `claude-manager-host-local`             | `shadow`                   | `local`                            |
+| `claude-manager-host-remote`            | `font-lock-constant-face`  | remote host                        |
+| `claude-manager-worktree-inside`        | `bold`                     | the `*` mark of `WT`               |
+| `claude-manager-unknown`                | `warning`                  | `?` in `WT` and `Host`             |
+| `claude-manager-empty`                  | `shadow`                   | `—`, `…` and empty cells           |
 
 `Sub` and the value of `WT` have no face.
 
