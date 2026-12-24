@@ -157,7 +157,7 @@ A dead row is dimmed everywhere; then the special values `—', `…', blank and
                    'claude-manager-host-remote))))))))
 
 (defconst claude-manager-panel--state-help
-  '((needs-permission . "Waiting for your permission to use a tool")
+  '((needs-permission . "Waiting for your answer to a permission or a form")
     (done . "Finished its turn and waits for your next instruction")
     (working . "Working")
     (idle . "Idle, with no turn in progress")
