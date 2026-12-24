@@ -78,9 +78,10 @@ De GitHub (documentación consultada el 2026-12-23): el runner estándar de un r
    Los márgenes valen para CI. Un portátil con otras cosas en marcha es más ruidoso: en local, una ronda suelta llegó a 3,5 puntos de diferencia entre versiones iguales. Ahí conviene mirar también el mínimo y el máximo.
 
 9. **Buscar el commit con `git bisect run`.** Arranca sola si hay regresión, y en local con un objetivo del `Makefile` que recibe el commit bueno y el malo.
-   - Solo prueba commits que tocan las fuentes del paquete (los `.el` de la raíz).
-   - Cada paso compara el commit con la base buena, midiendo solo el escenario que más empeoró en relación con su margen. Es malo si pierde al menos la mitad de lo que perdió la versión nueva. Ese corte queda lejos de los dos extremos y resiste mejor el ruido que el margen.
-   - Un commit que no compila o que no se puede medir se salta (código 125).
+   - Solo prueba commits que tocan las fuentes del paquete: `:(glob)*.el`, porque `*.el` a secas incluye también los de `test/`.
+   - Cada paso compara el commit con su antepasado común con la base buena. En una historia lineal es la propia base. En una rama creada antes que ella, evita que parezca mala solo por no tener una mejora posterior. Se mide solo el escenario que más empeoró en relación con su margen, y el commit es malo si pierde al menos la mitad de lo que perdió la versión nueva. Ese corte queda lejos de los dos extremos y resiste mejor el ruido que el margen.
+   - Un commit que no compila o que no se puede medir se salta (código 125), pero antes se repite una medición que ya salió bien. Si esa también falla, el banco está roto y la búsqueda se aborta sin señalar a nadie.
+   - Si git no puede decidir, porque solo quedan commits saltados o ninguno, da la lista de candidatos o un "no concluyente".
    - Al terminar, compara el commit encontrado con su padre. Si la diferencia se confirma, lo da como culpable; si no, como sospechoso.
    - Trabaja en un clon temporal, para no mover el `HEAD` ni los cambios sin commit de quien lo lanza.
    - Si la búsqueda falla, el job informa igual de la regresión.
