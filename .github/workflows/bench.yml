@@ -1,0 +1,158 @@
+name: Benchmarks
+
+# Una vez por semana, no en cada PR, para no retrasar el paso a main.  Compara
+# main con el commit de la última ejecución correcta y, si hay una regresión,
+# busca el commit que la introdujo y falla (openspec: performance-benchmarks).
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 'Commit con el que comparar (vacío: la última ejecución correcta en main)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read   # leer las ejecuciones anteriores
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  EMACS: /opt/bench-emacs/bin/emacs
+
+jobs:
+  bench:
+    name: bench
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    steps:
+      # Con todo el historial: la base y la búsqueda necesitan commits antiguos.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Una base elegida mal o un fallo aquí no deben terminar bien: en main,
+      # una ejecución correcta se convierte en la base de la siguiente.
+      - name: Choose the base
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ inputs.base }}
+        run: |
+          gh run list --workflow bench.yml --branch main --status success --limit 20 \
+            --json databaseId,headSha,headBranch,status,conclusion,createdAt |
+            .github/scripts/bench-base HEAD "$BASE" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Nothing to measure
+        if: ${{ steps.base.outputs.measure == 'false' }}
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+        run: echo "Las fuentes del paquete no cambian desde \`$BASE\`; no se ha medido nada." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test the benchmark
+        if: ${{ steps.base.outputs.measure == 'true' }}
+        run: make bench-test
+
+      - name: Restore Emacs
+        id: emacs
+        if: ${{ steps.base.outputs.measure == 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /opt/bench-emacs
+          key: bench-emacs-ubuntu-26.04-${{ hashFiles('bench/build-emacs', 'bench/pgtk-damage.patch', 'bench/apt-build-packages') }}
+
+      - name: Build Emacs
+        if: ${{ steps.base.outputs.measure == 'true' && steps.emacs.outputs.cache-hit != 'true' }}
+        run: |
+          sudo apt-get update
+          xargs -a bench/apt-build-packages sudo apt-get install -y --no-install-recommends
+          sudo install -d -o "$USER" /opt/bench-emacs
+          bench/build-emacs /opt/bench-emacs
+
+      - name: Install the system and Lisp dependencies
+        id: deps
+        if: ${{ steps.base.outputs.measure == 'true' }}
+        env:
+          ELPA_DIR: ${{ runner.temp }}/elpa
+        run: |
+          sudo apt-get update
+          xargs -a bench/apt-packages sudo apt-get install -y --no-install-recommends
+          # Como en ci.yml: transient viene con Emacs, así que se instala la
+          # versión de ELPA por su descriptor.
+          "$EMACS" -Q --batch --eval '
+            (progn
+              (require (quote package))
+              (setq package-user-dir (getenv "ELPA_DIR")
+                    package-archives
+                    (quote (("gnu" . "https://elpa.gnu.org/packages/")
+                            ("nongnu" . "https://elpa.nongnu.org/nongnu/"))))
+              (package-initialize)
+              (package-refresh-contents)
+              (package-install (quote eat))
+              (package-install
+               (cadr (assq (quote transient) package-archive-contents))))'
+          path=""
+          for d in "$ELPA_DIR"/*/; do
+            [ -n "$(compgen -G "${d}*-pkg.el")" ] && path="$path${d%/}:"
+          done
+          if [ -z "$path" ]; then
+            echo "No packages were installed in $ELPA_DIR" >&2
+            exit 1
+          fi
+          echo "EMACSLOADPATH=$path" >> "$GITHUB_ENV"
+
+      - name: Compare with the base
+        id: compare
+        if: ${{ steps.base.outputs.measure == 'true' }}
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+        run: |
+          code=0
+          python3 -B bench/bench.py "$BASE" HEAD --fail-on-regression \
+            --json "$RUNNER_TEMP/result.json" > "$RUNNER_TEMP/table.md" || code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          {
+            case $code in
+              0) echo "## Sin regresiones" ;;
+              3) echo "## Hay una regresión" ;;
+              *) echo "## Banco roto: no se ha podido medir"
+                 echo; echo "El motivo está en el registro del job." ;;
+            esac
+            echo; echo "Base: \`$BASE\`. Nuevo: \`$(git rev-parse HEAD)\`."
+            echo; cat "$RUNNER_TEMP/table.md"; echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      # El job ya ha fallado por la regresión, así que se informa de ella aunque
+      # la búsqueda no llegue a nada.
+      - name: Search the commit
+        if: ${{ !cancelled() && steps.compare.outputs.code == '3' }}
+        timeout-minutes: 100
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+        run: |
+          python3 -B bench/bisect_regression.py "$BASE" HEAD \
+            --result "$RUNNER_TEMP/result.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Event delivery
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: |
+          code=0
+          "$EMACS" -Q --batch -L . -L test -l ert -l test/claude-manager-events-test.el \
+            --eval '(ert-run-tests-batch-and-exit (quote (tag :bench)))' 2>&1 |
+            tee "$RUNNER_TEMP/events.log" || code=$?
+          {
+            echo "## Entrega de eventos"; echo
+            grep '^event delivery latency' "$RUNNER_TEMP/events.log" | sed 's/^/- /' || true
+            [ "$code" -eq 0 ] || { echo; echo "Falla: el p99 debe quedar por debajo de 50 ms."; }
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$code"
