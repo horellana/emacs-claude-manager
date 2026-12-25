@@ -52,7 +52,8 @@ above.
 
 Restart Emacs after upgrading and resume your sessions with `R`: the hooks are set
 when a session is launched, so sessions already running do not report the forms
-and address requests of MCP servers.
+and address requests of MCP servers, and the remote ones do not report the work in
+the background either.
 
 The state cell can now read `DONE +1` or `IDLE +1` (see
 [Work in the background](usage.md#work-in-the-background)). If some of your

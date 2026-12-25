@@ -20,10 +20,12 @@ permission dialog is approved (the next one comes after the tool), so a change
 from `✳` to a working mark (`◐`, `◑`, `◒`, `◓`) moves a session in `PERMISSION`
 to `WORKING`. Any other mark, or a title without one, changes nothing. Emacs also
 remembers who is asking, the main conversation or a subagent, so that the events
-of the others do not clear the warning. While the last mark is `✳`, a dialog is open
-and no start or end of a tool, nor answer to a form, clears it, whoever it comes from.
-Without a mark, those events clear the warning of their own conversation, so one tool
-that ends can hide the dialog of another (see [States](usage.md#states)).
+of the others do not clear the warning. A form of an MCP server does not say who opened
+it, so it is remembered apart, and only its own answer clears it. In `PERMISSION`,
+while the last mark is `✳` the dialog is still open, and no start or end of a tool,
+nor answer to a form, clears it, whoever it comes from. Without a mark, those events
+clear the warning of their own conversation, so one tool that ends can hide the dialog
+of another (see [States](usage.md#states)).
 
 The absolute paths of `jq`, `timeout` and `nc` that Emacs found are passed to the
 script, which uses exactly those binaries even if Claude's `PATH` is different. If

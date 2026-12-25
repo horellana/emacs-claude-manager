@@ -89,6 +89,11 @@ The session stays in `needs-permission' while anybody is; behind that, its
 state follows `claude-manager-state-next' (VISIBLE as there)."
   (let* ((name (plist-get event :name))
          (agent (plist-get event :agent-id))
+         ;; A form does not say who opened it, so it is not taken for one of
+         ;; the main conversation, whose turn may end before the answer.
+         (asker (cond (agent)
+                      ((member name '("Elicitation" "ElicitationResult")) 'form)
+                      (t 'main)))
          (old (claude-manager-session-state session))
          (waiting (eq old 'needs-permission))
          (askers (and waiting
@@ -102,7 +107,7 @@ state follows `claude-manager-state-next' (VISIBLE as there)."
             (setq askers nil)
             (claude-manager-state-next old event))
            ((member name '("PermissionRequest" "Elicitation"))
-            (cl-pushnew (or agent 'main) askers :test #'equal)
+            (cl-pushnew asker askers :test #'equal)
             'needs-permission)
            ;; The notification does not say who asks.
            ((and (equal name "Notification")
@@ -118,8 +123,7 @@ state follows `claude-manager-state-next' (VISIBLE as there)."
               ((or "PreToolUse" "PostToolUse" "PostToolUseFailure"
                    "ElicitationResult")
                (unless (claude-manager-session-title-idle session)
-                 (setq askers
-                       (remove 'unknown (remove (or agent 'main) askers)))))
+                 (setq askers (remove 'unknown (remove asker askers)))))
               ((or "Stop" "StopFailure" "UserPromptSubmit")
                (setq askers (remq 'unknown (remq 'main askers))))
               ("SubagentStop" (setq askers (remove agent askers))))

@@ -22,9 +22,10 @@ SUBAGENTS (the ids of the running ones), CONTEXT (percent of the context
 window used), CONTEXT-WINDOW (size in tokens last reported by Claude Code)
 and PENDING-TASKS (how many tasks other than subagents and workflows were
 still running when the last turn ended) are in-memory too.  So are, for
-PERMISSION, ASKERS (who is waiting: `main', a subagent id or `unknown') and
-BEHIND (the state once nobody is), and TITLE-IDLE, non-nil when the last
-status mark of the terminal title was the idle one."
+PERMISSION, ASKERS (who is waiting: `main', a subagent id, `form' for a form
+of an MCP server, or `unknown') and BEHIND (the state once nobody is), and
+TITLE-IDLE, non-nil when the last status mark of the terminal title was the
+idle one."
   id claude-session-id dir name title tags state changed-at handle created
   lost-connection tool subagents context context-window pending-tasks
   askers behind title-idle)

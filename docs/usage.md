@@ -38,6 +38,9 @@ or fail, and the answer to a form, do not take the session out of `PERMISSION`.
 The end of a turn, of a subagent or of the process, a new prompt and an
 interruption still count for whoever was asking. If a dialog closes and the title
 does not change, the session can stay in `PERMISSION` until one of those happens.
+For a form, only an interruption, the end of the process or a new conversation
+count: Claude Code does not say who opened it, so the end of a turn must not hide
+the form of a subagent.
 
 A form or an address request of an MCP server puts the session in `PERMISSION`
 when it opens, and it goes back to `WORKING` when you accept, decline or close it.
@@ -72,8 +75,8 @@ If the subagents end and Claude Code does not go on, the way out is its report
 that it has been idle (`idle_prompt`): a session in `WORKING` then moves to
 `DONE`, or to `IDLE` if you are looking at it. Claude Code sends it about 60 s
 after finishing, only if you have not typed and no background agent is running;
-otherwise the session stays in `WORKING` until the next turn ends or you
-interrupt it.
+otherwise the session stays in `WORKING` until the next turn ends. Pressing `Esc`
+while only subagents run sends no event.
 
 A background command that you stop by hand sends no event: the mark stays until
 the next turn ends.

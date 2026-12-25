@@ -58,8 +58,9 @@ The package registers 14 hooks: `UserPromptSubmit`, `PreToolUse`, `PostToolUse`,
 `PostToolUseFailure`, `PermissionRequest`, `Notification`, `Stop`, `StopFailure`,
 `Interrupt`, `SessionEnd`, `SubagentStart`, `SubagentStop`, `Elicitation` and
 `ElicitationResult`. This table has the fields of the payloads captured in
-`test/fixtures/hooks/`; there is no capture of `PostToolUseFailure` or
-`StopFailure`. `bin/claude-manager-hook` sends Emacs only what it lists, and
+`test/fixtures/hooks/`, and `background_tasks` of `SubagentStop`, seen in a real
+session; there is no capture of `PostToolUseFailure` or `StopFailure`.
+`bin/claude-manager-hook` sends Emacs only what it lists, and
 `claude-manager-events.el` validates it.
 
 | Field | Events | Used for, or why it is ignored |

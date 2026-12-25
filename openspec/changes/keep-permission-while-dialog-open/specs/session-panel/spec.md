@@ -33,6 +33,11 @@ When an MCP server asks the user to fill in a form or to open an address, the se
 - **WHEN** the user accepts it, declines it or closes it
 - **THEN** the session goes back to WORKING
 
+#### Scenario: Form of a background subagent
+- **GIVEN** a form opened by a subagent while the main conversation was still working
+- **WHEN** the turn of the main conversation ends
+- **THEN** the session stays in PERMISSION until the form is answered or closed
+
 #### Scenario: Only the reminder arrives
 - **GIVEN** a session in WORKING
 - **WHEN** Claude Code only reminds that a form or an address request is waiting
