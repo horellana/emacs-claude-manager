@@ -163,13 +163,16 @@ QUERY non-nil means the read completes a terminal query."
         (setq-local eat-maximum-latency latency)))))
 
 (defun claude-manager-host-eat--note-input (handle term)
-  "Note in HANDLE the time of each input that TERM sends to its program."
+  "Note in HANDLE the time of each input that TERM sends to its program.
+Any input, also a reply of the terminal itself, drops a pending answer: the
+user is answering, or a program other than the expected one is running."
   (let ((send (eat-term-parameter term 'input-function)))
     (setf (eat-term-parameter term 'input-function)
           (lambda (terminal input)
             ;; Before sending: eat reads output while it sends.
             (setf (claude-manager-host-eat-handle-last-input handle)
                   (claude-manager-now))
+            (claude-manager-host-eat--drop-answer handle)
             (funcall send terminal input)))))
 
 (defun claude-manager-host-eat--row-only-rewriter (handle)
