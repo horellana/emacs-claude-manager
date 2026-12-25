@@ -76,7 +76,8 @@ same way.
 
 When the session starts, macOS asks for the password again in its terminal, before
 Claude Code starts, and Emacs types it there once. The password is not shown, but the
-line `password to unlock default: ` may stay visible at the top of the terminal. If
+line `password to unlock default: ` may stay visible at the top of the terminal. If you
+type in that terminal first, Emacs leaves the answer to you. If
 macOS refuses it, Claude Code does not start, the terminal says that the keychain
 could not be unlocked and the row moves to `DEAD`. If macOS does not ask within 30
 seconds, Emacs forgets the password: if the request appears later, type it in the

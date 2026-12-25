@@ -66,9 +66,10 @@ server (`server.el`), which is no longer started or needed:
 
 The macOS keychain password does not use this channel. Emacs types it in the
 terminal of the session when `security unlock-keychain` asks for it (see
-[macOS keychain](remote-sessions.md#macos-keychain)). It types it at most once, and
-only within 30 seconds of the launch. `claude` starts after `security` has used it,
-so it cannot get the password by writing the same request in the terminal.
+[macOS keychain](remote-sessions.md#macos-keychain)). It types it at most once, only
+within 30 seconds of the launch, and forgets it if you type in that terminal first.
+`claude` starts after the keychain is unlocked, when Emacs no longer has a password
+to type, so it cannot get it by writing the same request in the terminal.
 
 Accepted risk: any process of your own user, including the agent itself (it sees
 the socket path in its `--settings`), can send fake events for a session whose
