@@ -59,7 +59,7 @@ The state cell can now read `DONE +1` or `IDLE +1` (see
 [Work in the background](usage.md#work-in-the-background)). If some of your
 configuration matches the whole text `DONE` or `IDLE`, it must accept the mark.
 
-## Next version
+## Version 0.1.3
 
 There is nothing to configure. In remote sessions on a Mac with a locked keychain,
 Emacs now types the password in the terminal when macOS asks for it, and the line
