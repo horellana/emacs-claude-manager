@@ -177,9 +177,6 @@ conversation is kept without notifying or redrawing."
   "\\`[0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{12\\}\\'"
   "Shape of an Emacs-side or Claude session id.")
 
-(defconst claude-manager-events--nonce-regexp "\\`[0-9a-f]\\{8\\}\\'"
-  "Shape of the nonce of a password request.")
-
 (defun claude-manager-events--uuid-p (value)
   "Return non-nil if VALUE is a lowercase UUID string."
   (and (stringp value)
@@ -260,8 +257,8 @@ It must be an absolute, single-line path ending in `.jsonl'."
 
 (defun claude-manager-events-decode (line)
   "Decode and validate LINE, a message of the private event channel.
-Return nil for anything invalid, else (:op event :emacs-id ID :event PLIST)
-or (:op password :nonce NONCE).  LINE may end in a newline, which counts for
+Return nil for anything invalid, else (:op event :emacs-id ID :event PLIST).
+LINE may end in a newline, which counts for
 the limit of `claude-manager-events--max-line' bytes.  Pure and never
 signals; JSON keys stay strings, so outside input interns no symbol."
   (ignore-errors
@@ -271,22 +268,15 @@ signals; JSON keys stay strings, so outside input interns no symbol."
                    claude-manager-events--max-line))
       (let ((msg (json-parse-string line :object-type 'hash-table)))
         (when (and (hash-table-p msg) (eql (gethash "v" msg) 1))
-          (pcase (gethash "op" msg)
-            ("event"
-             (let ((id (gethash "emacs_id" msg))
-                   (event (gethash "event" msg)))
-               (and (claude-manager-events--keys-p
-                     msg '("v" "op" "emacs_id" "event"))
-                    (claude-manager-events--uuid-p id)
-                    (let ((plist (claude-manager-events--decode-event event)))
-                      (and plist (list :op 'event :emacs-id id :event plist))))))
-            ("password"
-             (let ((nonce (gethash "nonce" msg)))
-               (and (claude-manager-events--keys-p msg '("v" "op" "nonce"))
-                    (stringp nonce)
-                    (let ((case-fold-search nil))
-                      (string-match-p claude-manager-events--nonce-regexp nonce))
-                    (list :op 'password :nonce nonce))))))))))
+          (when (equal (gethash "op" msg) "event")
+            (let ((id (gethash "emacs_id" msg))
+                  (event (gethash "event" msg)))
+              (and (claude-manager-events--keys-p
+                    msg '("v" "op" "emacs_id" "event"))
+                   (claude-manager-events--uuid-p id)
+                   (let ((plist (claude-manager-events--decode-event event)))
+                     (and plist
+                          (list :op 'event :emacs-id id :event plist)))))))))))
 
 (defun claude-manager-events-receive (emacs-id event)
   "Apply the decoded EVENT plist to the session with Emacs-side EMACS-ID.
