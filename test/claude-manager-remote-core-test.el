@@ -501,7 +501,7 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
 ;;; T97-T104 resume
 
 (ert-deftest claude-manager-resume-after-a-cut-relaunches-the-conversation-on-the-same-host-keeping-name-and-tags ()
-  "T97: --resume CLAUDE-ID, same host and physical cwd, --name, name and tags kept, IDLE, a new nonce."
+  "T97: --resume CLAUDE-ID, same host and physical cwd, --name, name and tags kept, IDLE, a new socket name."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (claude-manager-remote-core-test-boot)

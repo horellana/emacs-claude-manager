@@ -594,6 +594,41 @@ COMMANDS are the argv, flattened, of every process alive at any step."
         (should-not (password-in-cache-p
                      claude-manager-remote-core-test--password-key))))))
 
+(ert-deftest claude-manager-a-keychain-password-with-control-characters-fails-without-a-verification-call ()
+  "A terminal would take them as editing or interrupt keys: the unlock error, only the preflight reaches the host, nothing cached."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with-locked-keychain nil
+    (let ((id (claude-manager-remote-operations-test--seed)))
+      (dolist (char '(0 ?\t ?\n ?\r ?\e 3 4 127))
+        (ert-info ((format "character %d" char))
+          (let ((calls (length (claude-manager-remote-test-calls))))
+            (claude-manager-remote-core-test-ui (string ?a ?b char ?c) nil
+              (pcase-let ((`(,status ,_session ,err ,pauses)
+                           (claude-manager-core-test-await-answering
+                             (claude-manager-resume id))))
+                (should (eq 'error status))
+                (should (equal claude-manager-remote-operations-test--unlock-failed
+                               err))
+                (should (= 1 pauses))))
+            (claude-manager-test-settle 0.2)
+            (should (= (1+ calls) (length (claude-manager-remote-test-calls))))
+            (should-not (password-in-cache-p
+                         claude-manager-remote-core-test--password-key))
+            (should (equal "DEAD"
+                           (claude-manager-remote-operations-test--label id))))))
+      (should (null (claude-manager-remote-test-launch-calls))))))
+
+(ert-deftest claude-manager-a-keychain-password-with-non-ascii-characters-is-accepted ()
+  "Non-ASCII text is not a control character: the session launches authenticated."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with-locked-keychain
+      '("SSH_STUB_KEYCHAIN_PASSWORD=contrase\u00f1a \"\u65e5\u672c\" $1")
+    (claude-manager-remote-core-test-ui
+        "contrase\u00f1a \"\u65e5\u672c\" $1" nil
+      (claude-manager-remote-core-test-create "proj")
+      (should (claude-manager-remote-core-test-wait-ready))
+      (should (equal "ok" (claude-manager-remote-core-test-ctl-read "auth"))))))
+
 (ert-deftest claude-manager-an-empty-keychain-password-fails-without-a-verification-call ()
   "T51: the unlock error after the pause; only the preflight reached the host; no password bytes in the keychain log."
   :tags '(:integration)

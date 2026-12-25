@@ -61,6 +61,9 @@ it when it is loaded, if it is nil.")
 (defvar claude-manager-core--ssh-connect-timeout 10
   "Seconds ssh waits to connect when it launches a remote session.")
 
+(defvar claude-manager-core--password-prompt-timeout 30
+  "Seconds a launch waits for the host to ask for the keychain password.")
+
 (defvar claude-manager-core--kill-grace 12
   "Seconds after a kill during which a resume waits for the remote to end.
 On the host the watcher of the killed session ends it within 10 seconds.")
@@ -536,7 +539,10 @@ works; a wrong one is forgotten and ends OP with an error naming the host."
               (format "Could not unlock the keychain of %s with that password"
                       host)))
            (verify (password)
-             (if (or (not (stringp password)) (string-empty-p password))
+             ;; Typed in a terminal, a control character would edit or
+             ;; interrupt instead of being part of the password.
+             (if (or (not (stringp password)) (string-empty-p password)
+                     (string-match-p "[\x00-\x1f\x7f]" password))
                  (fail)
                (setf (claude-manager-op-process op)
                      (claude-manager-remote--verify-password
@@ -574,15 +580,16 @@ The same rule as `claude-manager-naming-tags', without touching the host."
             (claude-manager-naming--leaf dir))
     (list (claude-manager-naming--leaf (or toplevel dir)))))
 
-(defun claude-manager-core--nonce ()
+(defun claude-manager-core--socket-suffix ()
   "Return 8 random hexadecimal characters."
   (mapconcat (lambda (b) (format "%02x" b))
              (claude-manager--random-bytes 4) ""))
 
-(defun claude-manager-core--remote-script (socket pre dir args nonce password)
+(defun claude-manager-core--remote-script (socket pre dir args password)
   "Return the `sh' script that runs claude with ARGS in DIR on the host.
-SOCKET is the forwarded socket, PRE the preflight plist and NONCE names the
-password that PASSWORD (non-nil: one is waiting) is fetched by."
+SOCKET is the forwarded socket and PRE the preflight plist.  PASSWORD
+non-nil means that the keychain password will be typed in the terminal
+when `security' asks for it; its value is not part of the script."
   (let ((q #'claude-manager-remote--quote)
         (security (plist-get pre :security)))
     (string-join
@@ -605,9 +612,9 @@ password that PASSWORD (non-nil: one is waiting) is fetched by."
        "w=$!"
        "trap 'kill \"$w\" 2>/dev/null; rm -f \"$sock\"' EXIT"
        ;; Over -tt, macOS `security' reads the password from the terminal and
-       ;; ignores stdin: run it without the controlling terminal (perl ships
-       ;; with macOS; without perl it runs as is).
-       (and security
+       ;; ignores stdin: with nothing to type, run it without the controlling
+       ;; terminal (perl ships with macOS; without perl it runs as is).
+       (and security (not password)
             (concat "nt() { if command -v perl >/dev/null 2>&1; then "
                     "perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' \"$@\"; "
                     "else \"$@\"; fi; }"))
@@ -619,17 +626,11 @@ password that PASSWORD (non-nil: one is waiting) is fetched by."
         (t
          (string-join
           (list
-           (format "d=$(printf '%%s\\n' %s | %s 10 %s -U \"$sock\" 2>/dev/null | %s -r %s 2>/dev/null)"
-                   (funcall q (format "{\"v\":1,\"op\":\"password\",\"nonce\":\"%s\"}"
-                                      nonce))
-                   (funcall q (plist-get pre :timeout))
-                   (funcall q (plist-get pre :nc))
-                   (funcall q (plist-get pre :jq))
-                   (funcall q ".password // empty"))
-           (format "printf '%%s\\n' \"$d\" | nt %s unlock-keychain >/dev/null 2>&1"
-                   (funcall q security))
-           "unset d"
-           (format "%s auth status </dev/null 2>/dev/null | grep -Eq %s || { echo 'claude-manager: keychain-unlock-failed'; exit 3; }"
+           ;; Nothing that reaches the terminal before `security' asks is shown.
+           "stty -echo"
+           (format "%s unlock-keychain; e=$?" (funcall q security))
+           "stty echo"
+           (format "[ \"$e\" = 0 ] && %s auth status </dev/null 2>/dev/null | grep -Eq %s || { echo 'claude-manager: keychain-unlock-failed'; exit 3; }"
                    (funcall q (plist-get pre :claude))
                    (funcall q "\"loggedIn\"[[:space:]]*:[[:space:]]*true")))
           "\n")))
@@ -643,39 +644,45 @@ password that PASSWORD (non-nil: one is waiting) is fetched by."
   "Start remote SESSION through ssh and wire its exit.
 REMOTE is the plist of `claude-manager-remote--parse', PRE that of the
 preflight, ARGS the arguments of claude before `--settings' and EXTRA those
-after.  PASSWORD, when non-nil, is handed to the remote once, by nonce."
+after.  PASSWORD, when non-nil, is typed in the terminal once, if the host
+asks for it."
   (let* ((channel (claude-manager-channel-ensure))
          (id (claude-manager-session-id session))
-         (nonce (claude-manager-core--nonce))
          (socket (format "%s/.cache/claude-manager/%s-%s.sock"
-                         (plist-get pre :home) id nonce))
+                         (plist-get pre :home) id
+                         (claude-manager-core--socket-suffix)))
          (settings (claude-manager-remote--settings id socket pre))
          (script (claude-manager-core--remote-script
                   socket pre (plist-get pre :dir)
                   (append args (list "--settings" settings) extra)
-                  nonce password))
+                  password))
          (user (plist-get remote :user))
          (port (plist-get remote :port)))
-    (when password
-      (claude-manager-remote-register-password nonce password))
-    (claude-manager-core--start
-     session
-     (claude-manager-core--remote-backend
-      (format "%s:%s" (plist-get remote :host)
-              (file-name-nondirectory
-               (directory-file-name (plist-get pre :dir)))))
-     (expand-file-name "~/")
-     (append (list "-tt"
-                   "-o" "ExitOnForwardFailure=yes"
-                   "-o" "ServerAliveInterval=15"
-                   "-o" "ServerAliveCountMax=3"
-                   "-o" (format "ConnectTimeout=%d"
-                                claude-manager-core--ssh-connect-timeout)
-                   "-R" (concat socket ":" channel))
-             (and port (list "-p" port))
-             (and user (list "-l" user))
-             (list (plist-get remote :host) "--"
-                   (claude-manager-remote--login-command script))))))
+    (let ((handle
+           (claude-manager-core--start
+            session
+            (claude-manager-core--remote-backend
+             (format "%s:%s" (plist-get remote :host)
+                     (file-name-nondirectory
+                      (directory-file-name (plist-get pre :dir)))))
+            (expand-file-name "~/")
+            (append (list "-tt"
+                          "-o" "ExitOnForwardFailure=yes"
+                          "-o" "ServerAliveInterval=15"
+                          "-o" "ServerAliveCountMax=3"
+                          "-o" (format "ConnectTimeout=%d"
+                                       claude-manager-core--ssh-connect-timeout)
+                          "-R" (concat socket ":" channel))
+                    (and port (list "-p" port))
+                    (and user (list "-l" user))
+                    (list (plist-get remote :host) "--"
+                          (claude-manager-remote--login-command script))))))
+      ;; Armed before Emacs reads anything, so the prompt cannot be missed.
+      (when password
+        (claude-manager-host-answer-prompt
+         handle "password to unlock [^\r\n]*: \\'" password
+         claude-manager-core--password-prompt-timeout))
+      handle)))
 
 (defun claude-manager-core--create-remote-launch (op remote pre)
   "Launch the session of OP, a creation on REMOTE whose preflight gave PRE."

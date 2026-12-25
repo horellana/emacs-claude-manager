@@ -35,8 +35,6 @@
 (defvar claude-manager-redraw-functions)
 (defvar claude-manager-session-event-functions)
 (defvar claude-manager-events-visible-function)
-(defvar claude-manager-remote--passwords)
-(defvar claude-manager-remote--password-lifetime)
 
 (defconst claude-manager-channel-test-claude-id "0a0a0a0a-0000-4000-8000-0000000000a1"
   "Conversation id of the sessions the tests register.")
@@ -74,7 +72,6 @@ Events handed to `claude-manager-events-receive' are recorded."
             (claude-manager-redraw-functions nil)
             (claude-manager-session-event-functions nil)
             (claude-manager-events-visible-function (lambda (_s) nil))
-            (claude-manager-remote--passwords (make-hash-table :test #'equal))
             (kill-emacs-hook kill-emacs-hook)
             (claude-manager-channel-test--clients nil)
             (claude-manager-channel-test--received nil)

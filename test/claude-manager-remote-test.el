@@ -3,8 +3,8 @@
 ;; Copyright (C) 2026 Hector Orellana
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
-;; T32-T37 (parse), T39 (quote), T40 (preflight output parser), T61 (password
-;; handoff), T62 and T64 (remote settings JSON).  The integration cases of the
+;; T32-T37 (parse), T39 (quote), T40 (preflight output parser), T62 and T64
+;; (remote settings JSON).  The integration cases of the
 ;; same module are in claude-manager-remote-preflight-test.el.
 ;;
 ;; INTERFACE CHOSEN HERE (the implementer follows it; both test files use it).
@@ -68,13 +68,6 @@
 ;;     Synchronous (cap 10 s), no tty: ssh passes PASSWORD on stdin to
 ;;     `security unlock-keychain' then runs `claude auth status'.  Non-nil iff
 ;;     loggedIn is true.  PASSWORD never appears in argv.
-;;
-;;   (claude-manager-remote-register-password NONCE PASSWORD)
-;;     Registers NONCE as waiting for PASSWORD (a string, or nil for none).
-;;   (claude-manager-remote-take-password NONCE)
-;;     The plain PASSWORD string of a registered NONCE, once (the nonce is
-;;     forgotten); nil afterwards, for unknown nonces and for nonces without
-;;     password, and once the lifetime of the registration has ended.
 ;;
 ;;   (claude-manager-remote--read-transcript REMOTE TRANSCRIPT-PATH CALLBACK)
 ;;     Starts ONE asynchronous `ssh ... HOST -- CMD' and returns at once.
@@ -219,52 +212,6 @@
 (ert-deftest claude-manager-remote-parse-output-reports-a-missing-key-as-missing ()
   (let ((r (claude-manager-remote--parse-output "os=Linux\n")))
     (should (null (alist-get "jq" r nil nil #'equal)))))
-
-;;; Password handoff (3.5)
-
-(ert-deftest claude-manager-remote-take-password-returns-the-registered-password-once ()
-  (dolist (password (list "contraseña ñ'$" "with \"quotes\" and \\backslash"
-                          "line1\nline2" "日本語 😀 `x` $(y)" "plain"))
-    (ert-info (password)
-      (claude-manager-remote-register-password "n1" password)
-      (should (equal password (claude-manager-remote-take-password "n1")))
-      (should (null (claude-manager-remote-take-password "n1"))))))
-
-(ert-deftest claude-manager-remote-take-password-is-nil-for-unknown-or-passwordless-nonces ()
-  (should (null (claude-manager-remote-take-password "never-registered")))
-  (claude-manager-remote-register-password "n2" nil)
-  (should (null (claude-manager-remote-take-password "n2")))
-  (should (null (claude-manager-remote-take-password "n2"))))
-
-(ert-deftest claude-manager-remote-take-password-does-not-hand-out-a-password-for-another-nonce ()
-  (claude-manager-remote-register-password "n3" "secret")
-  (should (null (claude-manager-remote-take-password "n4")))
-  (should (equal "secret" (claude-manager-remote-take-password "n3"))))
-
-(defvar claude-manager-remote--password-lifetime)
-
-(ert-deftest claude-manager-remote-take-password-is-nil-once-the-lifetime-ends ()
-  "On the fake clock, a password is there just before its lifetime and gone at it."
-  (with-timeout (10 (ert-fail "hang"))
-    (claude-manager-test-with-clock 1000.0
-      (let ((due (+ 1000.0 claude-manager-remote--password-lifetime)))
-        (claude-manager-remote-register-password "n5" "pw5")
-        (claude-manager-remote-register-password "n6" "pw6")
-        (claude-manager-test-advance-clock
-         (- claude-manager-remote--password-lifetime 0.1))
-        (should (equal "pw5" (claude-manager-remote-take-password "n5")))
-        (claude-manager-test-advance-clock (- due (claude-manager-now)))
-        (should (null (claude-manager-remote-take-password "n6")))))))
-
-(ert-deftest claude-manager-remote-take-password-collected-before-its-lifetime-ends-leaves-no-error-after-it ()
-  "The timer of an already collected password fires without error."
-  (with-timeout (10 (ert-fail "hang"))
-    (claude-manager-test-with-clock 1000.0
-      (claude-manager-remote-register-password "n7" "pw7")
-      (should (equal "pw7" (claude-manager-remote-take-password "n7")))
-      (claude-manager-test-advance-clock
-       (+ claude-manager-remote--password-lifetime 10))
-      (should (null (claude-manager-remote-take-password "n7"))))))
 
 ;;; Remote settings (4.2)
 

@@ -59,6 +59,19 @@ The state cell can now read `DONE +1` or `IDLE +1` (see
 [Work in the background](usage.md#work-in-the-background)). If some of your
 configuration matches the whole text `DONE` or `IDLE`, it must accept the mark.
 
+## Next version
+
+There is nothing to configure. In remote sessions on a Mac with a locked keychain,
+Emacs now types the password in the terminal when macOS asks for it, and the line
+`password to unlock default: ` may stay visible at the top (see
+[macOS keychain](remote-sessions.md#macos-keychain)).
+
+If you configured your own backend, you can implement
+`claude-manager-host-answer-prompt` (`HANDLE REGEXP TEXT SECONDS`): type `TEXT`,
+followed by Return, the first time a prompt that matches `REGEXP` appears, and forget
+it after `SECONDS`. It is optional: without it, you type the password in the terminal
+when macOS asks.
+
 ## Breaking change: own backend instead of `claude-code.el`
 
 Sessions used to run through `claude-code.el`; now the package has its own

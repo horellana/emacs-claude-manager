@@ -8,8 +8,8 @@
 ;; Everything specific to remote (ssh) sessions that is not the launch itself:
 ;; parsing of TRAMP-style directory names (strings only: no TRAMP connection is
 ;; ever opened), POSIX quoting for the remote shell, the one-call preflight of
-;; a host, the `--settings' JSON of a remote session, the asynchronous read of
-;; a remote transcript title and the one-shot hand-off of the keychain password.
+;; a host, the `--settings' JSON of a remote session, the check of the keychain
+;; password and the asynchronous read of a remote transcript title.
 ;;
 ;; Remote commands are always run as `$SHELL -lc "/bin/sh -c SCRIPT"': the
 ;; login shell gives the PATH of an interactive login and `sh' gives a known
@@ -43,9 +43,6 @@ The remote host does not have the terminfo entry of the local terminal."
 
 (defvar claude-manager-remote--title-timeout 15
   "Seconds after which an asynchronous transcript read is killed.")
-
-(defvar claude-manager-remote--password-lifetime 120
-  "Seconds a registered password waits to be collected before it is dropped.")
 
 (defconst claude-manager-remote--id-regexp claude-manager-naming--uuid-regexp
   "Shape of a conversation id.")
@@ -491,23 +488,6 @@ timeout and nc paths are given to the embedded hook script."
                       '(:jq :timeout :nc) " "))))
 
 ;;; Keychain password
-
-(defvar claude-manager-remote--passwords (make-hash-table :test #'equal)
-  "Nonce -> password (or nil), waiting to be collected once by a remote.")
-
-(defun claude-manager-remote-register-password (nonce password)
-  "Register NONCE as waiting for PASSWORD (a string, or nil for none)."
-  (puthash nonce password claude-manager-remote--passwords)
-  (claude-manager-run-at claude-manager-remote--password-lifetime
-                         (lambda ()
-                           (remhash nonce claude-manager-remote--passwords))))
-
-(defun claude-manager-remote-take-password (nonce)
-  "Return the password of registered NONCE as a string, once.
-Return nil for an unknown NONCE, one without password or already collected."
-  (let ((password (gethash nonce claude-manager-remote--passwords)))
-    (remhash nonce claude-manager-remote--passwords)
-    (and (stringp password) password)))
 
 (defun claude-manager-remote--verify-password (remote password callback)
   "Check in the background that PASSWORD unlocks the keychain of REMOTE.

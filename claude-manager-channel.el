@@ -6,12 +6,12 @@
 ;;; Commentary:
 
 ;; The channel is a Unix socket server inside Emacs (design D1, D4, D5).  Hook
-;; scripts and the remote launch script send ONE JSON line per connection;
-;; `claude-manager-events-decode' validates it and nothing is ever evaluated.
-;; An `event' is applied by a 0 s timer and gets no reply; a `password' gets
-;; one JSON line back.  The socket lives in a private 0700 directory under a
-;; random name, so every Emacs has its own; it is opened by the first
-;; `claude-manager-channel-ensure', never by loading the package.
+;; scripts send ONE JSON line per connection; `claude-manager-events-decode'
+;; validates it and nothing is ever evaluated.  An `event' is applied by a 0 s
+;; timer, and the channel never writes to a connection.  The socket lives in a
+;; private 0700 directory under a random name, so every Emacs has its own; it is
+;; opened by the first `claude-manager-channel-ensure', never by loading the
+;; package.
 ;;
 ;; All mutable state of one instance is in `claude-manager-channel--state';
 ;; per-connection state lives on the connection, so filters never read it.
@@ -22,7 +22,6 @@
 (require 'subr-x)
 (require 'claude-manager-model)
 (require 'claude-manager-events)
-(require 'claude-manager-remote)
 
 (defconst claude-manager-channel--max-line 16384
   "Most bytes of one message, its newline included.")
@@ -61,27 +60,14 @@
   (process-put proc 'claude-manager-done t)
   (when (process-live-p proc) (delete-process proc)))
 
-(defun claude-manager-channel--reply (proc password)
-  "Write the JSON line carrying PASSWORD (a string or nil) to PROC."
-  (let ((json (json-serialize (list :password (or password :null)))))
-    (process-send-string
-     proc (concat (if (multibyte-string-p json)
-                      (encode-coding-string json 'utf-8)
-                    json)
-                  "\n"))))
-
-(defun claude-manager-channel--handle (proc line)
-  "Decode LINE, the message received on PROC, and act on it."
+(defun claude-manager-channel--handle (line)
+  "Decode LINE, a message received on the channel, and act on it."
   (let ((msg (claude-manager-events-decode
               (decode-coding-string line 'utf-8))))
-    (pcase (plist-get msg :op)
-      ('event
-       (claude-manager-run-at 0 #'claude-manager-events-receive
-                              (plist-get msg :emacs-id)
-                              (plist-get msg :event)))
-      ('password
-       (claude-manager-channel--reply
-        proc (claude-manager-remote-take-password (plist-get msg :nonce)))))))
+    (when (eq (plist-get msg :op) 'event)
+      (claude-manager-run-at 0 #'claude-manager-events-receive
+                             (plist-get msg :emacs-id)
+                             (plist-get msg :event)))))
 
 (defun claude-manager-channel--filter (proc text)
   "Accumulate TEXT from PROC; at the first newline handle the line and close."
@@ -93,7 +79,7 @@
            ((and nl (<= (1+ nl) claude-manager-channel--max-line))
             (process-put proc 'claude-manager-done t)
             (unwind-protect
-                (claude-manager-channel--handle proc (substring data 0 (1+ nl)))
+                (claude-manager-channel--handle (substring data 0 (1+ nl)))
               (claude-manager-channel--close-connection proc)))
            ((>= (length data) claude-manager-channel--max-line)
             (claude-manager-channel--close-connection proc))

@@ -19,13 +19,34 @@ so they do not consume the subscription. Remote sessions are tested with a fake
 `ssh` (`test/bin/ssh-stub`), which needs `netcat-openbsd` and `openssh`, already
 included in `manifest.scm`.
 
-There is also an optional test against a real SSH host, which checks the preflight
-check and the delivery of events through the forwarded socket (without launching
-`claude`). It is skipped unless you define `CLAUDE_MANAGER_TEST_SSH_HOST`; the host
-must accept `ssh -o BatchMode=yes` with your keys and have the remote programs:
+There are also two optional tests against a real SSH host. They are skipped unless you
+define `CLAUDE_MANAGER_TEST_SSH_HOST`; the host must accept `ssh -o BatchMode=yes` with
+your keys and have the remote programs:
 
 ```sh
-CLAUDE_MANAGER_TEST_SSH_HOST=mac guix shell --pure -m manifest.scm -- make test
+CLAUDE_MANAGER_TEST_SSH_HOST=mac guix shell --pure \
+  --preserve='^(CLAUDE_MANAGER_TEST_SSH_HOST|SSH_AUTH_SOCK)$' \
+  -m manifest.scm -- make test-ssh
+```
+
+`--preserve` is needed because `--pure` drops the variables, and the tests would be
+skipped.
+
+- One checks the preflight check and the delivery of events through the forwarded socket,
+  without launching `claude`. On a Mac, that check tries to unlock your keychain without a
+  password, as it does before every remote session; a locked keychain stays locked.
+- The other checks that the keychain password is typed at launch. It only runs on a
+  macOS host. It creates a throwaway keychain with an invented password in a
+  `/tmp/cm-keychain.XXXXXX` directory of the host, launches a fake `claude` with a right
+  password, a wrong one and the keychain already open, and deletes it all at the end.
+  It never uses, unlocks or locks your own keychain.
+
+If Emacs is killed halfway through the second one, clean up on the host, with the real
+name of the directory:
+
+```sh
+security delete-keychain /tmp/cm-keychain.XXXXXX/t.keychain-db
+rm -rf /tmp/cm-keychain.XXXXXX
 ```
 
 ## Writing tests
@@ -225,7 +246,7 @@ Each job checks that it is not running as root and runs `make compile` and
 `make -j4 test`; `make lint` runs only on 31.1, because the `checkdoc` of Emacs 30 also
 complains about the verb of some docstrings. Then `.github/scripts/check-skips` reads `test/.logs/all.log` and fails
 if any skipped test is not listed in `.github/ci-allowed-skips`, or if the same test name
-appears twice. Today that file allows only the test against a real SSH host, T28
+appears twice. Today that file allows only the two tests against a real SSH host, T28
 (coexistence with `claude-code.el`) and the sweep of sockets with the Spanish locale,
 which the runner may not have.
 

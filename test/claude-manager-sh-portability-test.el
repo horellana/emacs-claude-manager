@@ -149,12 +149,12 @@ N is how many there are and BODIES those that are not a complete script."
 ;;; The other scripts that run on the host
 
 (defun claude-manager-sh-portability-test--launch-script ()
-  "The launch script of a host with `security' and a password waiting."
+  "The launch script of a host with `security' and a password to type."
   (claude-manager-core--remote-script
    "/home/u/.cache/claude-manager/s.sock"
    '(:security "/usr/bin/security" :timeout "/usr/bin/timeout"
      :nc "/usr/bin/nc" :jq "/usr/bin/jq" :claude "/usr/bin/claude")
-   "/home/u/repo" '("--resume" "id") "0123abcd" "secret"))
+   "/home/u/repo" '("--resume" "id") "secret"))
 
 (defun claude-manager-sh-portability-test--stop-background-body ()
   "The script that the stop-background command gives to its `sh -c'."

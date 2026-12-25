@@ -2,25 +2,114 @@
 # Copyright (C) 2026 Hector Orellana
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Fake macOS `security'.  Only `unlock-keychain [KEYCHAIN]'; it reads all of
-# stdin.  SSH_STUB_KEYCHAIN=open unlocks this connection whatever stdin holds;
-# =locked unlocks only if stdin minus one trailing newline equals
-# $SSH_STUB_KEYCHAIN_PASSWORD.  The state is the marker
+# Fake macOS `security'.  Only `unlock-keychain [KEYCHAIN]'; any other command
+# is added to $HOME/.stub-keychain/refused and fails with exit 1.
+#
+# Two ways of getting the password, chosen like macOS does:
+# - In a session of its own (the caller ran it through `setsid') or on a
+#   connection without -t/-tt, it reads all of stdin and takes it, minus one
+#   trailing newline, as the password.
+# - On a connection with -t/-tt and still in its session, it asks on the
+#   terminal (the path in SSH_STUB_TTY), whatever stdin, stdout and stderr are:
+#   it discards what was typed before, prints `password to unlock NAME: ' with
+#   no newline (NAME is KEYCHAIN, or `default') and reads one line without
+#   echo.  A wrong or empty line, or end of input, gives exit 51.  It asks also
+#   when the keychain is already unlocked.  This was measured on macOS 27.2.1.
+#   With SSH_STUB_TTY=1 (stdin of ssh is not a terminal) there is nothing to
+#   ask on: it logs tty-prompt and fails, locked.
+#
+# SSH_STUB_KEYCHAIN=open unlocks this connection whatever stdin holds (on the
+# terminal the line must still be non-empty, and equal
+# $SSH_STUB_KEYCHAIN_PASSWORD if that is set); =locked unlocks only if the
+# password equals $SSH_STUB_KEYCHAIN_PASSWORD.  The state is the marker
 # $HOME/.stub-keychain/unlocked-$SSH_STUB_CONN (per connection).
-# SSH_STUB_KEYCHAIN_RELOCK=1: only the first password unlock succeeds.
-# With SSH_STUB_TTY set and no setsid of its own it models the tty prompt.
-# Exits 0, or $SSH_STUB_SECURITY_EXIT.  Logs counts and match/no-match to
-# $HOME/.stub-keychain/log, never the password.
-[ "$1" = unlock-keychain ] || { echo "security: unsupported command $1" >&2; exit 1; }
+# SSH_STUB_KEYCHAIN_RELOCK=1: only the first password unlock succeeds (on the
+# terminal the later ones exit 51).  SSH_STUB_SECURITY_EXIT overrides the exit
+# code.  SSH_STUB_SECURITY_GATE=FILE (under HOME if relative): before asking on
+# the terminal it creates $HOME/.stub-keychain/waiting and waits for FILE; it
+# gives up when the terminal goes away or after about a minute.
+#
+# Without a terminal it exits 0.  Logs counts and match/no-match to
+# $HOME/.stub-keychain/log, never the password; on the terminal the line is
+# `unlock conn=C tty echo=on|off typeahead-bytes=N match|no-match unlocked=0|1',
+# where echo is that of the terminal when it was called.
+# SSH_STUB_SECURITY_PROMPT replaces the text of the prompt on the terminal, as
+# another macOS might word it.
 dir="$HOME/.stub-keychain"
 mkdir -p "$dir"
+if [ "$1" != unlock-keychain ]; then
+  printf '%s\n' "$*" >> "$dir/refused"
+  echo "security: unsupported command $1" >&2
+  exit 1
+fi
+
+# Unlock this connection if the password PW is the right one and the keychain
+# did not lock again; set `verdict' and `unlock'.
+check() {
+  unlock=
+  if [ -n "$SSH_STUB_KEYCHAIN_PASSWORD" ] && [ "$1" = "$SSH_STUB_KEYCHAIN_PASSWORD" ]; then
+    verdict=match
+    n=0
+    [ -f "$dir/matches" ] && n=$(cat "$dir/matches")
+    n=$((n + 1))
+    echo "$n" > "$dir/matches"
+    if [ -n "$SSH_STUB_KEYCHAIN_RELOCK" ] && [ "$n" -gt 1 ]; then unlock=; else unlock=1; fi
+  else
+    verdict=no-match
+  fi
+}
+
 # Like macOS: with a controlling terminal (connection made with -t/-tt and
 # still in its session) the password is read from the tty, never stdin.
-# The stub cannot wait at a prompt: it logs tty-prompt and fails, locked.
 sid=$(ps -o sid= -p $$ 2>/dev/null | tr -d ' ')
 if [ -n "$SSH_STUB_TTY" ] && [ "$sid" != "$$" ]; then
-  printf 'unlock conn=%s tty-prompt unlocked=0\n' "${SSH_STUB_CONN:-none}" >> "$dir/log"
-  exit 51
+  if [ "$SSH_STUB_TTY" = 1 ]; then
+    printf 'unlock conn=%s tty-prompt unlocked=0\n' "${SSH_STUB_CONN:-none}" >> "$dir/log"
+    exit 51
+  fi
+  exec 4<>"$SSH_STUB_TTY"
+  echo=on
+  if stty -a <&4 | tr -s ' ;' '\n\n' | grep -qx -e -echo; then echo=off; fi
+  if [ -n "$SSH_STUB_SECURITY_GATE" ]; then
+    gate=$SSH_STUB_SECURITY_GATE
+    case $gate in /*) ;; *) gate=$HOME/$gate ;; esac
+    : > "$dir/waiting"
+    n=0
+    while [ ! -e "$gate" ]; do
+      n=$((n + 1))
+      if [ "$n" -gt 1200 ] || ! stty -g <&4 >/dev/null 2>&1; then exit 51; fi
+      sleep 0.05
+    done
+  fi
+  saved=$(stty -g <&4)
+  # Discard what was typed before asking: without -icanon an unfinished line
+  # can be read too.  Echo stays off from here until the line is read.
+  stty -echo -icanon min 0 time 0 <&4
+  ahead=$(dd bs=4096 count=1 <&4 2>/dev/null | wc -c | tr -d ' ')
+  stty "$saved" <&4
+  stty -echo <&4
+  printf '%s' "${SSH_STUB_SECURITY_PROMPT:-password to unlock ${2:-default}: }" >&4
+  pw=
+  IFS= read -r pw <&4 || pw=
+  stty "$saved" <&4
+  printf '\n' >&4
+  verdict=no-match
+  unlock=
+  if [ -n "$pw" ]; then
+    if [ "$SSH_STUB_KEYCHAIN" = open ] && [ -z "$SSH_STUB_KEYCHAIN_PASSWORD" ]; then
+      verdict=match
+      unlock=1
+    else
+      check "$pw"
+    fi
+  fi
+  code=51
+  if [ "$verdict" = match ] && [ -n "$unlock" ]; then code=0; fi
+  if [ "$SSH_STUB_KEYCHAIN" = open ]; then unlock=1; fi
+  if [ -n "$unlock" ]; then : > "$dir/unlocked-${SSH_STUB_CONN:-none}"; fi
+  printf 'unlock conn=%s tty echo=%s typeahead-bytes=%s %s unlocked=%s\n' \
+    "${SSH_STUB_CONN:-none}" "$echo" "$ahead" "$verdict" "${unlock:-0}" >> "$dir/log"
+  exit "${SSH_STUB_SECURITY_EXIT:-$code}"
 fi
 pw=$(cat; printf x)
 pw=${pw%x}
@@ -32,17 +121,7 @@ unlock=
 verdict=
 case ${SSH_STUB_KEYCHAIN:-} in
   open) unlock=1; verdict=open ;;
-  locked)
-    if [ -n "$SSH_STUB_KEYCHAIN_PASSWORD" ] && [ "$pw" = "$SSH_STUB_KEYCHAIN_PASSWORD" ]; then
-      verdict=match
-      n=0
-      [ -f "$dir/matches" ] && n=$(cat "$dir/matches")
-      n=$((n + 1))
-      echo "$n" > "$dir/matches"
-      if [ -n "$SSH_STUB_KEYCHAIN_RELOCK" ] && [ "$n" -gt 1 ]; then unlock=; else unlock=1; fi
-    else
-      verdict=no-match
-    fi ;;
+  locked) check "$pw" ;;
   *) verdict=none ;;
 esac
 if [ -n "$unlock" ]; then : > "$dir/unlocked-${SSH_STUB_CONN:-none}"; fi

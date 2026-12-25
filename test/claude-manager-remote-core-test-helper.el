@@ -91,15 +91,15 @@ Both are forms evaluated at each question; the prompts are recorded."
 
 (defmacro claude-manager-remote-core-test-with-locked-keychain (extra-env &rest body)
   "Like `claude-manager-remote-core-test-with' on a Mac whose keychain is locked.
-EXTRA-ENV is a list of more stub environment entries.  The password cache is
-empty before and after BODY."
+EXTRA-ENV is a list of more stub environment entries, which win over those of
+the locked Mac.  The password cache is empty before and after BODY."
   (declare (indent 1))
   `(claude-manager-remote-core-test-with
      :programs '("uname" "claude" "git" "security")
-     :env (append '("SSH_STUB_UNAME=Darwin" "SSH_STUB_AUTH"
+     :env (append ,extra-env
+                  '("SSH_STUB_UNAME=Darwin" "SSH_STUB_AUTH"
                     "SSH_STUB_KEYCHAIN=locked"
-                    "SSH_STUB_KEYCHAIN_PASSWORD=Zq7-correct-pw")
-                  ,extra-env)
+                    "SSH_STUB_KEYCHAIN_PASSWORD=Zq7-correct-pw"))
      (let ((password-cache t)
            (password-cache-expiry 60))
        (password-cache-remove claude-manager-remote-core-test--password-key)
