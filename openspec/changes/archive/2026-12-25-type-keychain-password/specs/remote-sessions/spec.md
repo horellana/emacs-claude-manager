@@ -14,6 +14,11 @@ When a launch has a keychain password, the system SHALL type it in the terminal 
 - **WHEN** 30 seconds pass
 - **THEN** nothing has been typed in the terminal and nothing is typed if the request appears later
 
+#### Scenario: The user answers first
+- **GIVEN** a launch whose password has not been typed yet
+- **WHEN** the user types in the terminal of the session
+- **THEN** the system forgets the password and types nothing later
+
 #### Scenario: The request appears again
 - **GIVEN** a session whose password was already typed
 - **WHEN** the same text of the request appears again in its terminal, for example written by Claude Code

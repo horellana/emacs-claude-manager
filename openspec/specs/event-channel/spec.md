@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Private channel through which sessions launched from Emacs, local or remote, send their hook events and request data from Emacs, without letting anyone who can connect to it execute code in Emacs.
+Private channel through which sessions launched from Emacs, local or remote, send their hook events to Emacs, without letting anyone who can connect to it execute code in Emacs.
 
 ## Requirements
 
@@ -21,7 +21,7 @@ Emacs SHALL receive session events through its own channel, which only interpret
 - **AND** its events reach the panel even if the Emacs server is not running
 
 ### Requirement: Message format
-Each request SHALL be a single line with a JSON object terminated by a newline, of at most 16 KiB (16384 bytes, newline included), and only one per connection. The object MUST have `v` equal to `1` and `op` equal to `event` or `password`, with exactly the fields of that operation. A message that does not follow the format MUST be discarded without a response and without changing any state.
+Each message SHALL be a single line with a JSON object terminated by a newline, of at most 16 KiB (16384 bytes, newline included), and only one per connection. The object MUST have `v` equal to `1` and `op` equal to `event`, with exactly the fields of that operation. A message that does not follow the format MUST be discarded without changing any state. The channel MUST NOT send anything to whoever connects to it.
 
 #### Scenario: Unknown version
 - **WHEN** an otherwise valid event message arrives with `v` equal to `2`
@@ -42,6 +42,10 @@ Each request SHALL be a single line with a JSON object terminated by a newline, 
 #### Scenario: Fragmented message
 - **WHEN** a valid message arrives split into several chunks within the time limit
 - **THEN** it is processed as if it had arrived whole
+
+#### Scenario: A process asks for a password
+- **WHEN** a process sends a message with `op` equal to `password`, also while a remote session is being launched with one
+- **THEN** the connection is closed without an answer
 
 ### Requirement: Event operation
 An `event` message SHALL carry `emacs_id`, the UUID that identifies the session in Emacs, and `event`, an object with at least `hook_event_name` (one of the events the system registers) and `session_id` (a UUID). The optional event fields SHALL be texts of bounded length; fields inside `event` that the system does not know MUST be ignored. A valid event SHALL produce the same effect on the session as today and has no response.
@@ -67,19 +71,6 @@ An `event` message SHALL carry `emacs_id`, the UUID that identifies the session 
 #### Scenario: Unknown event name
 - **WHEN** an event arrives whose `hook_event_name` is not one of those the system registers
 - **THEN** it is discarded and the session does not change state
-
-### Requirement: Password operation
-A `password` message SHALL carry `nonce`, 8 hexadecimal characters. If the nonce is registered and has not been used, Emacs SHALL respond with one JSON line carrying the associated password in `password` (or `null` if there is none) and forget it. An unknown, expired or already used nonce SHALL be answered with `password` set to `null`. The password MUST NOT be delivered more than once.
-
-#### Scenario: First request for a nonce
-- **GIVEN** a remote launch that registered a nonce with a password
-- **WHEN** the host requests the password with that nonce
-- **THEN** it receives the password once
-
-#### Scenario: Second request for the same nonce
-- **GIVEN** a nonce whose password was already delivered
-- **WHEN** any process requests it again with that nonce
-- **THEN** the response carries `password` set to `null`
 
 ### Requirement: Channel limits
 The channel SHALL close a connection that does not complete its line within 5 seconds and SHALL accept at most 32 connections open at once, closing those that exceed the cap. Receiving a message MUST be limited to accumulating and queueing; its effect SHALL be applied in a deferred way, without blocking Emacs or the sending process.
