@@ -1,0 +1,20 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/home/user/.claude/projects/-home-user-proj/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/home/user/proj",
+  "prompt_id": "00000000-0000-4000-8000-0000000000aa",
+  "hook_event_name": "Elicitation",
+  "mcp_server_name": "form",
+  "message": "Accept the plan?",
+  "mode": "form",
+  "requested_schema": {
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean",
+        "title": "OK",
+        "default": true
+      }
+    }
+  }
+}

@@ -9,12 +9,23 @@ validates the line, queues it, and the work is deferred with timers, so receivin
 events does not block Emacs. The state is deduced from those events and from the
 death of the process, not from interpreting the text of the terminal.
 
+The list of background tasks of a payload is not sent: the script sends two integers,
+`pending_agents` (subagents and workflows) and `pending_tasks` (the rest), so the commands and
+descriptions of the tasks do not reach Emacs. The script prints nothing, so answering a
+permission or a form of an MCP server stays with you. The fields are listed in
+[Hook fields](development.md#hook-fields).
+
 The one exception is the status mark of the terminal title. No hook runs when a
 permission dialog is approved (the next one comes after the tool), so a change
 from `✳` to a working mark (`◐`, `◑`, `◒`, `◓`) moves a session in `PERMISSION`
 to `WORKING`. Any other mark, or a title without one, changes nothing. Emacs also
 remembers who is asking, the main conversation or a subagent, so that the events
-of the others do not clear the warning.
+of the others do not clear the warning. A form of an MCP server does not say who opened
+it, so it is remembered apart, and only its own answer clears it. In `PERMISSION`,
+while the last mark is `✳` the dialog is still open, and no start or end of a tool,
+nor answer to a form, clears it, whoever it comes from. Without a mark, those events
+clear the warning of their own conversation, so one tool that ends can hide the dialog
+of another (see [States](usage.md#states)).
 
 The absolute paths of `jq`, `timeout` and `nc` that Emacs found are passed to the
 script, which uses exactly those binaries even if Claude's `PATH` is different. If
@@ -48,6 +59,8 @@ server (`server.el`), which is no longer started or needed:
   links are followed), and never treats the path as a remote file name.
 - The context window size of an event is used only if it is an integer between 1
   and 100,000,000; otherwise it is ignored and the rest of the event applies.
+- Each number of pending background work is used only if it is an integer between 0
+  and 10,000; otherwise it counts as absent and the rest of the event applies.
 - The macOS keychain password is delivered only once per nonce.
 
 Accepted risk: any process of your own user, including the agent itself (it sees

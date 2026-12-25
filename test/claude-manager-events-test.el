@@ -93,7 +93,7 @@
     (and (eq (plist-get msg :op) 'event) (plist-get msg :event))))
 
 (defun claude-manager-events-test--send (session name &rest fields)
-  "Send hook event NAME with FIELDS (alist-style plist of strings) for SESSION."
+  "Send hook event NAME with FIELDS (a plist) for SESSION."
   (let ((alist `((hook_event_name . ,name)
                  (session_id . ,(or (plist-get fields :session-id)
                                     (claude-manager-session-claude-session-id session))))))
@@ -105,6 +105,10 @@
       (push (cons 'tool_name (plist-get fields :tool-name)) alist))
     (when (plist-get fields :agent-id)
       (push (cons 'agent_id (plist-get fields :agent-id)) alist))
+    (when (plist-get fields :pending-agents)
+      (push (cons 'pending_agents (plist-get fields :pending-agents)) alist))
+    (when (plist-get fields :pending-tasks)
+      (push (cons 'pending_tasks (plist-get fields :pending-tasks)) alist))
     (claude-manager-test-deliver
      (claude-manager-test-event-line (claude-manager-session-id session) alist))))
 
@@ -179,7 +183,7 @@
     (let ((s (claude-manager-events-test--session 'working)))
       (claude-manager-events-test--send-fixture
        s "notification-permission-prompt" nil '((notification_type . "idle_prompt")))
-      (should (eq 'working (claude-manager-session-state s))))))
+      (should (eq 'done (claude-manager-session-state s))))))
 
 (ert-deftest claude-manager-events-non-ascii-payload-is-decoded-as-utf-8 ()
   (claude-manager-events-test--with-env
@@ -358,7 +362,9 @@
     (should (eq 'event (plist-get msg :op)))
     (should (equal claude-manager-events-test--eid (plist-get msg :emacs-id)))
     (should (= 6 (length msg)))
-    (should (= 16 (length ev)))
+    (should (= 20 (length ev)))
+    (should-not (plist-get ev :pending-agents))
+    (should-not (plist-get ev :pending-tasks))
     (should (equal "PreToolUse" (plist-get ev :name)))
     (should (equal claude-manager-events-test--old-id (plist-get ev :session-id)))
     (should (equal "idle_prompt" (plist-get ev :notification-type)))
@@ -374,7 +380,8 @@
               (claude-manager-events-test--event "Stop")))))
     (should (equal "Stop" (plist-get ev :name)))
     (dolist (key '(:notification-type :reason :transcript-path :tool-name :agent-id
-                   :context-window-size))
+                   :context-window-size :pending-agents :pending-tasks))
+      (should (plist-member ev key))
       (should-not (plist-get ev key)))))
 
 (ert-deftest claude-manager-events-decode-accepts-the-line-with-or-without-its-newline ()
@@ -1674,7 +1681,7 @@ the conversation id of SESSION."
   (claude-manager-events-test--with-env
     (let ((s (claude-manager-events-test--session 'working)))
       (claude-manager-events-test--ask s "a1")
-      (should (eq 'working
+      (should (eq 'done
                   (claude-manager-events-test--state-after
                    s "Notification" :notification-type "idle_prompt"
                    :session-id claude-manager-events-test--new-id))))))
@@ -1863,6 +1870,231 @@ the conversation id of SESSION."
        (cons 'session_id claude-manager-events-test--new-id))
       (should (eq 'working (claude-manager-session-state s)))
       (should (eql 1000000 (claude-manager-session-context-window s))))))
+
+;;; Pending background work (show-pending-background-work)
+
+(defun claude-manager-events-test--counted-stop (name agents tasks)
+  "JSON text of event NAME with the JSON texts AGENTS and TASKS as its numbers."
+  (format (concat "{\"hook_event_name\":\"%s\",\"session_id\":\"%s\","
+                  "\"pending_agents\":%s,\"pending_tasks\":%s}")
+          name claude-manager-events-test--old-id agents tasks))
+
+(defun claude-manager-events-test--decoded-counts (agents tasks)
+  "Decode a Stop with the JSON texts AGENTS and TASKS as its numbers."
+  (claude-manager-events-test--decoded-event
+   (claude-manager-events-test--raw-envelope
+    (claude-manager-events-test--counted-stop "Stop" agents tasks))))
+
+(defun claude-manager-events-test--idle-prompt (session)
+  "Send the notification that Claude Code has been idle for SESSION."
+  (claude-manager-events-test--send session "Notification"
+                                    :notification-type "idle_prompt"))
+
+(defun claude-manager-events-test--should-have-no-mark (session)
+  "Check that SESSION shows no pending task: the slot is nil or 0."
+  (should (memql (claude-manager-session-pending-tasks session) '(nil 0))))
+
+(ert-deftest claude-manager-events-decode-keeps-a-plausible-number-of-pending-work ()
+  "B7: 0, 1 and 10000, for each of the two numbers."
+  (dolist (n '(0 1 10000))
+    (ert-info ((number-to-string n))
+      (let ((ev (claude-manager-events-test--decoded-counts
+                 (number-to-string n) "2")))
+        (should (eql n (plist-get ev :pending-agents)))
+        (should (eql 2 (plist-get ev :pending-tasks))))
+      (let ((ev (claude-manager-events-test--decoded-counts
+                 "2" (number-to-string n))))
+        (should (eql 2 (plist-get ev :pending-agents)))
+        (should (eql n (plist-get ev :pending-tasks)))))))
+
+(ert-deftest claude-manager-events-decode-ignores-an-invalid-number-of-pending-work-and-keeps-the-event ()
+  "B8: the invalid number counts as absent; the other one is kept."
+  (dolist (bad '("-1" "10001" "100000000000000000000000000000" "1.5" "1.0"
+                 "\"1\"" "true" "false" "null" "[]" "{}"))
+    (ert-info ((format "pending_agents %s" bad))
+      (let ((ev (claude-manager-events-test--decoded-counts bad "2")))
+        (should (equal "Stop" (plist-get ev :name)))
+        (should (plist-member ev :pending-agents))
+        (should-not (plist-get ev :pending-agents))
+        (should (eql 2 (plist-get ev :pending-tasks)))))
+    (ert-info ((format "pending_tasks %s" bad))
+      (let ((ev (claude-manager-events-test--decoded-counts "2" bad)))
+        (should (equal "Stop" (plist-get ev :name)))
+        (should (plist-member ev :pending-tasks))
+        (should-not (plist-get ev :pending-tasks))
+        (should (eql 2 (plist-get ev :pending-agents)))))))
+
+(ert-deftest claude-manager-events-a-turn-ending-with-a-subagent-running-stays-working ()
+  "B9: also when the user is looking; the time of the state does not change."
+  (dolist (stop '("Stop" "StopFailure"))
+    (dolist (visible '(nil t))
+      (ert-info ((format "%s, visible: %s" stop visible))
+        (claude-manager-events-test--with-env
+          (let ((s (claude-manager-events-test--session 'working))
+                (claude-manager-events-visible-function (lambda (_) visible)))
+            (claude-manager-test-set-clock 200.0)
+            (should (eq 'working (claude-manager-events-test--state-after
+                                  s stop :pending-agents 1)))
+            (should (= 1.0 (claude-manager-session-changed-at s)))))))))
+
+(ert-deftest claude-manager-events-a-turn-with-a-subagent-is-done-only-when-claude-finishes ()
+  "B11: the measured sequence, with `SubagentStop' of agents never started."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'idle))
+          (claude-manager-events-visible-function (lambda (_) nil))
+          (states nil))
+      (dolist (event '(("UserPromptSubmit")
+                       ("PreToolUse" :tool-name "Agent")
+                       ("PostToolUse" :tool-name "Agent")
+                       ("SubagentStart" :agent-id "a1")
+                       ("Stop" :pending-agents 1 :pending-tasks 0)
+                       ("PreToolUse" :tool-name "Bash" :agent-id "a1")
+                       ("SubagentStop" :agent-id "x1"
+                        :pending-agents 1 :pending-tasks 0)
+                       ("PostToolUse" :tool-name "Bash" :agent-id "a1")
+                       ("SubagentStop" :agent-id "a1"
+                        :pending-agents 1 :pending-tasks 0)
+                       ("UserPromptSubmit")
+                       ("Stop" :pending-agents 0 :pending-tasks 0)
+                       ("SubagentStop" :agent-id "x2"
+                        :pending-agents 0 :pending-tasks 0)))
+        (push (apply #'claude-manager-events-test--state-after s event) states))
+      (should (equal (append (make-list 10 'working) '(done done))
+                     (nreverse states))))))
+
+(ert-deftest claude-manager-events-an-idle-claude-ends-the-turn-its-subagents-left-working ()
+  "B12: DONE, or IDLE when the user is looking."
+  (dolist (case '((nil done) (t idle)))
+    (pcase-let ((`(,visible ,state) case))
+      (ert-info ((format "visible: %s" visible))
+        (claude-manager-events-test--with-env
+          (let ((s (claude-manager-events-test--session 'working))
+                (claude-manager-events-visible-function (lambda (_) visible)))
+            (should (eq 'working (claude-manager-events-test--state-after
+                                  s "Stop" :pending-agents 1)))
+            (should (eq 'working (claude-manager-events-test--state-after
+                                  s "SubagentStop" :agent-id "a1")))
+            (claude-manager-events-test--idle-prompt s)
+            (should (eq state (claude-manager-session-state s)))))))))
+
+(ert-deftest claude-manager-events-an-idle-claude-changes-no-state-but-working ()
+  "B13: guard."
+  (dolist (visible '(nil t))
+    (dolist (state '(done idle dead needs-permission))
+      (ert-info ((format "%s, visible: %s" state visible))
+        (claude-manager-events-test--with-env
+          (let ((s (claude-manager-events-test--session
+                    (if (eq state 'needs-permission) 'working state)))
+                (claude-manager-events-visible-function (lambda (_) visible)))
+            (when (eq state 'needs-permission)
+              (claude-manager-test-set-clock 1.0)
+              (claude-manager-events-test--ask s))
+            (claude-manager-test-set-clock 200.0)
+            (claude-manager-events-test--idle-prompt s)
+            (should (eq state (claude-manager-session-state s)))
+            (should (= 1.0 (claude-manager-session-changed-at s)))))))))
+
+(ert-deftest claude-manager-events-every-end-of-turn-notifies-subscribers-once ()
+  "B14: also without a change of state."
+  (dolist (stop '("Stop" "StopFailure"))
+    (dolist (case '((working working nil 1)
+                    (done done nil nil)
+                    (idle idle t nil)
+                    (working done nil nil)))
+      (pcase-let ((`(,from ,to ,visible ,agents) case))
+        (ert-info ((format "%s from %s to %s" stop from to))
+          (claude-manager-events-test--with-env
+            (let ((s (claude-manager-events-test--session from))
+                  (claude-manager-events-visible-function (lambda (_) visible))
+                  (calls 0))
+              (add-hook 'claude-manager-session-event-functions
+                        (lambda (&rest _) (cl-incf calls)))
+              (claude-manager-events-test--send s stop :pending-agents agents)
+              (should (eq to (claude-manager-session-state s)))
+              (should (= 1 calls)))))))))
+
+(ert-deftest claude-manager-events-a-turn-that-reports-no-pending-work-ends-as-before ()
+  "B18: without the numbers, or with invalid ones, DONE or IDLE and no mark."
+  (dolist (numbers '(nil
+                     (:pending-agents "1" :pending-tasks "1")
+                     (:pending-agents -1 :pending-tasks -1)
+                     (:pending-agents 1.5 :pending-tasks 10001)))
+    (dolist (case '((nil done) (t idle)))
+      (pcase-let ((`(,visible ,state) case))
+        (ert-info ((format "numbers %S, visible: %s" numbers visible))
+          (claude-manager-events-test--with-env
+            (let ((s (claude-manager-events-test--session 'working))
+                  (claude-manager-events-visible-function (lambda (_) visible)))
+              (apply #'claude-manager-events-test--send s "Stop" numbers)
+              (should (eq state (claude-manager-session-state s)))
+              (claude-manager-events-test--should-have-no-mark s))))))))
+
+(ert-deftest claude-manager-events-the-number-of-pending-tasks-stays-until-a-turn-replaces-it ()
+  "B19: a Stop without the number, and a SubagentStop with one, keep it."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working))
+          (claude-manager-events-visible-function (lambda (_) nil)))
+      (claude-manager-events-test--send s "Stop" :pending-tasks 2)
+      (should (eql 2 (claude-manager-session-pending-tasks s)))
+      (claude-manager-events-test--send s "Stop")
+      (should (eql 2 (claude-manager-session-pending-tasks s)))
+      (claude-manager-events-test--send s "StopFailure" :pending-tasks 3)
+      (should (eql 3 (claude-manager-session-pending-tasks s)))
+      (claude-manager-events-test--send s "SubagentStop"
+                                        :agent-id "a1" :pending-tasks 9)
+      (should (eql 3 (claude-manager-session-pending-tasks s))))))
+
+(ert-deftest claude-manager-events-the-end-of-the-process-clears-the-pending-tasks ()
+  "B21: the resumed session starts without them."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send s "Stop" :pending-tasks 1)
+      (should (eql 1 (claude-manager-session-pending-tasks s)))
+      (claude-manager-events-apply s (list :name 'process-exit))
+      (should-not (claude-manager-session-pending-tasks s))
+      (claude-manager-events-apply s (list :name 'resume))
+      (should-not (claude-manager-session-pending-tasks s)))))
+
+(ert-deftest claude-manager-events-a-new-conversation-clears-the-pending-tasks ()
+  "B21: unless the event that brings it reports its own."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send s "Stop" :pending-tasks 1)
+      (should (eql 1 (claude-manager-session-pending-tasks s)))
+      (claude-manager-events-test--send
+       s "UserPromptSubmit" :session-id claude-manager-events-test--new-id)
+      (should-not (claude-manager-session-pending-tasks s))))
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'working)))
+      (claude-manager-events-test--send s "Stop" :pending-tasks 1)
+      (claude-manager-events-test--send
+       s "Stop" :pending-tasks 2
+       :session-id claude-manager-events-test--new-id)
+      (should (eql 2 (claude-manager-session-pending-tasks s))))))
+
+(ert-deftest claude-manager-events-a-late-stop-on-a-dead-session-leaves-no-pending-tasks ()
+  "B22."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'dead)))
+      (claude-manager-events-test--send s "Stop" :pending-tasks 1)
+      (claude-manager-events-apply s (list :name 'resume))
+      (should (eq 'idle (claude-manager-session-state s)))
+      (should-not (claude-manager-session-pending-tasks s)))))
+
+(ert-deftest claude-manager-events-a-new-number-of-pending-tasks-redraws-once ()
+  "B23: the same number again redraws nothing."
+  (claude-manager-events-test--with-env
+    (let ((s (claude-manager-events-test--session 'idle))
+          (claude-manager-events-visible-function (lambda (_) t))
+          (redraws 0))
+      (add-hook 'claude-manager-redraw-functions (lambda (&rest _) (cl-incf redraws)))
+      (claude-manager-events-test--send s "Stop" :pending-tasks 1)
+      (claude-manager-test-run-timers)
+      (should (eq 'idle (claude-manager-session-state s)))
+      (should (= 1 redraws))
+      (claude-manager-events-test--send s "Stop" :pending-tasks 1)
+      (claude-manager-test-run-timers)
+      (should (= 1 redraws)))))
 
 (provide 'claude-manager-events-test)
 ;;; claude-manager-events-test.el ends here

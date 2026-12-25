@@ -271,7 +271,8 @@
 (defconst claude-manager-remote-test--events
   '("UserPromptSubmit" "PreToolUse" "PostToolUse" "PostToolUseFailure"
     "PermissionRequest" "Notification" "Stop" "StopFailure" "Interrupt"
-    "SessionEnd" "SubagentStart" "SubagentStop"))
+    "SessionEnd" "SubagentStart" "SubagentStop" "Elicitation"
+    "ElicitationResult"))
 
 (defconst claude-manager-remote-test--tool-events
   '("PreToolUse" "PostToolUse" "PostToolUseFailure" "PermissionRequest"))
@@ -289,7 +290,7 @@
     (alist-get 'hooks (json-parse-string json :object-type 'alist
                                          :array-type 'list))))
 
-(ert-deftest claude-manager-remote-settings-register-the-twelve-events-with-wildcard-on-tool-events ()
+(ert-deftest claude-manager-remote-settings-register-the-fourteen-events-with-wildcard-on-tool-events ()
   (let ((hooks (claude-manager-remote-test--settings-hooks)))
     (should (equal (sort (mapcar (lambda (e) (symbol-name (car e))) hooks)
                          #'string<)
@@ -309,7 +310,7 @@
                              (alist-get 'command
                                         (car (alist-get 'hooks (cadr e)))))
                            hooks)))
-    (should (= 12 (length commands)))
+    (should (= 14 (length commands)))
     (should (cl-every #'stringp commands))
     (should (= 1 (length (delete-dups (copy-sequence commands)))))))
 

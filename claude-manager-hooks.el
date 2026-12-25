@@ -17,7 +17,8 @@
 (defconst claude-manager-hooks--events
   '("UserPromptSubmit" "PreToolUse" "PostToolUse" "PostToolUseFailure"
     "PermissionRequest" "Notification" "Stop" "StopFailure" "Interrupt"
-    "SessionEnd" "SubagentStart" "SubagentStop"))
+    "SessionEnd" "SubagentStart" "SubagentStop" "Elicitation"
+    "ElicitationResult"))
 
 (defconst claude-manager-hooks--tool-events
   '("PreToolUse" "PostToolUse" "PostToolUseFailure" "PermissionRequest"))

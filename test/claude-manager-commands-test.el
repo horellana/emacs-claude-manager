@@ -439,6 +439,7 @@
                      ("x" . claude-manager-forget-session)
                      ("R" . claude-manager-resume-session)
                      ("g" . claude-manager-refresh)
+                     ("a" . claude-manager-next-waiting)
                      ("n" . next-line)
                      ("p" . previous-line)
                      ("?" . claude-manager-dispatch)))
@@ -484,7 +485,8 @@
                        ("k" . claude-manager-kill-session)
                        ("x" . claude-manager-forget-session)
                        ("R" . claude-manager-resume-session)
-                       ("g" . claude-manager-refresh)))
+                       ("g" . claude-manager-refresh)
+                       ("a" . claude-manager-next-waiting)))
       (ert-info ((car binding))
         (should (equal (car binding) (alist-get (cdr binding) suffixes)))))))
 

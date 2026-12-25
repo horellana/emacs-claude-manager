@@ -12,6 +12,7 @@
 
 ;;; Code:
 
+(require 'seq)
 (require 'subr-x)
 (require 'tabulated-list)
 (require 'transient)
@@ -54,6 +55,11 @@ by `claude-manager-create' (locally, or by the remote preflight)."
   "Return the session on the current line, or signal `user-error'."
   (claude-manager-core--session (claude-manager--row-id)))
 
+(defun claude-manager--terminal (session)
+  "Return the live terminal buffer of SESSION, or nil."
+  (when-let* ((handle (claude-manager-session-handle session)))
+    (claude-manager-host-buffer handle)))
+
 ;;;###autoload
 (defun claude-manager ()
   "Open the panel of Claude Code sessions."
@@ -70,12 +76,75 @@ by `claude-manager-create' (locally, or by the remote preflight)."
 (defun claude-manager-visit ()
   "Show the terminal buffer of the session on this line."
   (interactive)
-  (let* ((session (claude-manager--row-session))
-         (handle (claude-manager-session-handle session))
-         (buffer (and handle (claude-manager-host-buffer handle))))
+  (let ((buffer (claude-manager--terminal (claude-manager--row-session))))
     (unless buffer
       (user-error "Session is dead; resume it with R"))
     (switch-to-buffer buffer)))
+
+(defvar claude-manager--visited-waiting nil
+  "Waiting sessions already shown by `claude-manager-next-waiting'.
+A list of (ID . CHANGED-AT), so a session that changes state is new again.")
+
+(defun claude-manager--waiting-key (session)
+  "Return what identifies SESSION in its present state."
+  (cons (claude-manager-session-id session)
+        (claude-manager-session-changed-at session)))
+
+(defun claude-manager--waiting-sessions ()
+  "Return the sessions that need the user, in the order of the panel."
+  (seq-filter (lambda (session)
+                (memq (claude-manager-session-attention-state session)
+                      '(needs-permission done)))
+              (claude-manager-panel-sort (claude-manager-sessions))))
+
+(defun claude-manager--current-p (session)
+  "Return non-nil if the user is on SESSION: its row or its terminal."
+  (if (derived-mode-p 'claude-manager-panel-mode)
+      (equal (claude-manager-session-id session) (tabulated-list-get-id))
+    (eq (current-buffer) (claude-manager--terminal session))))
+
+(defun claude-manager--show-row (id)
+  "Show the panel in the selected window, with point on the row of ID."
+  (pop-to-buffer-same-window (claude-manager-panel-open))
+  (goto-char (point-min))
+  (while (not (or (eobp) (equal id (tabulated-list-get-id))))
+    (forward-line 1)))
+
+;;;###autoload
+(defun claude-manager-next-waiting ()
+  "Visit the next session that needs you, in the order of the panel.
+Repeating it goes through all of them before returning to one already
+visited.  A session without a terminal is shown as its row in the panel."
+  (interactive)
+  (claude-manager-startup)
+  (let* ((waiting (claude-manager--waiting-sessions))
+         (others (seq-remove #'claude-manager--current-p waiting))
+         (keys (mapcar #'claude-manager--waiting-key waiting)))
+    ;; Entries of sessions no longer waiting are dropped, so it stays small.
+    (setq claude-manager--visited-waiting
+          (seq-filter (lambda (key) (member key keys))
+                      claude-manager--visited-waiting))
+    (cond
+     ((null waiting) (message "No Claude session needs you"))
+     ;; On the row of the only one, the user is not in its terminal yet.
+     ((and (null others)
+           (not (and (derived-mode-p 'claude-manager-panel-mode)
+                     (claude-manager--terminal (car waiting)))))
+      (message "No other Claude session needs you"))
+     (t
+      (let* ((candidates (or others waiting))
+             (next (or (seq-find
+                        (lambda (session)
+                          (not (member (claude-manager--waiting-key session)
+                                       claude-manager--visited-waiting)))
+                        candidates)
+                       (progn (setq claude-manager--visited-waiting nil)
+                              (car candidates))))
+             (buffer (claude-manager--terminal next)))
+        (push (claude-manager--waiting-key next) claude-manager--visited-waiting)
+        (if buffer
+            (switch-to-buffer buffer)
+          (claude-manager--show-row (claude-manager-session-id next))))))))
 
 (defun claude-manager-create-session ()
   "Start a new session in a directory read from the user."
@@ -137,6 +206,7 @@ On a row whose operation waits in CONFIRM, ask its question and go on."
   "Menu of the Claude session panel."
   [["Session"
     ("RET" "Open" claude-manager-visit)
+    ("a" "Next waiting" claude-manager-next-waiting)
     ("c" "Create" claude-manager-create-session)
     ("R" "Resume" claude-manager-resume-session)
     ("k" "Kill" claude-manager-kill-session)
@@ -148,6 +218,7 @@ On a row whose operation waits in CONFIRM, ask its question and go on."
 
 (let ((map claude-manager-panel-mode-map))
   (define-key map (kbd "RET") #'claude-manager-visit)
+  (define-key map (kbd "a") #'claude-manager-next-waiting)
   (define-key map (kbd "c") #'claude-manager-create-session)
   (define-key map (kbd "r") #'claude-manager-rename-session)
   (define-key map (kbd "t") #'claude-manager-edit-tags)

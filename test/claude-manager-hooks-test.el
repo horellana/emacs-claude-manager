@@ -25,7 +25,8 @@
 (defconst claude-manager-hooks-test-events
   '("UserPromptSubmit" "PreToolUse" "PostToolUse" "PostToolUseFailure"
     "PermissionRequest" "Notification" "Stop" "StopFailure" "Interrupt"
-    "SessionEnd" "SubagentStart" "SubagentStop"))
+    "SessionEnd" "SubagentStart" "SubagentStop" "Elicitation"
+    "ElicitationResult"))
 
 (defconst claude-manager-hooks-test-tool-events
   '("PreToolUse" "PostToolUse" "PostToolUseFailure" "PermissionRequest"))
@@ -57,7 +58,7 @@
              " "))
 
 (ert-deftest claude-manager-hooks-settings-json-command-is-script-id-socket-jq-timeout-nc ()
-  "T81: valid JSON with exactly the 12 events, each the exact 6-argument quoted command."
+  "T81: valid JSON with exactly the 14 events, each the exact 6-argument quoted command."
   (let* ((claude-manager-hooks-script "/opt/cm/bin/claude manager-hook")
          (id claude-manager-hook-test-id)
          (socket "/tmp/cm-abc/0123456789abcdef.sock")
@@ -107,13 +108,62 @@
                   (claude-manager-hooks-settings-json
                    claude-manager-hook-test-id "/tmp/cm-abc/server"
                    claude-manager-hooks-test-fake-programs))))
-    (should (= 12 (length (alist-get 'hooks parsed))))
+    (should (= 14 (length (alist-get 'hooks parsed))))
     (dolist (event '("SubagentStart" "SubagentStop"))
       (ert-info (event)
         (let ((entries (alist-get (intern event) (alist-get 'hooks parsed))))
           (should (= 1 (length entries)))
           (should-not (assq 'matcher (car entries)))
           (should (stringp (claude-manager-hooks-test--command parsed event))))))))
+
+;;; Forms of MCP servers
+
+(ert-deftest claude-manager-hooks-settings-json-registers-the-elicitation-events-without-matcher ()
+  "D16"
+  (let* ((claude-manager-hooks-script "/opt/cm/bin/claude-manager-hook")
+         (parsed (claude-manager-hooks-test--parse
+                  (claude-manager-hooks-settings-json
+                   claude-manager-hook-test-id "/tmp/cm-abc/server"
+                   claude-manager-hooks-test-fake-programs))))
+    (dolist (event '("Elicitation" "ElicitationResult"))
+      (ert-info (event)
+        (let ((entries (alist-get (intern event) (alist-get 'hooks parsed))))
+          (should (= 1 (length entries)))
+          (should-not (assq 'matcher (car entries)))
+          (should (stringp (claude-manager-hooks-test--command parsed event))))))))
+
+(ert-deftest claude-manager-hooks-settings-command-of-a-form-leaves-the-answer-to-the-user ()
+  "D15: the generated command reports the event and prints nothing."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (cl-loop
+     for (event fixture) in '(("Elicitation" "elicitation")
+                              ("ElicitationResult" "elicitation-result"))
+     do (ert-info (event)
+          (claude-manager-hook-test-with-recorder socket
+            (pcase-let*
+                ((`(,jq ,timeout ,nc) (claude-manager-hook-test-programs))
+                 (claude-manager-hooks-script claude-manager-hook-test-script)
+                 (json (claude-manager-hooks-settings-json
+                        claude-manager-hook-test-id socket
+                        (list :jq jq :timeout timeout :nc nc)))
+                 (cmd (claude-manager-hooks-test--command
+                       (claude-manager-hooks-test--parse json) event))
+                 (res (claude-manager-hook-test-run
+                       "sh" (list "-c" cmd)
+                       (claude-manager-test-fixture fixture))))
+              (should (eql 0 (plist-get res :code)))
+              (should (equal "" (plist-get res :out)))
+              (should (equal "" (plist-get res :err)))
+              (let ((lines (claude-manager-hook-test-wait-lines)))
+                (should (= 1 (length lines)))
+                (should (equal event
+                               (plist-get
+                                (plist-get (claude-manager-events-decode
+                                            (claude-manager-hook-test-line-text
+                                             (car lines)))
+                                           :event)
+                                :name)))))))))) 
 
 ;;; Dependency check (T129-T131)
 
@@ -369,7 +419,7 @@
       (let* ((claude-manager-scroll-speed value)
              (parsed (claude-manager-hooks-test--settings)))
         (should-not (assq 'env parsed))
-        (should (= 12 (length (alist-get 'hooks parsed))))))))
+        (should (= 14 (length (alist-get 'hooks parsed))))))))
 
 ;;; Customization labels
 
