@@ -1601,5 +1601,84 @@ answer is not kept, so the next create asks again."
          (claude-manager-local-operations-test--create two))
         (should (= 2 (length (claude-manager-test-fake-nc-runs fake))))))))
 
+;;; A registry that cannot be written, and an `nc' killed by a signal
+
+(defmacro claude-manager-local-operations-test--unwritable (warnings &rest body)
+  "Run BODY with the registry failing to save, collecting warnings in WARNINGS.
+Each element of WARNINGS is (TYPE MESSAGE)."
+  (declare (indent 1))
+  `(let ((,warnings nil))
+     (cl-letf (((symbol-function 'claude-manager-registry-save)
+                (lambda (&rest _) (error "disk full")))
+               ((symbol-function 'display-warning)
+                (lambda (type message &rest _)
+                  (push (list type message) ,warnings))))
+       ,@body)))
+
+(defun claude-manager-local-operations-test--created-unsaved (handle warnings)
+  "Check that the create of HANDLE succeeded and WARNINGS tells of the save."
+  (let ((s (plist-get handle :value)))
+    (should (equal (list (list 'ok s nil)) (plist-get handle :calls)))
+    (let ((id (claude-manager-session-id s)))
+      (should (eq s (claude-manager-session-get id)))
+      (should (eq 'idle (claude-manager-session-state s)))
+      (should (claude-manager-host-live-p (claude-manager-session-handle s)))
+      (should-not (claude-manager-operation-get id))
+      (should-not (claude-manager-operation-step id)))
+    (should (member '(claude-manager
+                      "Cannot save the session registry: disk full")
+                    warnings))
+    (should (= 1 (claude-manager-local-operations-test--starts)))))
+
+(ert-deftest claude-manager-creating-with-a-known-nc-succeeds-and-warns-when-the-registry-cannot-be-saved ()
+  "R1: Claude is running, so the create ends ok; the save failure is a warning."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (let ((dir (claude-manager-core-test-mkdir "proj")))
+      (claude-manager-local-operations-test--unwritable warnings
+        (let ((h (claude-manager-local-operations-test--create dir)))
+          (claude-manager-local-operations-test--created-unsaved h warnings))))))
+
+(ert-deftest claude-manager-creating-with-an-unchecked-nc-succeeds-and-warns-when-the-registry-cannot-be-saved ()
+  "R1: the same after the check of `nc': the callback still hears ok, once."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (let ((dir (claude-manager-core-test-mkdir "proj")))
+      (claude-manager-test-with-fake-nc (fake 'gate)
+        (claude-manager-local-operations-test--unwritable warnings
+          (let ((h (claude-manager-local-operations-test--create dir)))
+            (should-not (plist-get h :calls))
+            (claude-manager-test-fake-nc-open fake)
+            (claude-manager-test-await-handle h)
+            (claude-manager-local-operations-test--created-unsaved
+             h warnings)))))))
+
+(ert-deftest claude-manager-an-nc-killed-by-a-signal-after-printing-help-is-checked-again ()
+  "R2: the create fails naming `nc', but no answer is kept about it."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let ((dir (claude-manager-core-test-mkdir "proj")))
+      (claude-manager-test-with-fake-nc (fake 'killed)
+        (let* ((h (claude-manager-local-operations-test--create dir))
+               (id (claude-manager-session-id (plist-get h :value))))
+          (claude-manager-test-await-handle h)
+          (pcase-let ((`(,status ,err)
+                       (claude-manager-local-operations-test--result h)))
+            (should (eq 'error status))
+            (should (string-match-p "\\_<nc\\_>" err)))
+          (claude-manager-local-operations-test--no-session id))
+        (should (= 0 (claude-manager-local-operations-test--starts)))
+        (should (eq 'unknown (claude-manager-hooks-nc-status
+                              (list :nc (plist-get fake :nc)))))
+        (claude-manager-test-fake-nc-set-mode fake 'unix)
+        (claude-manager-local-operations-test--launched-ok
+         (claude-manager-local-operations-test--create dir))
+        (should (= 2 (length (claude-manager-test-fake-nc-runs fake))))
+        (should (= 1 (claude-manager-local-operations-test--starts)))))))
+
 (provide 'claude-manager-local-operations-test)
 ;;; claude-manager-local-operations-test.el ends here

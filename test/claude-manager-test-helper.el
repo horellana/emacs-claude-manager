@@ -703,6 +703,7 @@ synchronous signal from FORM propagates unchanged."
 ;;   `no-unix'  help without -U
 ;;   `hang'     prints the help with -U, then waits on a child `sleep'
 ;;   `gate'     waits until the gate is opened, then like `unix'
+;;   `killed'   prints the help without -U and is then killed by SIGKILL
 ;; Every wait is bounded, so nothing outlives a failed test for long.
 
 (defconst claude-manager-test--nc-help-unix
@@ -737,6 +738,9 @@ quote) and `:nc', the program.  Must run inside `claude-manager-test-with-env'."
               (funcall help claude-manager-test--nc-help-unix) " ;;\n"
               "  no-unix) " log "\n    "
               (funcall help claude-manager-test--nc-help-no-unix) " ;;\n"
+              "  killed) " log "\n    "
+              (funcall help claude-manager-test--nc-help-no-unix) "\n"
+              "    kill -9 $$ ;;\n"
               "  hang) " (funcall help claude-manager-test--nc-help-unix) "\n"
               "    sleep 30 &\n"
               "    echo $! >> " (funcall q :pids) "\n"

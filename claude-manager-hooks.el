@@ -59,8 +59,8 @@ An answer counts only for the same path and modification time."
 (defun claude-manager-hooks-nc-record (nc mtime exit output)
   "Keep what `NC -h' says; return non-nil if NC supports Unix sockets (`-U').
 MTIME is the modification time of NC read before it ran, EXIT its status, nil
-if it was killed at the time limit, and OUTPUT its stdout and stderr.  Only a
-definite answer is kept: it ran in time and either exited 0 or printed its help
+if it was killed, and OUTPUT its stdout and stderr.  Only a definite answer is
+kept: it ended by itself in time and either exited 0 or printed its help
 \(OpenBSD nc exits non-zero then).  Anything else is asked again."
   (when (and exit (or (eql exit 0) (not (string-empty-p output))))
     ;; With its case: `-u' is UDP.

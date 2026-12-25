@@ -158,7 +158,7 @@ LABEL names its terminal buffer."
                  (claude-manager-sessions))))
 
 (defun claude-manager-core--save-now ()
-  "Write the registry as it is now, for the deferred save timer."
+  "Write the registry as it is now; a failure is only a warning."
   (setq claude-manager-core--save-timer nil)
   (condition-case err
       (claude-manager-core--save)
@@ -988,17 +988,18 @@ CALLBACK is that of the caller."
                          (claude-manager-session-created session) now))
                  (claude-manager-core--launch
                   session programs (list "--session-id" id))
+                 ;; Claude is running: a failed save only warns.
                  (claude-manager-core--op-finish
-                  op 'ok nil #'claude-manager-core--save))))))
+                  op 'ok nil #'claude-manager-core--save-now))))))
       session)))
 
 (defun claude-manager-core--run-local-async (argv timeout callback)
   "Run the program ARGV in the background, with no stdin and stderr dropped.
 Return the process at once; it is the only one started.  CALLBACK is called
-exactly once with (EXIT STDOUT), EXIT being nil when the call took more than
-TIMEOUT seconds and was killed, with its children.  Calling the function in the
-process property `claude-manager-abort' ends the call at once, as a timeout
-does."
+exactly once with (EXIT STDOUT), EXIT being nil when a signal ended it or it
+took more than TIMEOUT seconds and was killed, with its children.  Calling the
+function in the process property `claude-manager-abort' ends the call at once,
+as a timeout does."
   (let* ((out (generate-new-buffer " *claude-manager-local*"))
          (done nil) (timer nil) (proc nil))
     (cl-labels
@@ -1020,7 +1021,10 @@ does."
                       :coding 'utf-8
                       :sentinel (lambda (p _event)
                                   (unless (process-live-p p)
-                                    (finish (process-exit-status p))))))
+                                    ;; A signal is no exit: its number is not
+                                    ;; a status.
+                                    (finish (and (eq (process-status p) 'exit)
+                                                 (process-exit-status p)))))))
         (error (kill-buffer out) (signal (car failure) (cdr failure))))
       (process-put proc 'claude-manager-abort (lambda () (finish nil)))
       (setq timer (claude-manager-run-at timeout (lambda () (finish nil))))
