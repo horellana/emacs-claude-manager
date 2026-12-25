@@ -22,8 +22,9 @@
 ;; /tmp/cm-keychain.XXXXXX.
 ;;
 ;; Run it with:
-;;   CLAUDE_MANAGER_TEST_SSH_HOST=mac guix shell --pure -m manifest.scm -- \
-;;     make test
+;;   CLAUDE_MANAGER_TEST_SSH_HOST=mac guix shell --pure \
+;;     --preserve='^(CLAUDE_MANAGER_TEST_SSH_HOST|SSH_AUTH_SOCK)$' \
+;;     -m manifest.scm -- make test-ssh
 
 ;;; Code:
 
@@ -59,6 +60,8 @@ Emacs keeps serving its sockets meanwhile.  Return (EXIT . OUTPUT)."
          (proc (make-process
                 :name "cm-real-ssh" :buffer buf :noquery t
                 :connection-type 'pipe :coding 'utf-8
+                ;; The default sentinel would write in the output.
+                :sentinel #'ignore
                 :command (append (list claude-manager-remote-ssh-test--real-ssh
                                        "-o" "BatchMode=yes"
                                        "-o" "ConnectTimeout=10"
