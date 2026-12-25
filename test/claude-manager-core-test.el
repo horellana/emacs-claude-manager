@@ -124,15 +124,87 @@
     (should-not (claude-manager-core-test--starts))))
 
 (ert-deftest claude-manager-create-when-the-backend-cannot-start-fails-and-leaves-nothing ()
-  "T87: a backend start error becomes a user-error; nothing is registered or saved."
+  "T87, T8 (async-nc-check): with `nc' already checked, a backend start error is a
+user-error at once; the callback is not called and nothing is left."
   :tags '(:integration)
   (claude-manager-core-test-with
     (setf (claude-manager-core-test-backend-fail claude-manager-backend) t)
-    (let ((dir (claude-manager-core-test-mkdir "proj")))
-      (should-error (claude-manager-create dir) :type 'user-error)
+    (let* ((dir (claude-manager-core-test-mkdir "proj"))
+           (calls nil)
+           (ids nil)
+           (probe (lambda (_backend id &rest _) (push id ids))))
+      (advice-add 'claude-manager-host-start :before probe
+                  '((name . cm-test-core-failing-start)))
+      (unwind-protect
+          (should-error (claude-manager-create
+                         dir (lambda (&rest args) (push args calls)))
+                        :type 'user-error)
+        (advice-remove 'claude-manager-host-start 'cm-test-core-failing-start))
+      (claude-manager-core-test-flush)
+      (should-not calls)
+      (should (= 1 (length ids)))
+      (should-not (claude-manager-operation-get (car ids)))
+      (should-not (claude-manager-operation-step (car ids)))
       (should-not (claude-manager-sessions))
       (should-not (file-exists-p claude-manager-registry-file))
       (should-not (claude-manager-core-test--starts)))))
+
+(ert-deftest claude-manager-create-with-a-checked-nc-is-finished-when-it-returns ()
+  "T7 (async-nc-check): IDLE, live, saved and the callback already called once."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let* ((dir (claude-manager-core-test-mkdir "proj"))
+           (h (claude-manager-test-start (claude-manager-create dir)))
+           (s (plist-get h :value)))
+      (should (equal (list (list 'ok s nil)) (plist-get h :calls)))
+      (should (eq 'idle (claude-manager-session-state s)))
+      (should (claude-manager-host-live-p (claude-manager-session-handle s)))
+      (should (claude-manager-core-test-saved-entry (claude-manager-session-id s)))
+      (should-not (claude-manager-operation-step (claude-manager-session-id s)))
+      (should-not (claude-manager-test-live-helper-processes)))))
+
+(ert-deftest claude-manager-an-unusable-nc-does-not-hide-the-errors-found-before-it ()
+  "T19 (async-nc-check): missing directory, live session, no conversation and
+directory gone are still reported at once, without calling back."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let ((live (claude-manager-core-test-create "live"))
+          (blank (claude-manager-core-test-create "blank"))
+          (gone (claude-manager-core-test-create "gone"))
+          (calls nil))
+      (claude-manager-core-test-die blank)
+      (setf (claude-manager-session-claude-session-id blank) nil)
+      (claude-manager-core-test-die gone)
+      (delete-directory (claude-manager-session-dir gone) t)
+      (claude-manager-test-with-fake-nc (fake 'no-unix)
+        (claude-manager-test-record-nc (plist-get fake :nc) 0 "usage: nc [-h]")
+        (let ((callback (lambda (&rest args) (push args calls))))
+          (cl-loop
+           for (type text thunk)
+           in (list
+               (list 'user-error "No such directory"
+                     (lambda ()
+                       (claude-manager-create
+                        (expand-file-name "no-such-dir" (getenv "HOME"))
+                        callback)))
+               (list 'user-error "not dead"
+                     (lambda ()
+                       (claude-manager-resume (claude-manager-session-id live)
+                                              callback)))
+               (list 'user-error "no conversation"
+                     (lambda ()
+                       (claude-manager-resume (claude-manager-session-id blank)
+                                              callback)))
+               (list 'error "no longer exists"
+                     (lambda ()
+                       (claude-manager-resume (claude-manager-session-id gone)
+                                              callback))))
+           do (ert-info (text)
+                (let ((err (should-error (funcall thunk) :type type)))
+                  (should (string-search text (error-message-string err)))))))
+        (claude-manager-core-test-flush)
+        (should-not calls)
+        (should-not (claude-manager-test-fake-nc-runs fake))))))
 
 ;;; The channel instead of the Emacs server
 
@@ -209,25 +281,6 @@
         (claude-manager-core-test-flush)
         (should (equal "WORKING" (nth 0 (claude-manager-core-test-row id))))
         (should-not (and (processp server-process) (process-live-p server-process)))))))
-
-(ert-deftest claude-manager-create-with-an-nc-without-unix-sockets-refuses-and-leaves-nothing ()
-  "T87: an nc lacking -U is a user-error naming nc; no process, session, file or row."
-  :tags '(:integration)
-  (claude-manager-core-test-with
-    (claude-manager-startup)
-    (claude-manager-panel-open)
-    (let ((dir (claude-manager-core-test-mkdir "proj"))
-          (exec-path (cons (expand-file-name "remote-nc-no-unix"
-                                             claude-manager-test-bin-dir)
-                           exec-path)))
-      (let ((err (should-error (claude-manager-create dir) :type 'user-error)))
-        (should (string-match-p "\\_<nc\\_>" (error-message-string err))))
-      (claude-manager-core-test-flush)
-      (should-not (claude-manager-core-test--starts))
-      (should (= 0 (claude-manager-core-test--live-count)))
-      (should-not (claude-manager-sessions))
-      (should-not (file-exists-p claude-manager-registry-file))
-      (should-not (claude-manager-core-test-rows)))))
 
 (ert-deftest claude-manager-create-with-a-foreign-channel-directory-refuses-naming-it-and-launches-nothing ()
   "T90: a channel directory open to group or others is a user-error naming it; nothing starts."

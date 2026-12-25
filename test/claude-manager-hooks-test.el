@@ -222,102 +222,95 @@
         (ert-info (name)
           (should (claude-manager-hooks-test--mentions-p msg name)))))))
 
-(ert-deftest claude-manager-hooks-programs-rejects-an-nc-without-unix-sockets-naming-nc ()
-  "T80: an nc whose -h output lacks -U is refused with an error naming nc."
-  (claude-manager-test-with-env
-    (let* ((exec-path (cons (expand-file-name "remote-nc-no-unix"
-                                              claude-manager-test-bin-dir)
-                            exec-path))
-           (err (should-error (claude-manager-hooks-programs)
-                              :type 'user-error))
-           (msg (error-message-string err)))
-      (should (claude-manager-hooks-test--mentions-p msg "nc")))))
+;;; The check of `nc' (async-nc-check)
 
 (defvar claude-manager-hooks--nc-cache)
 
-(defun claude-manager-hooks-test--fake-nc (dir counter help)
-  "Create DIR/nc, a program printing HELP for -h and logging each run in COUNTER."
-  (make-directory dir t)
-  (let ((nc (expand-file-name "nc" dir)))
-    (with-temp-file nc
-      (insert "#!/bin/sh\necho run >> " (shell-quote-argument counter) "\n"
-              "cat <<'EOF'\n" help "\nEOF\n"))
-    (set-file-modes nc #o755)
+(declare-function claude-manager-hooks-nc-status "claude-manager-hooks"
+                  (programs))
+
+(defun claude-manager-hooks-test--plain-nc (name)
+  "Create an empty file standing for the `nc' NAME and return its path."
+  (let ((nc (expand-file-name name claude-manager-test-root)))
+    (write-region "" nil nc nil 'silent)
     nc))
 
-(defun claude-manager-hooks-test--runs (counter)
-  "How many times the fake nc logged a run in COUNTER."
-  (if (file-exists-p counter)
-      (with-temp-buffer (insert-file-contents counter)
-                        (count-lines (point-min) (point-max)))
-    0))
+(ert-deftest claude-manager-hooks-only-a-definite-answer-of-nc-h-says-whether-nc-is-usable ()
+  "T1 (async-nc-check): exit and output of `nc -h' give usable, unusable or unknown."
+  (claude-manager-test-with-env
+    (let ((case-fold-search t))
+      (cl-loop
+       for (name exit output usable status)
+       in '(("exit 0 with -U" 0 "\t-U\t\tUse UNIX domain socket\n" t ok)
+            ("exit 1 with -U" 1 "usage: nc [-U] [-h]\n" t ok)
+            ("exit 0 without -U" 0 "usage: nc [-h]\n" nil bad)
+            ("exit 1 without -U" 1 "usage: nc [-h]\n" nil bad)
+            ("exit 0, no output" 0 "" nil bad)
+            ("failed without output" 3 "" nil unknown)
+            ("killed at the time limit" nil "usage: nc [-U]\n" nil unknown)
+            ("-Ux is another option" 0 "usage: nc [-Ux]\n" nil bad)
+            ("only -u, UDP" 0 "usage: nc [-46uvz]\n\t-u\t\tUDP mode\n" nil bad))
+       for i from 0
+       do (ert-info (name)
+            (let* ((claude-manager-hooks--nc-cache nil)
+                   (nc (claude-manager-hooks-test--plain-nc (format "nc%d" i)))
+                   (recorded (claude-manager-test-record-nc nc exit output)))
+              (should (eq usable (and recorded t)))
+              (should (eq status (claude-manager-hooks-nc-status
+                                  (list :nc nc))))))))))
 
-(ert-deftest claude-manager-hooks-programs-probes-each-nc-binary-once ()
-  "D8: the nc -h probe runs once per nc binary (path + mtime); a cached no-U still refuses."
-  :tags '(:integration)
+(ert-deftest claude-manager-hooks-an-answer-about-nc-counts-only-for-that-program-as-it-was ()
+  "T2 (async-nc-check): another path or modification time is unknown again."
   (claude-manager-test-with-env
     (let* ((claude-manager-hooks--nc-cache nil)
-           (counter (expand-file-name "runs" claude-manager-test-root))
-           (dir-a (expand-file-name "nc-a" claude-manager-test-root))
-           (dir-b (expand-file-name "nc-b" claude-manager-test-root))
-           (nc-a (claude-manager-hooks-test--fake-nc
-                  dir-a counter "usage: nc [-U] [-h]"))
-           (exec-path (cons dir-a exec-path)))
-      ;; Two calls, one probe.
-      (should (equal nc-a (plist-get (claude-manager-hooks-programs) :nc)))
-      (should (equal nc-a (plist-get (claude-manager-hooks-programs) :nc)))
-      (should (= 1 (claude-manager-hooks-test--runs counter)))
-      ;; A new modification time probes again.
-      (set-file-times nc-a (time-add (current-time) 100))
-      (claude-manager-hooks-programs)
-      (should (= 2 (claude-manager-hooks-test--runs counter)))
-      (claude-manager-hooks-programs)
-      (should (= 2 (claude-manager-hooks-test--runs counter)))
-      ;; A different nc first on the path probes again, once; it has no -U.
-      (let* ((nc-b (claude-manager-hooks-test--fake-nc
-                    dir-b counter "usage: nc [-h]"))
-             (exec-path (cons dir-b exec-path)))
-        (dotimes (_ 2)
-          (let ((err (should-error (claude-manager-hooks-programs)
-                                   :type 'user-error)))
-            (should (claude-manager-hooks-test--mentions-p
-                     (error-message-string err) "nc"))))
-        (should (= 3 (claude-manager-hooks-test--runs counter)))
-        (ignore nc-b)))))
+           (nc (claude-manager-hooks-test--plain-nc "nc"))
+           (other (claude-manager-hooks-test--plain-nc "other-nc"))
+           (old (file-attribute-modification-time (file-attributes nc))))
+      (claude-manager-test-record-nc nc 0 "-U")
+      (should (eq 'ok (claude-manager-hooks-nc-status (list :nc nc))))
+      (should (eq 'unknown (claude-manager-hooks-nc-status (list :nc other))))
+      (set-file-times nc (time-add old 100))
+      (should (eq 'unknown (claude-manager-hooks-nc-status (list :nc nc))))
+      ;; An answer about the program as it was before it changed.
+      (claude-manager-hooks-nc-record nc old 0 "-U")
+      (should (eq 'unknown (claude-manager-hooks-nc-status (list :nc nc)))))))
 
-(ert-deftest claude-manager-hooks-programs-does-not-cache-a-failed-nc-probe ()
-  "D8: only a definite answer (normal exit) is cached; a failing probe refuses and the next call probes again."
+(ert-deftest claude-manager-hooks-programs-starts-no-process-for-an-nc-not-checked-yet ()
+  "T3 (async-nc-check): an unknown `nc' is returned with the others; nothing runs."
   :tags '(:integration)
   (claude-manager-test-with-env
-    (let* ((claude-manager-hooks--nc-cache nil)
-           (counter (expand-file-name "runs" claude-manager-test-root))
-           (dir (expand-file-name "nc-flaky" claude-manager-test-root))
-           (nc (expand-file-name "nc" dir))
-           (exec-path (cons dir exec-path)))
-      (make-directory dir t)
-      ;; Fails transiently: exits non-zero without any output.
-      (with-temp-file nc
-        (insert "#!/bin/sh\necho run >> " (shell-quote-argument counter)
-                "\nexit 3\n"))
-      (set-file-modes nc #o755)
-      (let ((err (should-error (claude-manager-hooks-programs)
-                               :type 'user-error)))
-        (should (claude-manager-hooks-test--mentions-p
-                 (error-message-string err) "nc")))
-      (should (= 1 (claude-manager-hooks-test--runs counter)))
-      ;; The same binary, now healthy (same path; keep the mtime to prove the
-      ;; failure was not cached under it).
-      (let ((mtime (file-attribute-modification-time (file-attributes nc))))
-        (with-temp-file nc
-          (insert "#!/bin/sh\necho run >> " (shell-quote-argument counter)
-                  "\necho 'usage: nc [-U] [-h]'\n"))
-        (set-file-modes nc #o755)
-        (set-file-times nc mtime))
-      (should (equal nc (plist-get (claude-manager-hooks-programs) :nc)))
-      (should (= 2 (claude-manager-hooks-test--runs counter)))
-      ;; The definite answer is now cached.
-      (claude-manager-hooks-programs)
-      (should (= 2 (claude-manager-hooks-test--runs counter))))))
+    (claude-manager-test-with-fake-nc (fake 'no-unix)
+      (let* ((claude-manager-hooks--nc-cache nil)
+             (before (process-list))
+             (programs (claude-manager-hooks-programs)))
+        (should (equal (list :claude (executable-find "claude")
+                             :jq (executable-find "jq")
+                             :timeout (executable-find "timeout")
+                             :nc (plist-get fake :nc))
+                       programs))
+        (should-not (claude-manager-test-fake-nc-runs fake))
+        (should (equal before (process-list)))))))
+
+(ert-deftest claude-manager-hooks-programs-refuses-at-once-an-nc-known-to-lack-unix-sockets ()
+  "T4 (async-nc-check): the old error, naming `nc'; a missing program is reported first."
+  (claude-manager-test-with-env
+    (claude-manager-test-with-fake-nc (fake 'no-unix)
+      (let ((claude-manager-hooks--nc-cache nil)
+            (nc (plist-get fake :nc)))
+        (claude-manager-test-record-nc nc 0 "usage: nc [-h]")
+        (should (equal (claude-manager-test-nc-unusable-text nc)
+                       (cadr (should-error (claude-manager-hooks-programs)
+                                           :type 'user-error))))
+        ;; The same `nc', and no jq anywhere.
+        (let* ((others (claude-manager-test-link-programs
+                        (expand-file-name "no-jq" claude-manager-test-root)
+                        '("claude" "timeout")))
+               (exec-path (list (plist-get fake :dir) others))
+               (msg (cadr (should-error (claude-manager-hooks-programs)
+                                        :type 'user-error))))
+          (should (claude-manager-hooks-test--mentions-p msg "jq"))
+          (should-not (claude-manager-hooks-test--mentions-p msg "nc")))
+        (should-not (claude-manager-test-fake-nc-runs fake))))))
 
 (ert-deftest claude-manager-removed-server-entry-points-are-gone ()
   "T117: the server.el entry points and the password hand-off no longer exist."
