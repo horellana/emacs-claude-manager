@@ -71,10 +71,21 @@ and nothing is asked. If not (for example, after a reboot without logging in to 
 desktop), the operation pauses in `CONFIRM`; with `R` on the row, Emacs asks in
 the minibuffer for the Mac's login password, without showing it, and checks it
 before launching anything: if it is wrong, there is an error that names the host
-and the session is not created. It is only kept in memory if `password-cache` is
-not nil, and then for `password-cache-expiry`; with `password-cache` set to nil it
-is asked every time. It is never written to disk and does not appear in the
-arguments of any process or in the terminal.
+and the session is not created. A password with control characters is refused in the
+same way.
+
+When the session starts, macOS asks for the password again in its terminal, before
+Claude Code starts, and Emacs types it there once. The password is not shown, but the
+line `password to unlock default: ` may stay visible at the top of the terminal. If
+macOS refuses it, Claude Code does not start, the terminal says that the keychain
+could not be unlocked and the row moves to `DEAD`. If macOS does not ask within 30
+seconds, Emacs forgets the password: if the request appears later, type it in the
+terminal or kill the session with `k`.
+
+The password is only kept in memory after that if `password-cache` is not nil, and
+then for `password-cache-expiry`; with `password-cache` set to nil it is asked every
+time. It is never written to disk and does not appear in the arguments of any process
+or in the terminal.
 
 ## Connection loss and resuming
 
@@ -101,9 +112,9 @@ row shows `RESUMING` and Emacs stays free.
 While a remote session is alive, the socket forwarded with `ssh -R` is that of this
 Emacs's event channel (not the Emacs server, which is no longer used), in
 `~/.cache/claude-manager` on the remote host. That channel only accepts one-line
-JSON messages and never evaluates anything: a process on the remote host that
-reaches it cannot execute code in your Emacs. What it can do, just as locally, is
-send fake events (see [Event channel security](how-it-works.md#event-channel-security)).
+JSON messages with events, never answers and never evaluates anything: a process on
+the remote host that reaches it cannot execute code in your Emacs. What it can do,
+just as locally, is send fake events (see [Event channel security](how-it-works.md#event-channel-security)).
 
 ## Claude configuration on the remote
 
