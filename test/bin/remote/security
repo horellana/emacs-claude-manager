@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Hector Orellana
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Fake macOS `security'.  Only `unlock-keychain [KEYCHAIN]'.
+# Fake macOS `security'.  Only `unlock-keychain [KEYCHAIN]'; any other command
+# is added to $HOME/.stub-keychain/refused and fails with exit 1.
 #
 # Two ways of getting the password, chosen like macOS does:
 # - In a session of its own (the caller ran it through `setsid') or on a
@@ -32,9 +33,15 @@
 # $HOME/.stub-keychain/log, never the password; on the terminal the line is
 # `unlock conn=C tty echo=on|off typeahead-bytes=N match|no-match unlocked=0|1',
 # where echo is that of the terminal when it was called.
-[ "$1" = unlock-keychain ] || { echo "security: unsupported command $1" >&2; exit 1; }
+# SSH_STUB_SECURITY_PROMPT replaces the text of the prompt on the terminal, as
+# another macOS might word it.
 dir="$HOME/.stub-keychain"
 mkdir -p "$dir"
+if [ "$1" != unlock-keychain ]; then
+  printf '%s\n' "$*" >> "$dir/refused"
+  echo "security: unsupported command $1" >&2
+  exit 1
+fi
 
 # Unlock this connection if the password PW is the right one and the keychain
 # did not lock again; set `verdict' and `unlock'.
@@ -81,7 +88,7 @@ if [ -n "$SSH_STUB_TTY" ] && [ "$sid" != "$$" ]; then
   ahead=$(dd bs=4096 count=1 <&4 2>/dev/null | wc -c | tr -d ' ')
   stty "$saved" <&4
   stty -echo <&4
-  printf 'password to unlock %s: ' "${2:-default}" >&4
+  printf '%s' "${SSH_STUB_SECURITY_PROMPT:-password to unlock ${2:-default}: }" >&4
   pw=
   IFS= read -r pw <&4 || pw=
   stty "$saved" <&4

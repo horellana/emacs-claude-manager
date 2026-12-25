@@ -399,6 +399,35 @@ Only a keychain created by the test is named; the keychains of the host are as b
                                (string-search "create-keychain" arg))
                              (plist-get call :argv)))))))
 
+(ert-deftest claude-manager-the-real-keychain-test-goes-past-the-macos-check-on-a-mac ()
+  "On a host that says Darwin the launch test goes on to ask for the default keychain.
+The fake `security' refuses, so it stops there with nothing created.  Without
+this, a check that never passes would skip the test on every Mac."
+  :tags '(:integration)
+  (claude-manager-remote-test-with
+    :programs '("uname" "claude" "git" "security")
+    :env '("SSH_STUB_UNAME=Darwin" "CLAUDE_MANAGER_TEST_SSH_HOST=testhost")
+    (let* ((claude-manager-remote-ssh-test--real-ssh
+            claude-manager-remote-test-stub)
+           ;; Whatever Emacs still has to run when a process ends, its sentinel
+           ;; above all, runs before the output is read: otherwise it is a
+           ;; matter of timing whether a sentinel spoils that output.
+           (drain (lambda (&rest _) (accept-process-output nil 0.1)))
+           (result nil))
+      (unwind-protect
+          (progn
+            (advice-add 'claude-manager-test-wait-for-process :after drain)
+            (setq result
+                  (ert-run-test
+                   (ert-get-test
+                    'claude-manager-real-host-launch-types-the-password-of-a-throwaway-keychain))))
+        (advice-remove 'claude-manager-test-wait-for-process drain))
+      (should (equal "default-keychain\n"
+                     (claude-manager-remote-test-read ".stub-keychain/refused")))
+      (should (ert-test-skipped-p result))
+      ;; `uname' and that question, and nothing after them.
+      (should (= 2 (length (claude-manager-remote-test-calls)))))))
+
 (ert-deftest claude-manager-the-real-host-test-is-skipped-without-its-variable ()
   "T119: with CLAUDE_MANAGER_TEST_SSH_HOST unset, T120 is skipped, never failed."
   :tags '(:integration)

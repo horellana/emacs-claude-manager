@@ -248,6 +248,45 @@ The remote script is generated at create time, so BODY must contain the creates.
       (claude-manager-remote-pipeline-test--should-authenticated)
       (claude-manager-remote-pipeline-test--should-one-answered-prompt))))
 
+(ert-deftest claude-manager-a-password-typed-by-hand-within-the-time-leaves-nothing-to-type-later ()
+  "An unrecognised prompt answered by the user before 30 s: the usual prompt text printed by claude gets nothing."
+  :tags '(:integration)
+  (claude-manager-remote-pipeline-test-with-password
+      '("SSH_STUB_SECURITY_PROMPT=Enter the keychain password: ")
+    (let ((say (claude-manager-remote-core-test--ctl "say")))
+      (make-directory (file-name-directory say) t)
+      (write-region "password to unlock default: " nil say nil 'silent))
+    (let ((s (claude-manager-remote-core-test-create "proj")))
+      (claude-manager-remote-pipeline-test--wait-shows
+       s "Enter the keychain password:")
+      (should-not (claude-manager-remote-pipeline-test--tty-lines))
+      ;; Typed in the terminal, as the user does.
+      (save-window-excursion
+        (switch-to-buffer (claude-manager-host-buffer
+                           (claude-manager-session-handle s)))
+        (execute-kbd-macro
+         (concat claude-manager-remote-core-test--password "\r")))
+      (claude-manager-remote-pipeline-test--should-authenticated)
+      (claude-manager-remote-pipeline-test--should-one-answered-prompt)
+      (claude-manager-remote-pipeline-test--wait-shows
+       s "password to unlock default:")
+      (claude-manager-test-settle 1)
+      ;; Only whether it shows: a failure report with the password in it would
+      ;; reach *Messages*, which later tests search.
+      (let ((shown (and (claude-manager-remote-pipeline-test--buffer-contains-p
+                         claude-manager-remote-core-test--password)
+                        t)))
+        (should-not shown))
+      ;; Control: what is typed now is echoed.
+      (process-send-string (claude-manager-remote-pipeline-test--process s)
+                           "cm-marker\r")
+      (claude-manager-remote-pipeline-test--wait-shows s "cm-marker")
+      (claude-manager-test-settle 0.3)
+      (let ((shown (and (claude-manager-remote-pipeline-test--buffer-contains-p
+                         claude-manager-remote-core-test--password)
+                        t)))
+        (should-not shown)))))
+
 (ert-deftest claude-manager-text-like-the-prompt-followed-by-more-output-is-not-answered ()
   "A login banner that names a password is left alone; the real prompt after it is answered."
   :tags '(:integration)
@@ -785,7 +824,7 @@ The remote script is generated at create time, so BODY must contain the creates.
 ;;; Conversation id different from the Emacs id
 
 (ert-deftest claude-manager-resume-removes-the-stale-socket-named-after-the-emacs-id-when-the-conversation-id-differs ()
-  "Scenario of a previous run: sockets are named EMACS-ID-NONCE; with another conversation id the stale one is removed, the session launches and events arrive."
+  "Scenario of a previous run: sockets are named EMACS-ID-RANDOM; with another conversation id the stale one is removed, the session launches and events arrive."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((id (claude-manager-uuid))

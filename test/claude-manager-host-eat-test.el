@@ -2292,5 +2292,31 @@ Return a function giving those caught.  Uncaught, one would end a batch Emacs."
     (should (equal (claude-manager-host-eat-test--typed-line "text of b")
                    (claude-manager-host-eat-test--input b)))))
 
+;; What the user types goes through the terminal emulator, unlike the answer.
+(claude-manager-host-eat-test--prompt-deftest
+    claude-manager-host-eat-typing-in-the-session-drops-the-pending-answer
+    "The user types before any prompt: the prompt that follows gets nothing and no answer timer is left."
+  (claude-manager-test-with-clock 1000.0
+    (let ((s (claude-manager-host-eat-test--prompt-start)))
+      (cl-flet ((answer-timers ()
+                  ;; The others of a session are due within seconds.
+                  (cl-remove-if (lambda (timer) (< (car timer) 1010.0))
+                                (claude-manager-test-fake-timers))))
+        (claude-manager-host-eat-test--answer s "secret" 30)
+        ;; Control: the answer is pending.
+        (should (answer-timers))
+        (claude-manager-host-eat-test--send-keys
+         (claude-manager-host-buffer (car s)) "a b")
+        (should (equal "ab" (claude-manager-host-eat-test--wait-input s)))
+        ;; Looked at before the prompt, which would end a pending answer too.
+        (let ((left (length (answer-timers))))
+          (claude-manager-host-eat-test--print
+           s claude-manager-host-eat-test--prompt)
+          (claude-manager-host-eat-test--wait-drawn
+           s "password to unlock default:")
+          (claude-manager-test-settle 0.5)
+          (should (equal "ab" (claude-manager-host-eat-test--input s)))
+          (should (= 0 left)))))))
+
 (provide 'claude-manager-host-eat-test)
 ;;; claude-manager-host-eat-test.el ends here
