@@ -1,9 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Claude Code authentication on the remote
-Before creating or resuming a remote session, the system SHALL check that Claude Code is logged in on the remote host. If the host needs a password to unlock the user's credentials (the macOS keychain), the system SHALL ask for it in the minibuffer with hidden input. The password MUST NOT appear in the arguments of any process, MUST NOT be written to disk and MUST NOT be shown in the terminal buffer. It MUST NOT travel through the event channel. It may only be remembered in memory, with an expiry.
-
-At launch, the system SHALL type the password in the terminal of the session at most once, only when the host asks for the password of the keychain, and before Claude Code starts. If the host does not ask within 30 seconds, the system SHALL forget it without typing it.
+Before creating or resuming a remote session, the system SHALL check that Claude Code is logged in on the remote host. If the host needs a password to unlock the user's credentials (the macOS keychain), the system SHALL ask for it in the minibuffer with hidden input. The password MUST NOT appear in the arguments of any process, MUST NOT be written to disk and MUST NOT be shown in the terminal buffer. It may only be remembered in memory, with an expiry.
 
 #### Scenario: Keychain already unlocked
 - **GIVEN** a macOS host with the user's graphical session open and Claude Code logged in
@@ -32,6 +30,11 @@ At launch, the system SHALL type the password in the terminal of the session at 
 - **WHEN** the user creates a session on that host
 - **THEN** the system shows an error saying that Claude Code is not logged in on that host
 - **AND** no process is launched and no new row appears
+
+## ADDED Requirements
+
+### Requirement: Keychain password typed at launch
+At launch, the system SHALL type the keychain password in the terminal of the session at most once, only when the host asks for the password of the keychain, and before Claude Code starts. If the host does not ask within 30 seconds, the system SHALL forget it without typing it. The password MUST NOT travel through the event channel.
 
 #### Scenario: The host asks for the password at launch
 - **GIVEN** a launch with a correct password on a macOS host whose keychain is locked
