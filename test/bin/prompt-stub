@@ -1,0 +1,28 @@
+#!/bin/sh
+# Copyright (C) 2026 Hector Orellana
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# A program that prints what a test tells it and records what is typed into its
+# terminal.  The pty is put in raw mode without echo first, so the input reaches
+# $HOME/stub-rec/$$/keys byte for byte (RET stays CR); $$ is the pid of the
+# terminal process.  `ready' is written once that is done.  Control files in the
+# same directory, which the test creates with a rename:
+#   say    its contents are written to the terminal as they are; then it is
+#          removed
+#   last   like `say', and the process exits at once with status 7
+#   exit   the process exits with the status it holds
+rec="${HOME:?}/stub-rec/$$"
+mkdir -p "$rec"
+stty raw -echo
+: > "$rec/keys"
+exec 3<&0
+cat <&3 >> "$rec/keys" &
+reader=$!
+: > "$rec/ready"
+finish() { kill "$reader" 2>/dev/null; exit "$1"; }
+while :; do
+  if [ -e "$rec/say" ]; then cat "$rec/say"; rm -f "$rec/say"; fi
+  if [ -e "$rec/last" ]; then cat "$rec/last"; finish 7; fi
+  if [ -e "$rec/exit" ]; then finish "$(cat "$rec/exit")"; fi
+  sleep 0.02
+done

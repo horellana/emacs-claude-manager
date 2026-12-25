@@ -9,7 +9,8 @@
 ;; `eat-exec'.  The only file that names symbols of eat.  The buffer is named
 ;; `*claude-manager:<label or directory name>*'.  While the user does not
 ;; interact with a session, its output is drawn in groups, see
-;; `claude-manager-idle-output-interval'.
+;; `claude-manager-idle-output-interval'.  A secret asked for by a prompt of
+;; the program is typed once, see `claude-manager-host-answer-prompt'.
 
 ;;; Code:
 
@@ -37,7 +38,13 @@ sessions already open."
 (cl-defstruct (claude-manager-host-eat-handle
                (:constructor claude-manager-host-eat-handle--create))
   process buffer exited exit-code on-exit-fns title-fns
-  last-input resync-timers)
+  last-input resync-timers answer)
+
+(cl-defstruct (claude-manager-host-eat-answer
+               (:constructor claude-manager-host-eat-answer--create))
+  "TEXT to type when the output matches REGEXP, until TIMER fires.
+SEEN is the end of the output read since it was asked for."
+  regexp text timer (seen ""))
 
 (defun claude-manager-host-eat--finish (handle)
   "Mark HANDLE exited and run its on-exit functions once."
@@ -156,13 +163,16 @@ QUERY non-nil means the read completes a terminal query."
         (setq-local eat-maximum-latency latency)))))
 
 (defun claude-manager-host-eat--note-input (handle term)
-  "Note in HANDLE the time of each input that TERM sends to its program."
+  "Note in HANDLE the time of each input that TERM sends to its program.
+Any input, also a reply of the terminal itself, drops a pending answer: the
+user is answering, or a program other than the expected one is running."
   (let ((send (eat-term-parameter term 'input-function)))
     (setf (eat-term-parameter term 'input-function)
           (lambda (terminal input)
             ;; Before sending: eat reads output while it sends.
             (setf (claude-manager-host-eat-handle-last-input handle)
                   (claude-manager-now))
+            (claude-manager-host-eat--drop-answer handle)
             (funcall send terminal input)))))
 
 (defun claude-manager-host-eat--row-only-rewriter (handle)
@@ -194,12 +204,48 @@ sets how long eat may wait to draw what is read."
                     "\e\\[\\([0-9]+\\)\\([Hf]\\)" "\e[\\1;1\\2"
                     ready t))))))
 
+;;; Answering a prompt
+
+(defconst claude-manager-host-eat--prompt-tail 1024
+  "Characters kept of the output to recognise a prompt cut between reads.")
+
+(defun claude-manager-host-eat--drop-answer (handle)
+  "Forget what HANDLE was to type, if anything, and wipe it."
+  (when-let* ((answer (claude-manager-host-eat-handle-answer handle)))
+    (setf (claude-manager-host-eat-handle-answer handle) nil)
+    (claude-manager-cancel-timer (claude-manager-host-eat-answer-timer answer))
+    (clear-string (claude-manager-host-eat-answer-text answer))))
+
+(defun claude-manager-host-eat--answer-prompt (handle proc output)
+  "Type the pending answer of HANDLE into PROC if OUTPUT completes its prompt."
+  (when-let* ((answer (claude-manager-host-eat-handle-answer handle)))
+    (let ((seen (concat (claude-manager-host-eat-answer-seen answer) output))
+          (case-fold-search nil))
+      (if (not (string-match-p (claude-manager-host-eat-answer-regexp answer)
+                               seen))
+          (setf (claude-manager-host-eat-answer-seen answer)
+                (substring seen (max 0 (- (length seen)
+                                          claude-manager-host-eat--prompt-tail))))
+        (let* ((bytes (encode-coding-string
+                       (claude-manager-host-eat-answer-text answer) 'utf-8))
+               (line (concat bytes "\r")))
+          ;; Forgotten before it is sent: output is read while sending.
+          (claude-manager-host-eat--drop-answer handle)
+          ;; The process may be gone, with its last output still being read.
+          (ignore-errors
+            (when (process-live-p proc)
+              (process-send-string proc line)))
+          (clear-string bytes)
+          (clear-string line))))))
+
 ;;; Timers
 
 (defun claude-manager-host-eat--cancel-timers (handle)
   "Cancel what is still scheduled for the terminal of HANDLE.
-The sentinel of eat leaves its prompt correction timer behind, and killing
-the buffer leaves the one of pending output."
+A pending answer to a prompt is dropped too.  The sentinel of eat leaves its
+prompt correction timer behind, and killing the buffer leaves the one of
+pending output."
+  (claude-manager-host-eat--drop-answer handle)
   (mapc #'claude-manager-cancel-timer
         (claude-manager-host-eat-handle-resync-timers handle))
   (let ((buf (claude-manager-host-eat-handle-buffer handle)))
@@ -244,6 +290,10 @@ the buffer leaves the one of pending output."
                     (claude-manager-host-eat--note-input handle term))
                   (add-function :filter-args (process-filter proc)
                                 (claude-manager-host-eat--row-only-rewriter handle))
+                  ;; Added last, so it sees the output as the process wrote it.
+                  (add-function :after (process-filter proc)
+                                (apply-partially
+                                 #'claude-manager-host-eat--answer-prompt handle))
                   ;; Before eat's sentinel, which draws what is pending.  It
                   ;; also runs when the process stops.
                   (add-function :before (process-sentinel proc)
@@ -323,6 +373,18 @@ the buffer leaves the one of pending output."
 (cl-defmethod claude-manager-host-exit-status
   ((h claude-manager-host-eat-handle))
   (claude-manager-host-eat-handle-exit-code h))
+
+(cl-defmethod claude-manager-host-answer-prompt
+  ((h claude-manager-host-eat-handle) regexp text seconds)
+  (claude-manager-host-eat--drop-answer h)
+  (when (claude-manager-host-live-p h)
+    (setf (claude-manager-host-eat-handle-answer h)
+          (claude-manager-host-eat-answer--create
+           :regexp regexp
+           ;; A copy of our own, to be wiped.
+           :text (copy-sequence text)
+           :timer (claude-manager-run-at
+                   seconds #'claude-manager-host-eat--drop-answer h)))))
 
 (defvar claude-manager-default-backend-function)
 (unless (bound-and-true-p claude-manager-default-backend-function)

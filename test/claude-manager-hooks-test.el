@@ -320,9 +320,12 @@
       (should (= 2 (claude-manager-hooks-test--runs counter))))))
 
 (ert-deftest claude-manager-removed-server-entry-points-are-gone ()
-  "T117: the server.el based entry points no longer exist."
+  "T117: the server.el entry points and the password hand-off no longer exist."
   (dolist (sym '(claude-manager-hook-receive claude-manager-remote-password
-                 claude-manager-ensure-server claude-manager-hooks-socket))
+                 claude-manager-ensure-server claude-manager-hooks-socket
+                 claude-manager-remote-register-password
+                 claude-manager-remote-take-password
+                 claude-manager-channel--reply))
     (ert-info ((symbol-name sym))
       (should-not (fboundp sym)))))
 

@@ -443,6 +443,156 @@ Everything its clients send accumulates in the property `got' of the server."
     (should (equal "36" (string-trim (claude-manager-remote-test-read "sec"))))
     (should (equal '(t . 0) (claude-manager-ssh-stub-test--auth-state "a")))))
 
+;;; The prompt of `security' on a terminal (type-keychain-password)
+
+(defconst claude-manager-ssh-stub-test--password "p\u00e4ss \"q\" \\ $x")
+
+(defconst claude-manager-ssh-stub-test--prompt "password to unlock default: ")
+
+(defmacro claude-manager-ssh-stub-test--with-tty-keychain (extra-env &rest body)
+  "Run BODY on a fake Mac, keychain locked, with EXTRA-ENV winning."
+  (declare (indent 1))
+  `(claude-manager-remote-test-with
+     :programs claude-manager-ssh-stub-test--keychain-programs
+     :env (append ,extra-env
+                  (list "SSH_STUB_AUTH" "SSH_STUB_KEYCHAIN=locked"
+                        (concat "SSH_STUB_KEYCHAIN_PASSWORD="
+                                claude-manager-ssh-stub-test--password)))
+     ,@body))
+
+(defun claude-manager-ssh-stub-test--on-terminal (command)
+  "Run COMMAND through the stub with -tt on a pty that echoes, like a session's.
+Return the process; its output accumulates in the property `out'."
+  (make-process
+   :name "ssh-stub-tty-test"
+   :command (append (list claude-manager-ssh-program)
+                    claude-manager-ssh-stub-test--ssh-args
+                    (list (concat "stty echo icanon icrnl; " command)))
+   :buffer nil :noquery t :connection-type 'pty :coding 'utf-8
+   :filter (lambda (p s) (process-put p 'out (concat (process-get p 'out) s)))
+   :sentinel #'ignore))
+
+(defun claude-manager-ssh-stub-test--wait-output (proc text)
+  "Wait until PROC printed TEXT."
+  (should (claude-manager-test-wait-until
+           (lambda () (string-search text (or (process-get proc 'out) "")))
+           10)))
+
+(defun claude-manager-ssh-stub-test--keychain-lines ()
+  "Lines of the log of the fake `security', without their connection."
+  (mapcar (lambda (l) (replace-regexp-in-string "conn=[^ ]+ " "" l))
+          (split-string (or (claude-manager-remote-test-read ".stub-keychain/log")
+                            "")
+                        "\n" t)))
+
+(defconst claude-manager-ssh-stub-test--unlock
+  (concat "security unlock-keychain >/dev/null 2>&1; echo \"sec=$?\"; "
+          "claude auth status >/dev/null; echo \"auth=$?\"")
+  "Remote command that asks on the terminal and reports how it went.")
+
+(defun claude-manager-ssh-stub-test--answer-prompt (input &optional command)
+  "Run COMMAND on a terminal and type INPUT at the prompt; return all output."
+  (let ((proc (claude-manager-ssh-stub-test--on-terminal
+               (or command claude-manager-ssh-stub-test--unlock))))
+    (claude-manager-ssh-stub-test--wait-output
+     proc claude-manager-ssh-stub-test--prompt)
+    (process-send-string proc input)
+    (plist-get (claude-manager-ssh-stub-test--finish proc) :out)))
+
+(ert-deftest claude-manager-ssh-stub-security-asks-on-the-terminal-and-does-not-echo-the-password ()
+  "Over -tt the prompt shows with stdout and stderr discarded; the right password unlocks, is not echoed, and echo comes back."
+  :tags '(:integration)
+  (claude-manager-ssh-stub-test--with-tty-keychain nil
+    (let ((out (claude-manager-ssh-stub-test--answer-prompt
+                (concat claude-manager-ssh-stub-test--password "\r")
+                (concat claude-manager-ssh-stub-test--unlock
+                        "; stty -a | tr -s ' ;' '\\n\\n' | grep -x -e echo -e -echo"))))
+      (should (string-match-p "sec=0\r?\nauth=0\r?\necho\r?\n" out))
+      (should-not (string-search claude-manager-ssh-stub-test--password out)))
+    (should (equal '("unlock tty echo=on typeahead-bytes=0 match unlocked=1")
+                   (claude-manager-ssh-stub-test--keychain-lines)))))
+
+(ert-deftest claude-manager-ssh-stub-security-discards-what-was-typed-before-its-prompt ()
+  "What arrives before the prompt is counted and dropped; security keeps waiting for a line."
+  :tags '(:integration)
+  (claude-manager-ssh-stub-test--with-tty-keychain
+      '("SSH_STUB_SECURITY_GATE=gate")
+    (let ((proc (claude-manager-ssh-stub-test--on-terminal
+                 claude-manager-ssh-stub-test--unlock)))
+      (should (claude-manager-test-wait-until
+               (lambda () (file-exists-p (claude-manager-remote-test-file
+                                          ".stub-keychain/waiting")))
+               10))
+      (should-not (string-search claude-manager-ssh-stub-test--prompt
+                                 (or (process-get proc 'out) "")))
+      (process-send-string proc "early\r")
+      (claude-manager-ssh-stub-test--wait-output proc "early")
+      (write-region "" nil (claude-manager-remote-test-file "gate") nil 'silent)
+      (claude-manager-ssh-stub-test--wait-output
+       proc claude-manager-ssh-stub-test--prompt)
+      (claude-manager-test-settle 0.3)
+      (should (process-live-p proc))
+      (process-send-string
+       proc (concat claude-manager-ssh-stub-test--password "\r"))
+      (should (string-match-p
+               "sec=0"
+               (plist-get (claude-manager-ssh-stub-test--finish proc) :out))))
+    (should (equal '("unlock tty echo=on typeahead-bytes=6 match unlocked=1")
+                   (claude-manager-ssh-stub-test--keychain-lines)))))
+
+(ert-deftest claude-manager-ssh-stub-security-exits-51-on-a-wrong-or-missing-line ()
+  "A wrong password, an empty line and end of input each leave the keychain locked with exit 51."
+  :tags '(:integration)
+  (dolist (input '("wrong\r" "\r" "\C-d"))
+    (ert-info ((format "%S" input))
+      (claude-manager-ssh-stub-test--with-tty-keychain nil
+        (should (string-match-p
+                 "sec=51\r?\nauth=1"
+                 (claude-manager-ssh-stub-test--answer-prompt input)))
+        (should (equal '("unlock tty echo=on typeahead-bytes=0 no-match unlocked=0")
+                       (claude-manager-ssh-stub-test--keychain-lines)))))))
+
+(ert-deftest claude-manager-ssh-stub-security-asks-on-the-terminal-when-the-keychain-is-open ()
+  "Like macOS, an unlocked keychain still asks."
+  :tags '(:integration)
+  (claude-manager-ssh-stub-test--with-tty-keychain '("SSH_STUB_KEYCHAIN=open")
+    (should (string-match-p
+             "sec=0\r?\nauth=0"
+             (claude-manager-ssh-stub-test--answer-prompt
+              (concat claude-manager-ssh-stub-test--password "\r"))))))
+
+(ert-deftest claude-manager-ssh-stub-security-on-a-terminal-ignores-stdin-and-names-its-keychain ()
+  "A password piped on stdin does nothing: the line of the terminal decides.  The prompt names the keychain given."
+  :tags '(:integration)
+  (claude-manager-ssh-stub-test--with-tty-keychain nil
+    (let ((proc (claude-manager-ssh-stub-test--on-terminal
+                 (concat "printf '%s\\n' \"$SSH_STUB_KEYCHAIN_PASSWORD\" | "
+                         "security unlock-keychain /k/t.keychain-db; echo \"sec=$?\""))))
+      (claude-manager-ssh-stub-test--wait-output
+       proc "password to unlock /k/t.keychain-db: ")
+      (process-send-string proc "wrong\r")
+      (should (string-match-p
+               "sec=51"
+               (plist-get (claude-manager-ssh-stub-test--finish proc) :out))))))
+
+(ert-deftest claude-manager-ssh-stub-security-on-a-terminal-honours-relock-and-forced-exit-code ()
+  "With RELOCK the second right password exits 51 and stays locked; SSH_STUB_SECURITY_EXIT replaces the code."
+  :tags '(:integration)
+  (let ((input (concat claude-manager-ssh-stub-test--password "\r")))
+    (claude-manager-ssh-stub-test--with-tty-keychain
+        '("SSH_STUB_KEYCHAIN_RELOCK=1")
+      (should (string-match-p
+               "sec=0\r?\nauth=0"
+               (claude-manager-ssh-stub-test--answer-prompt input)))
+      (should (string-match-p
+               "sec=51\r?\nauth=1"
+               (claude-manager-ssh-stub-test--answer-prompt input))))
+    (claude-manager-ssh-stub-test--with-tty-keychain
+        '("SSH_STUB_SECURITY_EXIT=1")
+      (should (string-match-p
+               "sec=1\r?\nauth=0"
+               (claude-manager-ssh-stub-test--answer-prompt input))))))
+
 (ert-deftest claude-manager-ssh-stub-claude-auth-status-has-the-real-cli-format ()
   "T11: pretty JSON with loggedIn/authMethod/apiProvider; exit 0 logged in, 1 logged out; SSH_STUB_AUTH_EXIT overrides."
   :tags '(:integration)

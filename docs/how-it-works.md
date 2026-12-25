@@ -61,7 +61,15 @@ server (`server.el`), which is no longer started or needed:
   and 100,000,000; otherwise it is ignored and the rest of the event applies.
 - Each number of pending background work is used only if it is an integer between 0
   and 10,000; otherwise it counts as absent and the rest of the event applies.
-- The macOS keychain password is delivered only once per nonce.
+- It only receives: it never sends anything to whoever connects to it, so no secret
+  can be asked from it.
+
+The macOS keychain password does not use this channel. Emacs types it in the
+terminal of the session when `security unlock-keychain` asks for it (see
+[macOS keychain](remote-sessions.md#macos-keychain)). It types it at most once, only
+within 30 seconds of the launch, and forgets it if you type in that terminal first.
+`claude` starts after the keychain is unlocked, when Emacs no longer has a password
+to type, so it cannot get it by writing the same request in the terminal.
 
 Accepted risk: any process of your own user, including the agent itself (it sees
 the socket path in its `--settings`), can send fake events for a session whose

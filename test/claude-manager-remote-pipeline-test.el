@@ -29,6 +29,8 @@
 (require 'claude-manager-remote-core-test-helper)
 (require 'claude-manager-channel-test-helper)
 (require 'claude-manager-channel nil t)
+(require 'claude-manager-host)
+(require 'claude-manager-host-eat nil t)
 (require 'claude-manager-remote nil t)
 (require 'claude-manager-commands nil t)
 
@@ -81,124 +83,110 @@ The remote script is generated at create time, so BODY must contain the creates.
 (defun claude-manager-remote-pipeline-test--file-text (file)
   (claude-manager-remote-test--read-file file))
 
-;;; T102 the password reaches the remote over the forwarded socket
+;;; The keychain password typed at launch (type-keychain-password)
 
-(defun claude-manager-remote-pipeline-test--launch-nonce (cmd)
-  "The 8 hex digit nonce of the password request in launch command CMD, or nil."
-  (and (string-match "nonce\\W+\\([0-9a-f]\\{8\\}\\)" cmd)
-       (match-string 1 cmd)))
+(defconst claude-manager-remote-pipeline-test--tty-match
+  "\\`unlock conn=[^ ]+ tty echo=off typeahead-bytes=0 match unlocked=1\\'"
+  "The log line of one answered prompt: echo off and nothing typed before it.")
 
-(ert-deftest claude-manager-the-launch-fetches-the-keychain-password-by-nonce-over-the-channel ()
-  "T102: locked keychain, correct password: claude runs authenticated; the launch asks the channel for the password by nonce (JSON), and unlocks exactly once."
+(defun claude-manager-remote-pipeline-test--tty-lines ()
+  "Lines of the keychain log about an unlock on the terminal."
+  (cl-remove-if-not (lambda (l) (string-match-p " tty" l))
+                    (claude-manager-remote-core-test-keychain-log)))
+
+(defun claude-manager-remote-pipeline-test--should-one-answered-prompt ()
+  (let ((lines (claude-manager-remote-pipeline-test--tty-lines)))
+    (should (= 1 (length lines)))
+    (should (string-match-p claude-manager-remote-pipeline-test--tty-match
+                            (car lines)))))
+
+(defun claude-manager-remote-pipeline-test--wait-gated ()
+  "Wait until the fake `security' of the launch holds its prompt at the gate."
+  (should (claude-manager-test-wait-until
+           (lambda () (file-exists-p (claude-manager-remote-test-file
+                                      ".stub-keychain/waiting")))
+           10)))
+
+(defun claude-manager-remote-pipeline-test--open-gate ()
+  (write-region "" nil (claude-manager-remote-test-file "gate") nil 'silent))
+
+(defun claude-manager-remote-pipeline-test--process (session)
+  "The terminal process of SESSION."
+  (get-buffer-process
+   (claude-manager-host-buffer (claude-manager-session-handle session))))
+
+(defun claude-manager-remote-pipeline-test--shows-p (session text)
+  "Non-nil if the terminal of SESSION shows TEXT."
+  (let ((buf (claude-manager-host-buffer
+              (claude-manager-session-handle session))))
+    (and buf
+         (with-current-buffer buf
+           (save-excursion (goto-char (point-min))
+                           (search-forward text nil t))))))
+
+(defun claude-manager-remote-pipeline-test--wait-shows (session text)
+  (should (claude-manager-test-wait-until
+           (lambda ()
+             (claude-manager-remote-pipeline-test--shows-p session text))
+           10)))
+
+(defun claude-manager-remote-pipeline-test--should-authenticated ()
+  "Wait for the fake claude and check that it started logged in."
+  (should (claude-manager-remote-core-test-wait-ready))
+  (should (equal "ok" (claude-manager-remote-core-test-ctl-read "auth"))))
+
+(defmacro claude-manager-remote-pipeline-test-with-password (extra-env &rest body)
+  "Run BODY on a locked Mac with EXTRA-ENV, answering the password question."
+  (declare (indent 1))
+  `(claude-manager-remote-core-test-with-locked-keychain ,extra-env
+     (claude-manager-remote-core-test-ui
+         claude-manager-remote-core-test--password nil
+       (claude-manager-remote-core-test-boot)
+       ,@body)))
+
+(ert-deftest claude-manager-a-locked-keychain-gets-the-password-typed-at-its-prompt-and-claude-starts-authenticated ()
+  "One prompt on the terminal of the launch, answered with echo off and nothing typed before; no password request in any ssh argv."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-locked-keychain nil
-    (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
-      (claude-manager-remote-core-test-create "proj")
-      (should (claude-manager-remote-core-test-wait-ready))
-      (should (equal "ok" (claude-manager-remote-core-test-ctl-read "auth")))
-      (let* ((cmd (claude-manager-remote-core-test--command
-                   (car (claude-manager-remote-core-test-wait-launches 1))))
-             (log (claude-manager-remote-core-test-keychain-log))
-             (matches (cl-remove-if-not
-                       (lambda (l) (string-match-p " match unlocked=1" l)) log))
-             (conns (delete-dups
-                     (cl-loop for line in matches
-                              when (string-match "conn=\\([^ ]+\\) " line)
-                              collect (match-string 1 line)))))
-        (should (claude-manager-remote-pipeline-test--launch-nonce cmd))
-        (should (string-match-p "\"op\\\\?\":\\\\?\"password" cmd))
-        (should-not (string-match-p "claude-manager-remote-password\\|-eval\\|base64" cmd))
-        (should-not (string-match-p
-                     (regexp-quote claude-manager-remote-core-test--password) cmd))
-        ;; One connection verified the password, one (the launch) unlocked for
-        ;; claude: the launch unlocked once, with the password, never without.
-        (should (= 2 (length matches)))
-        (should (= 2 (length conns)))
-        (should-not (cl-some (lambda (l) (and (string-match-p " no-match \\| none " l)
-                                          (not (string-match-p "stdin-bytes=0 " l))))
-                             log))))))
+  (claude-manager-remote-pipeline-test-with-password nil
+    (claude-manager-remote-core-test-create "proj")
+    (claude-manager-remote-pipeline-test--should-authenticated)
+    (claude-manager-remote-pipeline-test--should-one-answered-prompt)
+    (claude-manager-remote-core-test-wait-launches 1)
+    (dolist (call (claude-manager-remote-test-calls))
+      (dolist (arg (plist-get call :argv))
+        (should-not (string-match-p "\"op\\\\?\":\\\\?\"password" arg))
+        (should-not (string-match-p "nonce" arg))
+        (should-not (string-search claude-manager-remote-core-test--password
+                                   arg))))))
 
-(ert-deftest claude-manager-the-nonce-is-spent-before-claude-starts ()
-  "T103: when claude runs, its password nonce has been taken from this Emacs and cannot be asked again."
+(ert-deftest claude-manager-the-keychain-password-is-not-typed-before-the-host-asks-for-it ()
+  "While the prompt is held back nothing is typed, whatever time passes short of the limit; then it launches."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-locked-keychain nil
-    (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
-      (claude-manager-remote-core-test-create "proj")
-      (should (claude-manager-remote-core-test-wait-ready))
-      (should (equal "ok" (claude-manager-remote-core-test-ctl-read "auth")))
-      (let* ((cmd (claude-manager-remote-core-test--command
-                   (car (claude-manager-remote-core-test-wait-launches 1))))
-             (nonce (claude-manager-remote-pipeline-test--launch-nonce cmd)))
-        (should nonce)
-        (should-not (claude-manager-remote-take-password nonce))
-        ;; Asking the channel again gets `null', not the password.
-        (let ((reply (claude-manager-channel-test-request
-                      (claude-manager-channel-socket)
-                      (format "{\"v\":1,\"op\":\"password\",\"nonce\":\"%s\"}\n"
-                              nonce))))
-          (should (car reply))
-          (should-not (string-search claude-manager-remote-core-test--password
-                                     (cdr reply))))))))
-
-(ert-deftest claude-manager-a-null-password-reply-gives-security-empty-input-not-null ()
-  "T108: the launch script never feeds the text `null' to security when the reply is {\"password\":null}."
-  :tags '(:integration)
-  (claude-manager-test-with-env
-    (let* ((dir (claude-manager-test-make-socket-dir))
-           (rec (expand-file-name "rec" dir))
-           (bin (expand-file-name "bin" dir)))
-      (make-directory rec)
-      (make-directory bin)
-      (cl-flet ((fake (name text)
-                  (let ((f (expand-file-name name bin)))
-                    (with-temp-file f (insert "#!/bin/sh\n" text "\n"))
-                    (set-file-modes f #o755)
-                    f)))
-        (let* ((nc (fake "nc" "cat >/dev/null; printf '%s\\n' \"$FAKE_REPLY\""))
-               (security (fake "security" "cat > \"$REC/security-stdin\""))
-               (claude (fake "claude"
-                             (concat "if [ \"$1\" = auth ]; then "
-                                     "echo '{\"loggedIn\": true}'; exit 0; fi; "
-                                     ": > \"$REC/claude-ran\"")))
-               (pre (list :security security :nc nc :claude claude
-                          :jq (executable-find "jq")
-                          :timeout (executable-find "timeout")))
-               (script (claude-manager-core--remote-script
-                        (expand-file-name "chan.sock" dir) pre dir
-                        '("--session-id" "x") "deadbeef" t)))
-          (dolist (case '(("{\"password\":null}" . "")
-                          ("{\"password\":\"hunter2\"}" . "hunter2")))
-            (ert-info ((car case))
-              (let ((process-environment
-                     (append (list (concat "REC=" rec)
-                                   (concat "FAKE_REPLY=" (car case)))
-                             process-environment)))
-                (ignore-errors (delete-file (expand-file-name "security-stdin" rec)))
-                (call-process "sh" nil nil nil "-c" script)
-                (let ((got (and (file-exists-p (expand-file-name "security-stdin" rec))
-                                (with-temp-buffer
-                                  (insert-file-contents
-                                   (expand-file-name "security-stdin" rec))
-                                  (string-trim (buffer-string))))))
-                  (should-not (equal "null" got))
-                  (when (equal "hunter2" (cdr case))
-                    (should (equal "hunter2" got)))
-                  (when (equal "" (cdr case))
-                    (should (member got '(nil "")))))))))))))
-
-;;; T90 the password leaks nowhere
+  (claude-manager-remote-pipeline-test-with-password
+      '("SSH_STUB_SECURITY_GATE=gate")
+    (claude-manager-remote-core-test-create "proj")
+    (claude-manager-remote-pipeline-test--wait-gated)
+    (claude-manager-test-advance-clock 5)
+    (claude-manager-test-settle 1)
+    (should-not (claude-manager-remote-pipeline-test--tty-lines))
+    (should-not (claude-manager-remote-core-test-ctl-read "auth"))
+    (claude-manager-remote-pipeline-test--open-gate)
+    (claude-manager-remote-pipeline-test--should-authenticated)
+    (claude-manager-remote-pipeline-test--should-one-answered-prompt)))
 
 (ert-deftest claude-manager-the-keychain-password-appears-in-no-argv-buffer-message-or-file ()
-  "T104: after a launch with a typed password it is in no ssh argv, terminal buffer, message or file."
+  "After a launch with a typed password it is in no ssh argv, terminal buffer, message or file."
   :tags '(:integration)
   (claude-manager-remote-core-test-with-locked-keychain nil
     (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
       (claude-manager-core-test-capturing-messages messages
         (claude-manager-remote-core-test-boot)
         (claude-manager-remote-core-test-create "proj")
-        (should (claude-manager-remote-core-test-wait-ready))
-        (should (equal "ok" (claude-manager-remote-core-test-ctl-read "auth")))
+        (claude-manager-remote-pipeline-test--should-authenticated)
         (claude-manager-test-settle 0.5)
+        ;; The test is not vacuous: the password was asked and typed on the terminal.
+        (should (= 1 (length claude-manager-remote-core-test--password-prompts)))
+        (claude-manager-remote-pipeline-test--should-one-answered-prompt)
         (let* ((pw claude-manager-remote-core-test--password)
                (needles (list pw (json-encode-string pw)
                               (substring (json-encode-string pw) 1 -1))))
@@ -215,37 +203,255 @@ The remote script is generated at create time, so BODY must contain the creates.
                 (should-not
                  (string-match-p
                   (regexp-quote needle)
-                  (or (claude-manager-remote-pipeline-test--file-text f) ""))))))
-          ;; The test is not vacuous: the prompt was shown and the launch used it.
-          (should (= 1 (length claude-manager-remote-core-test--password-prompts))))))))
+                  (or (claude-manager-remote-pipeline-test--file-text f) "")))))))))))
+
+(ert-deftest claude-manager-a-prompt-shown-again-by-claude-gets-nothing-typed ()
+  "The fake claude prints the text of the prompt; with echo on again, a typed password would show."
+  :tags '(:integration)
+  (claude-manager-remote-pipeline-test-with-password nil
+    (let ((say (claude-manager-remote-core-test--ctl "say")))
+      (make-directory (file-name-directory say) t)
+      (write-region "password to unlock imitation: " nil say nil 'silent))
+    (let ((s (claude-manager-remote-core-test-create "proj")))
+      (claude-manager-remote-pipeline-test--should-authenticated)
+      (claude-manager-remote-pipeline-test--should-one-answered-prompt)
+      (claude-manager-remote-pipeline-test--wait-shows s "unlock imitation:")
+      (claude-manager-test-settle 1)
+      (should-not (claude-manager-remote-pipeline-test--buffer-contains-p
+                   claude-manager-remote-core-test--password))
+      ;; Control: what is typed now is echoed.
+      (process-send-string (claude-manager-remote-pipeline-test--process s)
+                           "cm-marker\r")
+      (claude-manager-remote-pipeline-test--wait-shows s "cm-marker")
+      (claude-manager-test-settle 0.3)
+      (should-not (claude-manager-remote-pipeline-test--buffer-contains-p
+                   claude-manager-remote-core-test--password)))))
+
+(ert-deftest claude-manager-a-prompt-that-comes-too-late-gets-nothing-and-the-user-can-type-the-password ()
+  "Past 30 s the prompt stays unanswered with the session alive; typed by hand, the password starts claude."
+  :tags '(:integration)
+  (claude-manager-remote-pipeline-test-with-password
+      '("SSH_STUB_SECURITY_GATE=gate")
+    (let ((s (claude-manager-remote-core-test-create "proj")))
+      (claude-manager-remote-pipeline-test--wait-gated)
+      (claude-manager-test-advance-clock 31)
+      (claude-manager-remote-pipeline-test--open-gate)
+      (claude-manager-remote-pipeline-test--wait-shows
+       s "password to unlock default:")
+      (claude-manager-test-settle 1)
+      (should-not (claude-manager-remote-pipeline-test--tty-lines))
+      (should (claude-manager-host-live-p (claude-manager-session-handle s)))
+      (should-not (claude-manager-remote-core-test-ctl-read "auth"))
+      (process-send-string
+       (claude-manager-remote-pipeline-test--process s)
+       (concat claude-manager-remote-core-test--password "\r"))
+      (claude-manager-remote-pipeline-test--should-authenticated)
+      (claude-manager-remote-pipeline-test--should-one-answered-prompt))))
+
+(ert-deftest claude-manager-a-password-typed-by-hand-within-the-time-leaves-nothing-to-type-later ()
+  "An unrecognised prompt answered by the user before 30 s: the usual prompt text printed by claude gets nothing."
+  :tags '(:integration)
+  (claude-manager-remote-pipeline-test-with-password
+      '("SSH_STUB_SECURITY_PROMPT=Enter the keychain password: ")
+    (let ((say (claude-manager-remote-core-test--ctl "say")))
+      (make-directory (file-name-directory say) t)
+      (write-region "password to unlock default: " nil say nil 'silent))
+    (let ((s (claude-manager-remote-core-test-create "proj")))
+      (claude-manager-remote-pipeline-test--wait-shows
+       s "Enter the keychain password:")
+      (should-not (claude-manager-remote-pipeline-test--tty-lines))
+      ;; Typed in the terminal, as the user does.
+      (save-window-excursion
+        (switch-to-buffer (claude-manager-host-buffer
+                           (claude-manager-session-handle s)))
+        (execute-kbd-macro
+         (concat claude-manager-remote-core-test--password "\r")))
+      (claude-manager-remote-pipeline-test--should-authenticated)
+      (claude-manager-remote-pipeline-test--should-one-answered-prompt)
+      (claude-manager-remote-pipeline-test--wait-shows
+       s "password to unlock default:")
+      (claude-manager-test-settle 1)
+      ;; Only whether it shows: a failure report with the password in it would
+      ;; reach *Messages*, which later tests search.
+      (let ((shown (and (claude-manager-remote-pipeline-test--buffer-contains-p
+                         claude-manager-remote-core-test--password)
+                        t)))
+        (should-not shown))
+      ;; Control: what is typed now is echoed.
+      (process-send-string (claude-manager-remote-pipeline-test--process s)
+                           "cm-marker\r")
+      (claude-manager-remote-pipeline-test--wait-shows s "cm-marker")
+      (claude-manager-test-settle 0.3)
+      (let ((shown (and (claude-manager-remote-pipeline-test--buffer-contains-p
+                         claude-manager-remote-core-test--password)
+                        t)))
+        (should-not shown)))))
+
+(ert-deftest claude-manager-text-like-the-prompt-followed-by-more-output-is-not-answered ()
+  "A login banner that names a password is left alone; the real prompt after it is answered."
+  :tags '(:integration)
+  (claude-manager-remote-pipeline-test-with-password
+      '("SSH_STUB_MOTD=password to unlock your Mac: call IT")
+    (claude-manager-remote-core-test-create "proj")
+    (claude-manager-remote-pipeline-test--should-authenticated)
+    (claude-manager-remote-pipeline-test--should-one-answered-prompt)))
+
+(ert-deftest claude-manager-a-resume-on-a-locked-keychain-gets-the-password-typed-at-its-prompt ()
+  "The second caller of the launch: the resume is unlocked and authenticated the same way."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with-locked-keychain nil
+    (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
+      (let ((id (claude-manager-uuid)))
+        (claude-manager-remote-core-test-seed
+         (list :id id :dir (claude-manager-remote-core-test-dir "proj")))
+        (should (eq 'ok (car (claude-manager-core-test-await-answering
+                               (claude-manager-resume id)))))
+        (claude-manager-remote-pipeline-test--should-authenticated)
+        (claude-manager-remote-pipeline-test--should-one-answered-prompt)))))
+
+;; A backend of the user's own: the required operations, on top of the eat one,
+;; and no `claude-manager-host-answer-prompt'.
+
+(cl-defstruct (claude-manager-remote-pipeline-test-plain
+               (:constructor claude-manager-remote-pipeline-test-plain-create))
+  program label)
+
+(cl-defstruct (claude-manager-remote-pipeline-test-plain-handle
+               (:constructor claude-manager-remote-pipeline-test-plain-wrap))
+  inner)
+
+(cl-defmethod claude-manager-host-start
+  ((b claude-manager-remote-pipeline-test-plain) id dir args)
+  (claude-manager-remote-pipeline-test-plain-wrap
+   :inner (claude-manager-host-start
+           (claude-manager-host-eat-create
+            :program (claude-manager-remote-pipeline-test-plain-program b)
+            :label (claude-manager-remote-pipeline-test-plain-label b))
+           id dir args)))
+
+(cl-defmethod claude-manager-host-buffer
+  ((h claude-manager-remote-pipeline-test-plain-handle))
+  (claude-manager-host-buffer
+   (claude-manager-remote-pipeline-test-plain-handle-inner h)))
+
+(cl-defmethod claude-manager-host-live-p
+  ((h claude-manager-remote-pipeline-test-plain-handle))
+  (claude-manager-host-live-p
+   (claude-manager-remote-pipeline-test-plain-handle-inner h)))
+
+(cl-defmethod claude-manager-host-kill
+  ((h claude-manager-remote-pipeline-test-plain-handle))
+  (claude-manager-host-kill
+   (claude-manager-remote-pipeline-test-plain-handle-inner h)))
+
+(cl-defmethod claude-manager-host-exit-status
+  ((h claude-manager-remote-pipeline-test-plain-handle))
+  (claude-manager-host-exit-status
+   (claude-manager-remote-pipeline-test-plain-handle-inner h)))
+
+(cl-defmethod claude-manager-host-on-exit
+  ((h claude-manager-remote-pipeline-test-plain-handle) fn)
+  (claude-manager-host-on-exit
+   (claude-manager-remote-pipeline-test-plain-handle-inner h)
+   (lambda (_) (funcall fn h))))
+
+(cl-defmethod claude-manager-host-on-title
+  ((h claude-manager-remote-pipeline-test-plain-handle) fn)
+  (claude-manager-host-on-title
+   (claude-manager-remote-pipeline-test-plain-handle-inner h) fn))
+
+(defvar claude-manager-default-backend-function)
+
+(ert-deftest claude-manager-a-backend-without-answer-prompt-leaves-the-prompt-for-the-user ()
+  "The launch ends well, nothing is typed, and the password typed by hand starts claude."
+  :tags '(:integration)
+  (claude-manager-remote-pipeline-test-with-password nil
+    (let* ((claude-manager-default-backend-function
+            #'claude-manager-remote-pipeline-test-plain-create)
+           (s (claude-manager-remote-core-test-create "proj")))
+      (should (claude-manager-remote-pipeline-test-plain-handle-p
+               (claude-manager-session-handle s)))
+      (claude-manager-remote-pipeline-test--wait-shows
+       s "password to unlock default:")
+      (claude-manager-test-settle 1)
+      (should-not (claude-manager-remote-pipeline-test--tty-lines))
+      (should-not (claude-manager-remote-core-test-ctl-read "auth"))
+      (process-send-string
+       (claude-manager-remote-pipeline-test--process s)
+       (concat claude-manager-remote-core-test--password "\r"))
+      (claude-manager-remote-pipeline-test--should-authenticated)
+      (claude-manager-remote-pipeline-test--should-one-answered-prompt))))
+
+(ert-deftest claude-manager-a-password-request-on-the-channel-during-a-launch-gets-no-answer ()
+  "While the launch waits for the prompt, the forwarded socket gives nothing to a request; the launch then ends well."
+  :tags '(:integration)
+  (claude-manager-remote-pipeline-test-with-password
+      '("SSH_STUB_SECURITY_GATE=gate")
+    (claude-manager-remote-core-test-create "proj")
+    (claude-manager-remote-pipeline-test--wait-gated)
+    (let ((forwarded (claude-manager-remote-core-test--socket-of
+                      (car (claude-manager-remote-core-test-wait-launches 1)))))
+      (should (equal (claude-manager-channel-socket) (file-symlink-p forwarded)))
+      ;; The nonce a launch could be guessed from: that of the socket name.
+      (should (string-match "-\\([0-9a-f]\\{8\\}\\)\\.sock\\'" forwarded))
+      (let ((reply (claude-manager-channel-test-request
+                    forwarded
+                    (format "{\"v\":1,\"op\":\"password\",\"nonce\":\"%s\"}\n"
+                            (match-string 1 forwarded)))))
+        (should (equal '(t . "") reply))))
+    (claude-manager-remote-pipeline-test--open-gate)
+    (claude-manager-remote-pipeline-test--should-authenticated)
+    (claude-manager-remote-pipeline-test--should-one-answered-prompt)))
+
+(defun claude-manager-remote-pipeline-test--should-end-locked (session)
+  "Wait until SESSION ended because its keychain could not be unlocked."
+  (let ((id (claude-manager-session-id session))
+        (seen nil))
+    (should (claude-manager-test-wait-until
+             (lambda ()
+               (when (claude-manager-remote-pipeline-test--buffer-contains-p
+                      "claude-manager: keychain-unlock-failed")
+                 (setq seen t))
+               (and seen (eq 'dead (claude-manager-session-state session))))
+             15))
+    (should (eql 3 (claude-manager-host-exit-status
+                    (claude-manager-session-handle session))))
+    (should (equal "DEAD" (claude-manager-remote-core-test-label id)))
+    (should-not (claude-manager-session-lost-connection session))
+    (should-not (password-in-cache-p
+                 claude-manager-remote-core-test--password-key))
+    ;; claude itself never ran.
+    (should-not (claude-manager-remote-core-test-ctl-read "auth"))
+    ;; It was asked on the terminal.
+    (should (= 1 (length (claude-manager-remote-pipeline-test--tty-lines))))))
 
 ;;; T91 the keychain locks again between the verification and the launch
 
 (ert-deftest claude-manager-a-keychain-that-relocks-before-the-launch-ends-the-session-and-forgets-the-password ()
-  "T91 (depends on S7): the unlock of the launch fails: message in the buffer, exit 3, DEAD without mark, password forgotten."
+  "The password typed at the launch is refused (exit 51): message in the buffer, exit 3, DEAD without mark, password forgotten."
   :tags '(:integration)
-  (claude-manager-remote-core-test-with-locked-keychain
+  (claude-manager-remote-pipeline-test-with-password
       '("SSH_STUB_KEYCHAIN_RELOCK=1")
-    (claude-manager-remote-core-test-ui claude-manager-remote-core-test--password nil
-      (claude-manager-remote-core-test-boot)
-      (let* ((s (claude-manager-remote-core-test-create "proj"))
-             (id (claude-manager-session-id s))
-             (seen nil))
-        (should (claude-manager-test-wait-until
-                 (lambda ()
-                   (when (claude-manager-remote-pipeline-test--buffer-contains-p
-                          "claude-manager: keychain-unlock-failed")
-                     (setq seen t))
-                   (and seen (eq 'dead (claude-manager-session-state s))))
-                 15))
-        (should (eql 3 (claude-manager-host-exit-status
-                        (claude-manager-session-handle s))))
-        (should (equal "DEAD" (claude-manager-remote-core-test-label id)))
-        (should-not (claude-manager-session-lost-connection s))
-        (should-not (password-in-cache-p
-                     claude-manager-remote-core-test--password-key))
-        ;; claude itself never ran.
-        (should-not (claude-manager-remote-core-test-ctl-read "auth"))))))
+    (claude-manager-remote-pipeline-test--should-end-locked
+     (claude-manager-remote-core-test-create "proj"))
+    (should (string-match-p " unlocked=0\\'"
+                            (car (claude-manager-remote-pipeline-test--tty-lines))))))
+
+(ert-deftest claude-manager-a-failing-unlock-command-ends-the-launch-even-if-claude-looks-logged-in ()
+  "`security' exits 1 although the keychain ends unlocked: claude does not start."
+  :tags '(:integration)
+  (claude-manager-remote-pipeline-test-with-password
+      '("SSH_STUB_SECURITY_EXIT=1")
+    (claude-manager-remote-pipeline-test--should-end-locked
+     (claude-manager-remote-core-test-create "proj"))))
+
+(ert-deftest claude-manager-an-unlock-that-leaves-claude-logged-out-ends-the-launch ()
+  "`security' exits 0 but `claude auth status' says logged out: claude does not start."
+  :tags '(:integration)
+  (claude-manager-remote-pipeline-test-with-password
+      '("SSH_STUB_KEYCHAIN_RELOCK=1" "SSH_STUB_SECURITY_EXIT=0")
+    (claude-manager-remote-pipeline-test--should-end-locked
+     (claude-manager-remote-core-test-create "proj"))))
 
 ;;; T103 leftovers of a previous run
 
@@ -618,7 +824,7 @@ The remote script is generated at create time, so BODY must contain the creates.
 ;;; Conversation id different from the Emacs id
 
 (ert-deftest claude-manager-resume-removes-the-stale-socket-named-after-the-emacs-id-when-the-conversation-id-differs ()
-  "Scenario of a previous run: sockets are named EMACS-ID-NONCE; with another conversation id the stale one is removed, the session launches and events arrive."
+  "Scenario of a previous run: sockets are named EMACS-ID-RANDOM; with another conversation id the stale one is removed, the session launches and events arrive."
   :tags '(:integration)
   (claude-manager-remote-core-test-with
     (let* ((id (claude-manager-uuid))

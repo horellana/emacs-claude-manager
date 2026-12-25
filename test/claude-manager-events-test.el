@@ -419,15 +419,11 @@
         (should-not (claude-manager-events-decode
                      (format "{\"v\":%s,\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":%s}\n"
                              v claude-manager-events-test--eid
-                             (claude-manager-events-test--json event))))
-        (should-not (claude-manager-events-decode
-                     (format "{\"v\":%s,\"op\":\"password\",\"nonce\":\"0a1b2c3d\"}\n" v)))))
+                             (claude-manager-events-test--json event))))))
     (should-not (claude-manager-events-decode
                  (format "{\"op\":\"event\",\"emacs_id\":\"%s\",\"event\":%s}\n"
                          claude-manager-events-test--eid
-                         (claude-manager-events-test--json event))))
-    (should-not (claude-manager-events-decode
-                 "{\"op\":\"password\",\"nonce\":\"0a1b2c3d\"}\n"))))
+                         (claude-manager-events-test--json event))))))
 
 (ert-deftest claude-manager-events-decode-drops-an-envelope-with-an-unknown-or-missing-field ()
   (let ((event (claude-manager-events-test--event "Stop"))
@@ -440,23 +436,15 @@
               (claude-manager-events-test--json
                `((v . 1) (op . "event") (event . ,event)))
               (claude-manager-events-test--json
-               `((v . 1) (op . "event") (emacs_id . ,eid)))
-              ;; password: an extra field, or a missing one
-              (claude-manager-events-test--json
-               '((v . 1) (op . "password") (nonce . "0a1b2c3d") (extra . 1)))
-              (claude-manager-events-test--json
-               `((v . 1) (op . "password") (nonce . "0a1b2c3d") (emacs_id . ,eid)))
-              (claude-manager-events-test--json
-               `((v . 1) (op . "password") (nonce . "0a1b2c3d") (event . ,event)))
-              (claude-manager-events-test--json
-               '((v . 1) (op . "password")))))
+               `((v . 1) (op . "event") (emacs_id . ,eid)))))
       (ert-info (line)
         (should-not (claude-manager-events-decode line))
         (should-not (claude-manager-events-decode (concat line "\n")))))
-    ;; Controls: the exact key sets are accepted.
+    ;; Control: the exact key set is accepted.
     (should (claude-manager-events-decode (claude-manager-events-test--envelope event)))
-    (should (claude-manager-events-decode
-             (claude-manager-events-test--password-line "0a1b2c3d")))))
+    ;; A password request has no exact key set any more.
+    (should-not (claude-manager-events-decode
+                 (claude-manager-events-test--password-line "0a1b2c3d")))))
 
 (ert-deftest claude-manager-events-decode-drops-an-unknown-operation ()
   (let ((event (claude-manager-events-test--event "Stop")))
@@ -719,19 +707,15 @@ MULTIBYTE the padding is made of 3-byte characters (plus ASCII for the rest)."
     (should-not killed)
     (should-not (boundp 'claude-manager-events-test--pwned))))
 
-(ert-deftest claude-manager-events-decode-returns-the-nonce-of-a-password-message-and-drops-a-malformed-nonce ()
-  (dolist (line (list (claude-manager-events-test--password-line "0a1b2c3d")
-                      (string-remove-suffix
-                       "\n" (claude-manager-events-test--password-line "0a1b2c3d"))))
-    (let ((msg (claude-manager-events-decode line)))
-      (should (eq 'password (plist-get msg :op)))
-      (should (equal "0a1b2c3d" (plist-get msg :nonce)))
-      (should (= 4 (length msg)))))
-  (dolist (bad (list "0a1b2c3" "0a1b2c3d4" "zzzzzzzz" "" "0a1b2c3d\n" " 0a1b2c3d"
-                     "0a1b2c3d " "0a1b 2c3" 12345678 :false :null))
-    (ert-info ((format "%S" bad))
-      (should-not (claude-manager-events-decode
-                   (claude-manager-events-test--password-line bad))))))
+(ert-deftest claude-manager-events-decode-drops-every-password-message ()
+  "The operation is gone: the message the launch used to send is unknown, like any other."
+  (dolist (line (list "{\"v\":1,\"op\":\"password\",\"nonce\":\"0a1b2c3d\"}\n"
+                      "{\"v\":1,\"op\":\"password\",\"nonce\":\"0a1b2c3d\"}"
+                      (claude-manager-events-test--password-line "0a1b2c3d")
+                      (claude-manager-events-test--password-line "zzzzzzzz")
+                      (claude-manager-events-test--password-line :null)))
+    (ert-info (line)
+      (should-not (claude-manager-events-decode line)))))
 
 (ert-deftest claude-manager-events-decode-never-yields-an-unvalidated-duplicate-value ()
   (let* ((good claude-manager-events-test--old-id)

@@ -41,5 +41,14 @@ registered with `claude-manager-host-on-exit' run.")
 FN is called every time the terminal sets its title, with the title as
 the program wrote it.  A backend without titles never calls it.")
 
+(cl-defgeneric claude-manager-host-answer-prompt (handle regexp text seconds)
+  "Type TEXT once in the terminal of HANDLE when its output matches REGEXP.
+REGEXP is matched against the end of what the process has written, and
+TEXT is followed by a carriage return.  TEXT is a secret: forget it when
+it has been typed, when the terminal sends any other input, when SECONDS
+pass or when the process ends, whichever comes first.  Optional: by
+default nothing is typed, and the user answers the prompt."
+  (ignore handle regexp text seconds))
+
 (provide 'claude-manager-host)
 ;;; claude-manager-host.el ends here
