@@ -71,6 +71,9 @@ On the host the watcher of the killed session ends it within 10 seconds.")
 (defvar claude-manager-core--agents-timeout 5
   "Seconds a local `claude agents' or `claude stop' may run.")
 
+(defvar claude-manager-core--nc-timeout 5
+  "Seconds the check of the local `nc' may run.")
+
 (defvar claude-manager-core--background-stop-wait 10
   "Seconds to wait for a stopped background session to leave the list.")
 
@@ -295,7 +298,7 @@ Wire its exit; signal `user-error' if it cannot start."
 
 ;;; Operations
 
-;; Creating and resuming a remote session are chains of steps with callbacks
+;; Creating and resuming a session are chains of steps with callbacks
 ;; (see `claude-manager-op').  Each step runs through `--op-run', which does
 ;; nothing when its operation is no longer the current one of the session, so
 ;; the late callback of a cancelled operation is harmless.  A decision of the
@@ -948,17 +951,20 @@ CALLBACK is that of the caller."
   "Start a new Claude session in directory DIR and return it.
 DIR may be a TRAMP name `/ssh:HOST:PATH': claude then runs on that host, the
 session is returned at once, still being created, and the work goes on without
-blocking Emacs.  CALLBACK, if given, is called once with (STATUS SESSION ERR),
-STATUS being `ok', `error', `cancelled' or `declined' and ERR the text of the
-error or nil.  Whatever can be detected at once signals a `user-error'."
+blocking Emacs.  A local session is returned already launched, unless its `nc'
+has not been checked yet: then it too is returned while still being created.
+CALLBACK, if given, is called once with (STATUS SESSION ERR), STATUS being
+`ok', `error', `cancelled' or `declined' and ERR the text of the error or nil.
+Whatever can be detected at once signals a `user-error'."
   (if (file-remote-p dir)
       (claude-manager-core--create-remote dir callback)
-    (let ((session (claude-manager-core--create-local dir)))
-      (when callback (funcall callback 'ok session nil))
-      session)))
+    (claude-manager-core--create-local dir callback)))
 
-(defun claude-manager-core--create-local (dir)
-  "Start a new Claude session in the local directory DIR and return it."
+(defun claude-manager-core--create-local (dir callback)
+  "Start a new Claude session in the local directory DIR and return it.
+While its `nc' is being checked the session is in the registry in memory, as
+dead; it is saved when Claude Code is launched and removed if that fails.
+CALLBACK is that of the caller."
   (let ((dir (directory-file-name (expand-file-name dir))))
     (unless (file-directory-p dir)
       (user-error "No such directory: %s" dir))
@@ -968,11 +974,22 @@ error or nil.  Whatever can be detected at once signals a `user-error'."
            (session (make-claude-manager-session
                      :id id :claude-session-id id :dir dir
                      :tags (claude-manager-naming-tags dir)
-                     :state 'idle :changed-at now :created now)))
-      (claude-manager-core--launch session programs (list "--session-id" id))
+                     :state 'dead :changed-at now :created now)))
       (claude-manager-session-register session)
-      (claude-manager-core--save)
-      (claude-manager-events-schedule-redraw)
+      (let ((op (claude-manager-core--op-begin session 'create 'starting callback)))
+        (claude-manager-core--op-start
+         op (lambda ()
+              (claude-manager-core--op-check-nc
+               op programs
+               (lambda ()
+                 (let ((now (claude-manager-now)))
+                   (setf (claude-manager-session-state session) 'idle
+                         (claude-manager-session-changed-at session) now
+                         (claude-manager-session-created session) now))
+                 (claude-manager-core--launch
+                  session programs (list "--session-id" id))
+                 (claude-manager-core--op-finish
+                  op 'ok nil #'claude-manager-core--save))))))
       session)))
 
 (defun claude-manager-core--run-local-async (argv timeout callback)
@@ -1022,6 +1039,31 @@ of OP; it does nothing if OP is no longer current."
            (claude-manager-core--op-run
             op (lambda () (funcall then exit stdout)))))))
 
+(defun claude-manager-core--op-check-nc (op programs then)
+  "Call THEN once the `nc' of PROGRAMS is known to support Unix sockets.
+With a known one THEN is called at once.  Otherwise `nc -h' runs in the
+background as a step of OP, for `claude-manager-core--nc-timeout' seconds at
+most, and an unusable one ends OP with an error."
+  (if (eq (claude-manager-hooks-nc-status programs) 'ok)
+      (funcall then)
+    (let* ((nc (plist-get programs :nc))
+           ;; Read before it runs: a program replaced meanwhile is asked again.
+           (mtime (file-attribute-modification-time (file-attributes nc))))
+      (setf (claude-manager-op-process op)
+            (claude-manager-core--run-local-async
+             ;; OpenBSD nc prints its help on stderr.
+             (list "sh" "-c" "exec \"$0\" -h 2>&1" nc)
+             claude-manager-core--nc-timeout
+             (lambda (exit output)
+               (setf (claude-manager-op-process op) nil)
+               (let ((usable (claude-manager-hooks-nc-record
+                              nc mtime exit output)))
+                 (claude-manager-core--op-run
+                  op (lambda ()
+                       (if usable
+                           (funcall then)
+                         (claude-manager-hooks-nc-refuse nc)))))))))))
+
 (defun claude-manager-core--await-local-gone (op claude short-id claude-id deadline then)
   "Poll `agents' of CLAUDE for OP until CLAUDE-ID is no longer in background.
 SHORT-ID is the one being stopped.
@@ -1066,55 +1108,65 @@ Call THEN once it is gone."
 (defun claude-manager-core--resume-local-launch (op claude-id)
   "Relaunch the local session of OP, continuing conversation CLAUDE-ID.
 CLAUDE-ID becomes the conversation of the session."
-  (let ((session (claude-manager-op-session op)))
+  (let ((session (claude-manager-op-session op))
+        ;; Again: a confirmation may have taken minutes.
+        (programs (claude-manager-hooks-programs)))
     (claude-manager-core--op-set-step op 'resuming)
-    (claude-manager-core--launch
-     session (claude-manager-hooks-programs)
-     (list "--resume" claude-id)
-     (and (claude-manager-core--manual-name-p session)
-          (list "--name" (claude-manager-session-name session))))
-    (claude-manager-core--resumed op claude-id)))
+    (claude-manager-core--op-check-nc
+     op programs
+     (lambda ()
+       (claude-manager-core--launch
+        session programs
+        (list "--resume" claude-id)
+        (and (claude-manager-core--manual-name-p session)
+             (list "--name" (claude-manager-session-name session))))
+       (claude-manager-core--resumed op claude-id)))))
 
 (defun claude-manager-core--resume-local (session claude-id callback)
   "Relaunch the local SESSION, continuing conversation CLAUDE-ID; return at once.
-What is resumed is the conversation CLAUDE-ID went on in, if it did.  A
-background session of any of them is stopped first, if the user agrees.
+`nc' is checked before anything else.  What is resumed is the conversation
+CLAUDE-ID went on in, if it did.  A background session of any of them is
+stopped first, if the user agrees.
 CALLBACK is that of the caller."
-  (let* ((claude (plist-get (claude-manager-hooks-programs) :claude))
+  (let* ((programs (claude-manager-hooks-programs))
+         (claude (plist-get programs :claude))
          (op (claude-manager-core--op-begin session 'resume 'resuming callback)))
     (claude-manager-core--op-start
      op (lambda ()
-          (claude-manager-core--op-local-call
-           op claude '("agents" "--json")
-           (lambda (exit stdout)
-             (let* ((chain (claude-manager-naming-conversation-chain claude-id))
-                    (background (and (eql exit 0)
-                                     (claude-manager-remote--background-in-chain
-                                      stdout (plist-get chain :chain)))))
-               (if (not background)
-                   (claude-manager-core--resume-local-launch
-                    op (plist-get chain :target))
-                 (pcase-let ((`(,question . ,decline)
-                              (claude-manager-core--background-texts
-                               (car background) nil)))
-                   (claude-manager-core--op-ask
-                    op question decline
-                    (lambda ()
-                      (claude-manager-core--stop-local-async
-                       op claude (car background) (cdr background)
+          (claude-manager-core--op-check-nc
+           op programs
+           (lambda ()
+             (claude-manager-core--op-local-call
+              op claude '("agents" "--json")
+              (lambda (exit stdout)
+                (let* ((chain (claude-manager-naming-conversation-chain claude-id))
+                       (background (and (eql exit 0)
+                                        (claude-manager-remote--background-in-chain
+                                         stdout (plist-get chain :chain)))))
+                  (if (not background)
+                      (claude-manager-core--resume-local-launch
+                       op (plist-get chain :target))
+                    (pcase-let ((`(,question . ,decline)
+                                 (claude-manager-core--background-texts
+                                  (car background) nil)))
+                      (claude-manager-core--op-ask
+                       op question decline
                        (lambda ()
-                         ;; Read again: the copy may have had its first turn.
-                         (claude-manager-core--resume-local-launch
-                          op (plist-get
-                              (claude-manager-naming-conversation-chain
-                               claude-id)
-                              :target)))))))))))))))
+                         (claude-manager-core--stop-local-async
+                          op claude (car background) (cdr background)
+                          (lambda ()
+                            ;; Read again: the copy may have had its first turn.
+                            (claude-manager-core--resume-local-launch
+                             op (plist-get
+                                 (claude-manager-naming-conversation-chain
+                                  claude-id)
+                                 :target)))))))))))))))))
 
 (defun claude-manager-resume (id &optional callback)
   "Relaunch the dead session with ID, continuing its conversation.
-Return the session.  A remote session resumes without blocking Emacs: the row
-shows the operation until CALLBACK is called once with (STATUS SESSION ERR), as
-in `claude-manager-create'.  Whatever can be detected at once signals a
+Return the session.  It resumes without blocking Emacs: the row shows the
+operation until CALLBACK is called once with (STATUS SESSION ERR), as in
+`claude-manager-create'.  Whatever can be detected at once signals a
 `user-error', also when the session has an operation in progress."
   (let* ((session (claude-manager-core--session id))
          (claude-id (claude-manager-session-claude-session-id session)))
