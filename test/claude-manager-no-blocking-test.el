@@ -109,31 +109,15 @@ ALLOWED is an alist (FILE-NAME . FORM-NAMES) of mentions that do not count."
     claude-manager-core--confirm-background claude-manager-core--confirm-stop)
   "Functions that wait or sleep in Emacs' thread, and the removed helpers.")
 
-;; The only synchronous wait of the package (design D8): the local `nc -h'
-;; probe for `-U', run once per nc binary (path + modification time), capped at
-;; 5 s and cached.  Anything else that waits still fails.
-(defconst claude-manager-no-blocking-test--allowed-waits
-  '(("claude-manager-hooks.el" claude-manager-hooks--nc-unix-p))
-  "Alist (FILE . FORMS) of the allowlisted waits; each needs its reason above.")
-
 (ert-deftest claude-manager-no-production-form-waits-for-a-process-or-sleeps ()
-  "T83: only the cached nc probe is allowlisted; a hit names file, form and symbol."
+  "T83: no production form waits or sleeps; a hit names file, form and symbol."
   (let ((files (claude-manager-no-blocking-test--production-files)))
     ;; The scan is not vacuous.
     (should (>= (length files) 10))
     (should (member "claude-manager-core.el" (mapcar #'file-name-nondirectory files)))
     (should (member "claude-manager-remote.el" (mapcar #'file-name-nondirectory files)))
     (should-not (claude-manager-no-blocking-test--scan-production
-                 claude-manager-no-blocking-test--waiting
-                 claude-manager-no-blocking-test--allowed-waits))
-    ;; The allowlist is exactly one entry and still needed: without it the
-    ;; probe is reported, so it cannot go stale or widen unnoticed.
-    (should (= 1 (length claude-manager-no-blocking-test--allowed-waits)))
-    (should (cl-every (lambda (h) (string-prefix-p "claude-manager-hooks.el: claude-manager-hooks--nc-unix-p: " h))
-                      (claude-manager-no-blocking-test--scan-production
-                       claude-manager-no-blocking-test--waiting)))
-    (should (claude-manager-no-blocking-test--scan-production
-             claude-manager-no-blocking-test--waiting))))
+                 claude-manager-no-blocking-test--waiting))))
 
 ;;; T84
 

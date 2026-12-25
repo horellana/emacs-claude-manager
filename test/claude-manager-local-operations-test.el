@@ -670,14 +670,18 @@ process may hang meanwhile."
 ;;; T76 k at every step
 
 (defun claude-manager-local-operations-test--cancel-during (phase)
-  "Resume a session, press k in PHASE (query, stop or poll) and check the end."
+  "Resume a session, press k in PHASE (nc, query, stop or poll) and check the end."
   (let* ((claude-manager-core--agents-timeout 8)
          (claude-manager-core--background-stop-wait 10)
          (claude-manager-core--background-poll 0.5)
          (s (claude-manager-local-operations-test--seed
              (unless (eq phase 'query) "background-pretty")))
          (id (claude-manager-session-id s))
-         (home (claude-manager-local-operations-test--home)))
+         (home (claude-manager-local-operations-test--home))
+         (fake (and (eq phase 'nc) (claude-manager-test-make-fake-nc 'hang))))
+    ;; After the seed, which needs the `nc' already checked.
+    (when fake
+      (setq exec-path (cons (plist-get fake :dir) exec-path)))
     (pcase phase
       ('query (claude-manager-test-agents-flag home "agents-hang"))
       ('stop (claude-manager-test-agents-flag home "stop-hang"))
@@ -686,12 +690,15 @@ process may hang meanwhile."
       (claude-manager-local-operations-test--ui t
         (let ((h (claude-manager-local-operations-test--start id)))
           (claude-manager-local-operations-test--bounded 30
-            (if (eq phase 'query)
-                (claude-manager-local-operations-test--wait-calls "agents" 1)
-              (claude-manager-local-operations-test--wait-confirm id)
-              (claude-manager-local-operations-test--press
-               #'claude-manager-resume-session id)
-              (claude-manager-local-operations-test--wait-calls "stop" 1))
+            (pcase phase
+              ('nc (claude-manager-test-fake-nc-wait-runs fake 1)
+                   (should-not (claude-manager-local-operations-test--calls
+                                "agents")))
+              ('query (claude-manager-local-operations-test--wait-calls "agents" 1))
+              (_ (claude-manager-local-operations-test--wait-confirm id)
+                 (claude-manager-local-operations-test--press
+                  #'claude-manager-resume-session id)
+                 (claude-manager-local-operations-test--wait-calls "stop" 1)))
             (when (eq phase 'poll)
               (claude-manager-local-operations-test--advance 1.2)
               (should (null (claude-manager-test-live-helper-processes))))
@@ -700,7 +707,7 @@ process may hang meanwhile."
             (let ((pids (claude-manager-local-operations-test--stub-pids))
                   (calls-before (length (claude-manager-test-agents-log home)))
                   (asked-before (length claude-manager-local-operations-test--prompts)))
-              (when (memq phase '(query stop)) (should pids))
+              (when (memq phase '(nc query stop)) (should pids))
               (claude-manager-local-operations-test--press
                #'claude-manager-kill-session id)
               ;; Cancelling asks nothing.
@@ -1173,6 +1180,505 @@ Waiting for A, which is not listed, would report success and launch."
                      (claude-manager-local-operations-test--calls "stop")))
       (should (equal (claude-manager-chain-test-id "B")
                      (claude-manager-local-operations-test--resumed 2))))))
+
+;;; The check of `nc' before creating or resuming (async-nc-check)
+;;
+;; The `nc' found by the harness is already checked.  These tests put a fake
+;; one, not checked yet, first in `exec-path' (see
+;; `claude-manager-test-make-fake-nc'); sessions that have to exist before are
+;; made first.
+
+(defun claude-manager-local-operations-test--create (dir)
+  "Create a session in DIR with a recording callback; return the handle."
+  (claude-manager-local-operations-test--bounded 10
+    (claude-manager-test-start (claude-manager-create dir))))
+
+(defun claude-manager-local-operations-test--result (handle)
+  "Return (STATUS ERR) of the one call the callback of HANDLE got."
+  (let ((calls (plist-get handle :calls)))
+    (should (= 1 (length calls)))
+    (list (nth 0 (car calls)) (nth 2 (car calls)))))
+
+(defun claude-manager-local-operations-test--unusable (fake)
+  "The error that refuses the fake nc FAKE."
+  (claude-manager-test-nc-unusable-text (plist-get fake :nc)))
+
+(defun claude-manager-local-operations-test--shown (text messages)
+  "How many of MESSAGES are TEXT."
+  (cl-count text messages :test #'equal))
+
+(defun claude-manager-local-operations-test--no-session (id)
+  "Check that nothing is left of the session ID that was being created."
+  (claude-manager-test-run-timers)
+  (should-not (claude-manager-session-get id))
+  (should-not (claude-manager-operation-get id))
+  (should-not (claude-manager-operation-step id))
+  (claude-manager-panel-refresh)
+  (should-not (claude-manager-core-test-row id))
+  (should-not (claude-manager-core-test-saved-entry id)))
+
+(defun claude-manager-local-operations-test--launched-ok (handle)
+  "Drive HANDLE to its end and check that the session was launched."
+  (claude-manager-test-await-handle handle)
+  (should (equal '(ok nil)
+                 (claude-manager-local-operations-test--result handle)))
+  (let ((s (plist-get handle :value)))
+    (should (eq 'idle (claude-manager-session-state s)))
+    (should (claude-manager-host-live-p (claude-manager-session-handle s)))))
+
+(ert-deftest claude-manager-creating-with-an-unchecked-nc-returns-while-nc-runs-and-launches-after ()
+  "T9: STARTING, not saved, nothing launched until `nc' answers; checked once."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (let* ((other (claude-manager-session-id
+                   (claude-manager-core-test-create "other")))
+           (dir (claude-manager-core-test-mkdir "proj"))
+           (dir2 (claude-manager-core-test-mkdir "second")))
+      (claude-manager-panel-open)
+      (claude-manager-test-with-fake-nc (fake 'gate)
+        (let* ((h (claude-manager-local-operations-test--create dir))
+               (s (plist-get h :value))
+               (id (claude-manager-session-id s)))
+          (claude-manager-test-fake-nc-wait-runs fake 1)
+          (should (claude-manager-test-fake-nc-alive fake))
+          (should-not (plist-get h :calls))
+          (should (eq 'dead (claude-manager-session-state s)))
+          (should (eq 'starting (claude-manager-operation-step id)))
+          (should (equal "STARTING"
+                         (claude-manager-local-operations-test--label id)))
+          (should (= 1 (claude-manager-local-operations-test--starts)))
+          ;; Saving for another reason leaves the new session out.
+          (claude-manager-rename other "renamed")
+          (claude-manager-test-run-timers)
+          (should (equal "renamed"
+                         (plist-get (claude-manager-core-test-saved-entry other)
+                                    :name)))
+          (should-not (claude-manager-core-test-saved-entry id))
+          (claude-manager-test-fake-nc-open fake)
+          (claude-manager-local-operations-test--launched-ok h)
+          (should (eq s (nth 1 (car (plist-get h :calls)))))
+          (should (equal (claude-manager-naming-tags dir)
+                         (claude-manager-session-tags s)))
+          (should (claude-manager-core-test-saved-entry id))
+          (should (= 2 (claude-manager-local-operations-test--starts)))
+          (should (equal '("-h") (claude-manager-test-fake-nc-runs fake))))
+        ;; Known from now on: immediate.
+        (let ((h (claude-manager-local-operations-test--create dir2)))
+          (should (equal '(ok nil)
+                         (claude-manager-local-operations-test--result h)))
+          (should (= 3 (claude-manager-local-operations-test--starts)))
+          (should (equal '("-h") (claude-manager-test-fake-nc-runs fake))))))))
+
+(ert-deftest claude-manager-creating-with-an-nc-without-unix-sockets-fails-once-and-later-at-once ()
+  "T10: error naming `nc' and nothing left; the next create refuses at once."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let ((dir (claude-manager-core-test-mkdir "proj")))
+      (claude-manager-test-with-fake-nc (fake 'no-unix)
+        (let ((text (claude-manager-local-operations-test--unusable fake)))
+          (claude-manager-core-test-capturing-messages messages
+            (let* ((h (claude-manager-local-operations-test--create dir))
+                   (id (claude-manager-session-id (plist-get h :value))))
+              (claude-manager-test-await-handle h)
+              (should (equal (list 'error text)
+                             (claude-manager-local-operations-test--result h)))
+              (should (= 1 (claude-manager-local-operations-test--shown
+                            text messages)))
+              (claude-manager-local-operations-test--no-session id)))
+          (should-not (claude-manager-sessions))
+          (should-not (file-exists-p claude-manager-registry-file))
+          (should (= 0 (claude-manager-local-operations-test--starts)))
+          (let* ((calls nil)
+                 (err (should-error (claude-manager-create
+                                     dir (lambda (&rest args) (push args calls)))
+                                    :type 'user-error)))
+            (should (equal text (error-message-string err)))
+            (claude-manager-core-test-flush)
+            (should-not calls))
+          (should-not (claude-manager-sessions))
+          (should (= 1 (length (claude-manager-test-fake-nc-runs fake))))
+          (should (= 0 (claude-manager-local-operations-test--starts))))))))
+
+(ert-deftest claude-manager-creating-with-a-hung-nc-fails-after-five-seconds-and-checks-again ()
+  "T11: nothing at 4.9 s; then the error, no row, `nc' and its child ended; the
+answer is not kept, so the next create asks again."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let ((dir (claude-manager-core-test-mkdir "proj")))
+      (claude-manager-test-with-fake-nc (fake 'hang)
+        (let ((text (claude-manager-local-operations-test--unusable fake)))
+          (claude-manager-core-test-capturing-messages messages
+            (let* ((h (claude-manager-local-operations-test--create dir))
+                   (id (claude-manager-session-id (plist-get h :value))))
+              (claude-manager-test-fake-nc-wait-runs fake 1)
+              (should (= 2 (length (claude-manager-test-fake-nc-alive fake))))
+              (should (eq 'starting (claude-manager-operation-step id)))
+              (claude-manager-test-advance-clock 4.9)
+              (claude-manager-test-settle 0.1)
+              (should-not (plist-get h :calls))
+              (should (= 2 (length (claude-manager-test-fake-nc-alive fake))))
+              (should (equal "STARTING"
+                             (claude-manager-local-operations-test--label id)))
+              (claude-manager-test-advance-clock 0.2)
+              (claude-manager-test-settle 0.1)
+              (should (equal (list 'error text)
+                             (claude-manager-local-operations-test--result h)))
+              (should (= 1 (claude-manager-local-operations-test--shown
+                            text messages)))
+              (should (claude-manager-test-wait-until
+                       (lambda () (null (claude-manager-test-fake-nc-alive fake)))
+                       2))
+              (claude-manager-local-operations-test--no-session id)))
+          (should-not (file-exists-p claude-manager-registry-file))
+          (should (= 0 (claude-manager-local-operations-test--starts)))
+          (claude-manager-test-fake-nc-set-mode fake 'unix)
+          (claude-manager-local-operations-test--launched-ok
+           (claude-manager-local-operations-test--create dir))
+          (should (= 2 (length (claude-manager-test-fake-nc-runs fake))))
+          (should (= 1 (claude-manager-local-operations-test--starts))))))))
+
+(ert-deftest claude-manager-killing-a-session-while-nc-is-checked-cancels-it-and-keeps-no-answer ()
+  "T12: k asks nothing; cancelled once, row and processes gone, never launched."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let ((dir (claude-manager-core-test-mkdir "proj")))
+      (claude-manager-test-with-fake-nc (fake 'hang)
+        (claude-manager-core-test-capturing-messages messages
+          (claude-manager-local-operations-test--ui t
+            (let* ((h (claude-manager-local-operations-test--create dir))
+                   (id (claude-manager-session-id (plist-get h :value))))
+              (claude-manager-test-fake-nc-wait-runs fake 1)
+              (claude-manager-local-operations-test--press
+               #'claude-manager-kill-session id)
+              (should-not claude-manager-local-operations-test--prompts)
+              (should-not claude-manager-local-operations-test--other-prompts)
+              (should (equal (list 'cancelled
+                                   claude-manager-local-operations-test--cancelled)
+                             (claude-manager-local-operations-test--result h)))
+              (should (claude-manager-test-wait-until
+                       (lambda () (null (claude-manager-test-fake-nc-alive fake)))
+                       2))
+              (claude-manager-local-operations-test--no-session id)
+              (setq messages nil)
+              (claude-manager-test-advance-clock 30)
+              (claude-manager-test-settle 0.3)
+              (should-not messages)
+              (should (= 1 (length (plist-get h :calls))))
+              (should (= 0 (claude-manager-local-operations-test--starts))))))
+        (claude-manager-test-fake-nc-set-mode fake 'unix)
+        (claude-manager-local-operations-test--launched-ok
+         (claude-manager-local-operations-test--create dir))
+        (should (= 2 (length (claude-manager-test-fake-nc-runs fake))))
+        (should (= 1 (claude-manager-local-operations-test--starts)))))))
+
+(ert-deftest claude-manager-a-restart-while-nc-is-checked-forgets-the-new-session-silently ()
+  "T13: no session, row or saved entry; `nc' ended; no launch and no callback."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let ((dir (claude-manager-core-test-mkdir "proj")))
+      (claude-manager-test-with-fake-nc (fake 'hang)
+        (let* ((h (claude-manager-local-operations-test--create dir))
+               (id (claude-manager-session-id (plist-get h :value))))
+          (claude-manager-test-fake-nc-wait-runs fake 1)
+          ;; A new Emacs: nothing in memory, the registry is read from disk.
+          (clrhash claude-manager--registry)
+          (setq claude-manager-core--started nil)
+          (claude-manager-core-test-capturing-messages messages
+            (claude-manager-startup)
+            (should (claude-manager-test-wait-until
+                     (lambda () (null (claude-manager-test-fake-nc-alive fake)))
+                     2))
+            (claude-manager-local-operations-test--no-session id)
+            (claude-manager-test-advance-clock 30)
+            (claude-manager-test-settle 0.3)
+            (should-not messages))
+          (should-not (plist-get h :calls))
+          (should-not (claude-manager-sessions))
+          (should (= 0 (claude-manager-local-operations-test--starts))))))))
+
+(ert-deftest claude-manager-a-launch-that-fails-after-the-nc-check-reaches-the-callback ()
+  "T14: nothing signalled; the error is shown once, the row removed, nothing saved."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (setf (claude-manager-core-test-backend-fail claude-manager-backend) t)
+    (let ((dir (claude-manager-core-test-mkdir "proj")))
+      (claude-manager-test-with-fake-nc (fake 'gate)
+        (claude-manager-core-test-capturing-messages messages
+          (let* ((h (claude-manager-local-operations-test--create dir))
+                 (id (claude-manager-session-id (plist-get h :value))))
+            (should-not (plist-get h :calls))
+            (claude-manager-test-fake-nc-open fake)
+            (claude-manager-test-await-handle h)
+            (pcase-let ((`(,status ,err)
+                         (claude-manager-local-operations-test--result h)))
+              (should (eq 'error status))
+              (should (string-match-p "\\`Cannot start claude: " err))
+              (should (= 1 (claude-manager-local-operations-test--shown
+                            err messages))))
+            (claude-manager-local-operations-test--no-session id)))
+        (should-not (claude-manager-sessions))
+        (should-not (file-exists-p claude-manager-registry-file))))))
+
+(ert-deftest claude-manager-resuming-with-an-unchecked-nc-checks-it-before-anything-else ()
+  "T15: RESUMING with no `claude agents' call until `nc' answers; checked once."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed))
+           (id (claude-manager-session-id s)))
+      (claude-manager-test-with-fake-nc (fake 'gate)
+        (let ((h (claude-manager-local-operations-test--bounded 10
+                   (claude-manager-local-operations-test--start id))))
+          (claude-manager-test-fake-nc-wait-runs fake 1)
+          (claude-manager-test-settle 0.2)
+          (should (eq 'resuming (claude-manager-operation-step id)))
+          (should (equal "RESUMING"
+                         (claude-manager-local-operations-test--label id)))
+          (should (eq 'dead (claude-manager-session-state s)))
+          (should-not (claude-manager-local-operations-test--calls "agents"))
+          (should (= 1 (claude-manager-local-operations-test--starts)))
+          (claude-manager-test-fake-nc-open fake)
+          (claude-manager-test-await-handle h)
+          (should (equal '(ok nil)
+                         (claude-manager-local-operations-test--result h)))
+          (should (claude-manager-local-operations-test--calls "agents"))
+          (claude-manager-local-operations-test--should-launched s)
+          (should (equal '("-h") (claude-manager-test-fake-nc-runs fake))))))))
+
+(ert-deftest claude-manager-resuming-with-an-nc-without-unix-sockets-leaves-the-background-session-running ()
+  "T16: even with the option to stop it, nothing is queried, stopped or launched."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((claude-manager-resume-stop-running t)
+           (s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-panel-open)
+      (claude-manager-test-with-fake-nc (fake 'no-unix)
+        (let ((text (claude-manager-local-operations-test--unusable fake))
+              (tooltip (lambda ()
+                         (claude-manager-panel-refresh)
+                         (get-text-property
+                          0 'help-echo (nth 0 (claude-manager-core-test-row id))))))
+          (claude-manager-core-test-capturing-messages messages
+            (let ((h (claude-manager-test-start (claude-manager-resume id))))
+              (claude-manager-test-await-handle h)
+              (should (equal (list 'error text)
+                             (claude-manager-local-operations-test--result h)))
+              (should (= 1 (claude-manager-local-operations-test--shown
+                            text messages)))))
+          (claude-manager-test-settle 0.2)
+          (should (eq 'dead (claude-manager-session-state s)))
+          (should (equal "DEAD" (claude-manager-local-operations-test--label id)))
+          (should (string-search text (funcall tooltip)))
+          (let* ((calls nil)
+                 (err (should-error (claude-manager-resume
+                                     id (lambda (&rest args) (push args calls)))
+                                    :type 'user-error)))
+            (should (equal text (error-message-string err)))
+            (claude-manager-core-test-flush)
+            (should-not calls))
+          (should (string-search text (funcall tooltip)))
+          (should (= 1 (length (claude-manager-test-fake-nc-runs fake))))
+          (should-not (claude-manager-local-operations-test--calls "agents"))
+          (should-not (claude-manager-local-operations-test--calls "stop"))
+          (should (claude-manager-test-agents-listed-p
+                   (claude-manager-local-operations-test--home)
+                   claude-manager-test-bg-short-id))
+          (should (= 1 (claude-manager-local-operations-test--starts))))))))
+
+(ert-deftest claude-manager-resuming-with-a-hung-nc-fails-after-five-seconds-and-works-later ()
+  "T17a: still RESUMING at 4.9 s; then the error, DEAD, `nc' ended, no query."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed))
+           (id (claude-manager-session-id s)))
+      (claude-manager-test-with-fake-nc (fake 'hang)
+        (let ((h (claude-manager-local-operations-test--bounded 10
+                   (claude-manager-local-operations-test--start id))))
+          (claude-manager-test-fake-nc-wait-runs fake 1)
+          (claude-manager-test-advance-clock 4.9)
+          (claude-manager-test-settle 0.1)
+          (should-not (plist-get h :calls))
+          (should (= 2 (length (claude-manager-test-fake-nc-alive fake))))
+          (claude-manager-test-advance-clock 0.2)
+          (claude-manager-test-settle 0.1)
+          (should (equal (list 'error
+                               (claude-manager-local-operations-test--unusable fake))
+                         (claude-manager-local-operations-test--result h)))
+          (should (claude-manager-test-wait-until
+                   (lambda () (null (claude-manager-test-fake-nc-alive fake)))
+                   2))
+          (should (equal "DEAD" (claude-manager-local-operations-test--label id)))
+          (should-not (claude-manager-local-operations-test--calls "agents"))
+          (should (= 1 (claude-manager-local-operations-test--starts))))
+        (claude-manager-test-fake-nc-set-mode fake 'unix)
+        (let ((h (claude-manager-test-start (claude-manager-resume id))))
+          (claude-manager-test-await-handle h)
+          (should (equal '(ok nil)
+                         (claude-manager-local-operations-test--result h))))
+        (claude-manager-local-operations-test--should-launched s)
+        (should (= 2 (length (claude-manager-test-fake-nc-runs fake))))))))
+
+(ert-deftest claude-manager-k-during-the-local-nc-check-cancels-it-and-leaves-no-process ()
+  "T17b: k while `nc -h' runs: cancelled, the process gone, no query, no launch."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-local-operations-test--cancel-during 'nc)
+    (should-not (claude-manager-local-operations-test--calls "agents"))))
+
+(ert-deftest claude-manager-an-nc-that-changed-while-confirming-is-checked-before-launching ()
+  "T18: a usable `nc' replaced during the pause: error after yes, nothing launched."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (let* ((s (claude-manager-local-operations-test--seed "background-pretty"))
+           (id (claude-manager-session-id s)))
+      (claude-manager-test-with-fake-nc (fake 'unix)
+        (claude-manager-local-operations-test--ui t
+          (let ((h (claude-manager-local-operations-test--start id)))
+            (claude-manager-local-operations-test--wait-confirm id)
+            (claude-manager-test-fake-nc-set-mode fake 'no-unix)
+            (claude-manager-test-fake-nc-touch fake)
+            (claude-manager-core-test-capturing-messages messages
+              (claude-manager-local-operations-test--press
+               #'claude-manager-resume-session id)
+              (claude-manager-test-await-handle h)
+              (let ((text (claude-manager-local-operations-test--unusable fake)))
+                (should (equal (list 'error text)
+                               (claude-manager-local-operations-test--result h)))
+                (should (= 1 (claude-manager-local-operations-test--shown
+                              text messages)))))))
+        (should (= 1 (claude-manager-local-operations-test--starts)))
+        (should (eq 'dead (claude-manager-session-state s)))
+        (should (equal "DEAD" (claude-manager-local-operations-test--label id)))))))
+
+(ert-deftest claude-manager-cancelling-one-of-two-creations-waiting-for-nc-leaves-the-other ()
+  "T20: the first is cancelled once, the second ends ok once; one launch."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let ((one (claude-manager-core-test-mkdir "one"))
+          (two (claude-manager-core-test-mkdir "two")))
+      (claude-manager-test-with-fake-nc (fake 'gate)
+        (let* ((h1 (claude-manager-local-operations-test--create one))
+               (h2 (claude-manager-local-operations-test--create two))
+               (id1 (claude-manager-session-id (plist-get h1 :value))))
+          (claude-manager-test-fake-nc-wait-runs fake 2)
+          (claude-manager-kill id1)
+          (claude-manager-test-fake-nc-open fake)
+          (claude-manager-local-operations-test--launched-ok h2)
+          (claude-manager-test-settle 0.2)
+          (should (equal (list 'cancelled
+                               claude-manager-local-operations-test--cancelled)
+                         (claude-manager-local-operations-test--result h1)))
+          (claude-manager-local-operations-test--no-session id1)
+          (should (= 1 (claude-manager-local-operations-test--starts))))))))
+
+(ert-deftest claude-manager-an-answer-about-an-nc-that-changed-meanwhile-is-not-reused ()
+  "T21: the launch goes on, and the next create asks the new program."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (let ((one (claude-manager-core-test-mkdir "one"))
+          (two (claude-manager-core-test-mkdir "two")))
+      (claude-manager-test-with-fake-nc (fake 'gate)
+        (let ((h (claude-manager-local-operations-test--create one)))
+          (claude-manager-test-fake-nc-wait-runs fake 1)
+          (claude-manager-test-fake-nc-touch fake)
+          (claude-manager-test-fake-nc-open fake)
+          (claude-manager-local-operations-test--launched-ok h))
+        (claude-manager-local-operations-test--launched-ok
+         (claude-manager-local-operations-test--create two))
+        (should (= 2 (length (claude-manager-test-fake-nc-runs fake))))))))
+
+;;; A registry that cannot be written, and an `nc' killed by a signal
+
+(defmacro claude-manager-local-operations-test--unwritable (warnings &rest body)
+  "Run BODY with the registry failing to save, collecting warnings in WARNINGS.
+Each element of WARNINGS is (TYPE MESSAGE)."
+  (declare (indent 1))
+  `(let ((,warnings nil))
+     (cl-letf (((symbol-function 'claude-manager-registry-save)
+                (lambda (&rest _) (error "disk full")))
+               ((symbol-function 'display-warning)
+                (lambda (type message &rest _)
+                  (push (list type message) ,warnings))))
+       ,@body)))
+
+(defun claude-manager-local-operations-test--created-unsaved (handle warnings)
+  "Check that the create of HANDLE succeeded and WARNINGS tells of the save."
+  (let ((s (plist-get handle :value)))
+    (should (equal (list (list 'ok s nil)) (plist-get handle :calls)))
+    (let ((id (claude-manager-session-id s)))
+      (should (eq s (claude-manager-session-get id)))
+      (should (eq 'idle (claude-manager-session-state s)))
+      (should (claude-manager-host-live-p (claude-manager-session-handle s)))
+      (should-not (claude-manager-operation-get id))
+      (should-not (claude-manager-operation-step id)))
+    (should (member '(claude-manager
+                      "Cannot save the session registry: disk full")
+                    warnings))
+    (should (= 1 (claude-manager-local-operations-test--starts)))))
+
+(ert-deftest claude-manager-creating-with-a-known-nc-succeeds-and-warns-when-the-registry-cannot-be-saved ()
+  "R1: Claude is running, so the create ends ok; the save failure is a warning."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (let ((dir (claude-manager-core-test-mkdir "proj")))
+      (claude-manager-local-operations-test--unwritable warnings
+        (let ((h (claude-manager-local-operations-test--create dir)))
+          (claude-manager-local-operations-test--created-unsaved h warnings))))))
+
+(ert-deftest claude-manager-creating-with-an-unchecked-nc-succeeds-and-warns-when-the-registry-cannot-be-saved ()
+  "R1: the same after the check of `nc': the callback still hears ok, once."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (let ((dir (claude-manager-core-test-mkdir "proj")))
+      (claude-manager-test-with-fake-nc (fake 'gate)
+        (claude-manager-local-operations-test--unwritable warnings
+          (let ((h (claude-manager-local-operations-test--create dir)))
+            (should-not (plist-get h :calls))
+            (claude-manager-test-fake-nc-open fake)
+            (claude-manager-test-await-handle h)
+            (claude-manager-local-operations-test--created-unsaved
+             h warnings)))))))
+
+(ert-deftest claude-manager-an-nc-killed-by-a-signal-after-printing-help-is-checked-again ()
+  "R2: the create fails naming `nc', but no answer is kept about it."
+  :tags '(:integration)
+  (claude-manager-local-operations-test-with
+    (claude-manager-startup)
+    (claude-manager-panel-open)
+    (let ((dir (claude-manager-core-test-mkdir "proj")))
+      (claude-manager-test-with-fake-nc (fake 'killed)
+        (let* ((h (claude-manager-local-operations-test--create dir))
+               (id (claude-manager-session-id (plist-get h :value))))
+          (claude-manager-test-await-handle h)
+          (pcase-let ((`(,status ,err)
+                       (claude-manager-local-operations-test--result h)))
+            (should (eq 'error status))
+            (should (string-match-p "\\_<nc\\_>" err)))
+          (claude-manager-local-operations-test--no-session id))
+        (should (= 0 (claude-manager-local-operations-test--starts)))
+        (should (eq 'unknown (claude-manager-hooks-nc-status
+                              (list :nc (plist-get fake :nc)))))
+        (claude-manager-test-fake-nc-set-mode fake 'unix)
+        (claude-manager-local-operations-test--launched-ok
+         (claude-manager-local-operations-test--create dir))
+        (should (= 2 (length (claude-manager-test-fake-nc-runs fake))))
+        (should (= 1 (claude-manager-local-operations-test--starts)))))))
 
 (provide 'claude-manager-local-operations-test)
 ;;; claude-manager-local-operations-test.el ends here
