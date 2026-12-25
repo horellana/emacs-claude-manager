@@ -18,7 +18,6 @@
 
 (defvar claude-manager-channel-test--pwned)
 (defvar claude-manager-channel--state)
-(defvar claude-manager-remote--password-lifetime)
 (defvar claude-manager-channel--deadline)
 (defvar claude-manager-channel--max-connections)
 
@@ -539,7 +538,7 @@ was made with the C locale for messages, as the C library does."
       (should (claude-manager-channel-test-wait-state s 'needs-permission)))))
 
 (defun claude-manager-channel-test--invalid-lines (s)
-  "Ten lines the channel must drop, for session S."
+  "Eleven lines the channel must drop, for session S."
   (let ((valid (claude-manager-channel-test-event-line s "UserPromptSubmit"))
         (id (claude-manager-session-id s)))
     (list (string-replace "\"v\":1" "\"v\":2" valid)
@@ -557,6 +556,7 @@ was made with the C locale for messages, as the C library does."
                 (session_id . ,claude-manager-channel-test-claude-id)
                 (reason . 5)))
           "{\"v\":1,\"op\":\"password\",\"nonce\":\"zzzzzzzz\"}\n"
+          (claude-manager-channel-test--password-line "0123abcd")
           "\n")))
 
 (ert-deftest claude-manager-channel-an-invalid-message-is-closed-silently-and-changes-nothing ()
@@ -818,105 +818,25 @@ was made with the C locale for messages, as the C library does."
 
 ;;; Password requests
 
-(defun claude-manager-channel-test--parse-reply (reply)
-  "The single JSON line REPLY as a hash table."
-  (should (string-suffix-p "\n" reply))
-  (should (= 1 (cl-count ?\n reply)))
-  (json-parse-string reply :object-type 'hash-table))
-
-(ert-deftest claude-manager-channel-a-registered-nonce-gets-its-password-once-as-a-json-line ()
-  "T59: exact text back, quotes, backslash, newline and non-ASCII included."
+(ert-deftest claude-manager-channel-a-password-request-gets-no-answer-is-closed-and-changes-nothing ()
+  "Well formed, malformed or of another version: the channel says nothing and no session changes."
   :tags '(:integration)
-  (claude-manager-channel-test-with-channel
-    (let ((socket (claude-manager-channel-ensure))
-          (password "p\u00e4ss \"q\" \\ \n end"))
-      (claude-manager-remote-register-password "abcd1234" password)
-      (let ((res (claude-manager-channel-test-request
-                  socket (claude-manager-channel-test--password-line "abcd1234"))))
-        (should (car res))
-        (let ((table (claude-manager-channel-test--parse-reply (cdr res))))
-          (should (= 1 (hash-table-count table)))
-          (should (equal password (gethash "password" table))))))))
-
-(ert-deftest claude-manager-channel-a-second-request-for-the-same-nonce-gets-null ()
-  "T60."
-  :tags '(:integration)
-  (claude-manager-channel-test-with-channel
-    (let ((socket (claude-manager-channel-ensure)))
-      (claude-manager-remote-register-password "abcd1234" "secret")
-      (should (equal "secret"
-                     (gethash "password"
-                              (claude-manager-channel-test--parse-reply
-                               (cdr (claude-manager-channel-test-request
-                                     socket (claude-manager-channel-test--password-line
-                                             "abcd1234")))))))
-      (let ((res (claude-manager-channel-test-request
-                  socket (claude-manager-channel-test--password-line "abcd1234"))))
-        (should (car res))
-        (should (eq :null (gethash "password"
-                                   (claude-manager-channel-test--parse-reply (cdr res)))))))))
-
-(ert-deftest claude-manager-channel-unknown-expired-or-passwordless-nonces-get-null ()
-  "T61."
-  :tags '(:integration)
-  (claude-manager-channel-test-with-channel
-    (let ((socket (claude-manager-channel-ensure)))
-      (claude-manager-remote-register-password "00000001" nil)
-      (claude-manager-remote-register-password "00000002" "late")
-      (claude-manager-test-advance-clock (1+ claude-manager-remote--password-lifetime))
-      (dolist (nonce '("deadbeef" "00000001" "00000002"))
-        (let ((res (claude-manager-channel-test-request
-                    socket (claude-manager-channel-test--password-line nonce))))
-          (should (car res))
-          (should (eq :null (gethash "password"
-                                     (claude-manager-channel-test--parse-reply
-                                      (cdr res))))))))))
-
-(ert-deftest claude-manager-channel-a-malformed-password-request-gets-no-reply-and-is-closed ()
-  "T62: and it does not spend the nonce."
-  :tags '(:integration)
-  (claude-manager-channel-test-with-channel
-    (let ((socket (claude-manager-channel-ensure)))
-      (claude-manager-remote-register-password "abcd1234" "secret")
-      (dolist (line '("{\"v\":1,\"op\":\"password\",\"nonce\":\"abcd123\"}\n"
-                      "{\"v\":1,\"op\":\"password\",\"nonce\":\"ABCD1234\"}\n"
-                      "{\"v\":1,\"op\":\"password\",\"nonce\":\"abcd1234\",\"x\":1}\n"
-                      "{\"v\":2,\"op\":\"password\",\"nonce\":\"abcd1234\"}\n"
-                      "{\"v\":1,\"op\":\"password\"}\n"
-                      "{\"v\":1,\"op\":\"password\",\"nonce\":12345678}\n"))
-        (should (equal '(t . "") (claude-manager-channel-test-request socket line))))
-      (should (equal "secret"
-                     (gethash "password"
-                              (claude-manager-channel-test--parse-reply
-                               (cdr (claude-manager-channel-test-request
-                                     socket (claude-manager-channel-test--password-line
-                                             "abcd1234"))))))))))
-
-(ert-deftest claude-manager-channel-a-real-nc-client-gets-the-password-and-exits-within-2-seconds ()
-  "T63: the client the hook launch script uses, with its stdin left open."
-  :tags '(:integration)
-  (skip-unless (executable-find "nc"))
   (claude-manager-channel-test-with-channel
     (let* ((socket (claude-manager-channel-ensure))
-           (out "")
-           (proc (progn
-                   (claude-manager-remote-register-password "abcd1234" "s3cr\u00e9t")
-                   (make-process :name "cm-channel-test-nc" :noquery t
-                                 :command (list (executable-find "nc") "-U" socket)
-                                 :connection-type 'pipe :coding 'utf-8
-                                 :filter (lambda (_p text) (setq out (concat out text))))))
-           (start (float-time)))
-      (unwind-protect
-          (progn
-            (process-send-string proc (claude-manager-channel-test--password-line
-                                       "abcd1234"))
-            (should (claude-manager-test-wait-until
-                     (lambda () (not (process-live-p proc))) 2))
-            (should (< (- (float-time) start) 2.0))
-            (should (equal "s3cr\u00e9t"
-                           (gethash "password"
-                                    (claude-manager-channel-test--parse-reply out)))))
-        (when (process-live-p proc) (delete-process proc))))))
+           (session (claude-manager-channel-test-session 'idle))
+           (before (claude-manager-channel-test-snapshot session)))
+      (dolist (line (list (claude-manager-channel-test--password-line "abcd1234")
+                          (claude-manager-channel-test--password-line "abcd123")
+                          "{\"v\":1,\"op\":\"password\",\"nonce\":\"abcd1234\",\"x\":1}\n"
+                          "{\"v\":1,\"op\":\"password\"}\n"
+                          "{\"v\":1,\"op\":\"password\",\"nonce\":12345678}\n"
+                          "{\"v\":2,\"op\":\"password\",\"nonce\":\"abcd1234\"}\n"))
+        (ert-info (line)
+          (should (equal '(t . "")
+                         (claude-manager-channel-test-request socket line)))))
+      (claude-manager-channel-test-quiesce)
+      (should (equal before (claude-manager-channel-test-snapshot session)))
+      (should-not (claude-manager-channel-test-received)))))
 
 (provide 'claude-manager-channel-test)
 ;;; claude-manager-channel-test.el ends here

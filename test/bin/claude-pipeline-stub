@@ -17,6 +17,8 @@
 #   done-N    written after the hook command of step N has returned
 #   title     optional, written by the test before the launch: its contents
 #             are printed as the terminal title (OSC 0) once `ready' exists
+#   say       optional, written by the test before the launch: its contents are
+#             written to the terminal as they are once `ready' exists
 #   exit      the test creates it to make this process end
 # Steps: 1 UserPromptSubmit, 2 PermissionRequest, 3 PostToolUse, 4 Stop.
 settings=
@@ -47,6 +49,7 @@ mv "$ctl/args.tmp" "$ctl/args"
 if [ -e "$ctl/title" ]; then
   printf '\033]0;%s\007' "$(cat "$ctl/title")"
 fi
+if [ -e "$ctl/say" ]; then cat "$ctl/say"; fi
 fixdir="$(cd "$(dirname "$0")/../fixtures/hooks" && pwd)"
 n=0
 for pair in UserPromptSubmit:user-prompt-submit PermissionRequest:permission-request \

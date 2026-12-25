@@ -6,8 +6,9 @@
 ;; The shared host contract (T1), the lifecycle of the buffer (T3, T4), the
 ;; buffer configuration (T5-T8), the keys (T9-T13), the buffer name (T14-T21),
 ;; the choice of backend (T30, T31) and the run without the old terminal
-;; package (T37), and how output is grouped while the user does not interact
-;; (batch-idle T1-T27, at the end).  The program is test/bin/term-stub (or key-recorder), never
+;; package (T37), how output is grouped while the user does not interact
+;; (batch-idle T1-T27) and the answer to a prompt of the program (at the end).
+;; The program is test/bin/term-stub (or key-recorder, or prompt-stub), never
 ;; the real `claude'.  The backend is built with
 ;; (claude-manager-host-eat-create :program PATH [:label LABEL]).
 ;;
@@ -26,6 +27,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'claude-manager-test-helper)
+(require 'claude-manager-core-test-helper)
 (require 'claude-manager-host-contract)
 (require 'claude-manager-host-eat nil t)
 (require 'eat nil t)
@@ -2049,6 +2051,246 @@ Return a function giving those caught.  Uncaught, one would end a batch Emacs."
               (should (claude-manager-test-wait-until exited))
               (list end (length (claude-manager-test-fake-timers))))))))
     (should (equal '((exit 0) (host-kill 0) (kill-buffer 0)) got))))
+
+;;; Answering a prompt of the program (type-keychain-password)
+;;
+;; The program is test/bin/prompt-stub: it prints what the test hands it and
+;; records, byte for byte, what is typed into its terminal.  Output is drawn at
+;; once unless a test says otherwise, so the buffer tells what was read.
+
+(defconst claude-manager-host-eat-test-prompt-stub
+  (expand-file-name "prompt-stub" claude-manager-test-bin-dir))
+
+(defconst claude-manager-host-eat-test--prompt "password to unlock default: ")
+
+(defconst claude-manager-host-eat-test--prompt-regexp
+  "password to unlock [^\r\n]*: \\'")
+
+(defun claude-manager-host-eat-test--prompt-start ()
+  "Start a session on the prompt stub; return (HANDLE . RECORD-DIR) once ready."
+  (let ((h (claude-manager-host-eat-test--start
+            (claude-manager-host-eat-create
+             :program claude-manager-host-eat-test-prompt-stub)
+            "id" (claude-manager-host-contract--workdir) nil)))
+    (should (claude-manager-host-eat-test--rec-file h "ready" 10))
+    (cons h (claude-manager-host-eat-test--rec-dir h))))
+
+(defun claude-manager-host-eat-test--control (session name text)
+  "Create the control file NAME holding TEXT for the prompt stub of SESSION."
+  (let ((tmp (expand-file-name (concat name ".tmp") (cdr session)))
+        (coding-system-for-write 'utf-8-unix))
+    (write-region text nil tmp nil 'silent)
+    (rename-file tmp (expand-file-name name (cdr session)) t)))
+
+(defun claude-manager-host-eat-test--print (session text)
+  "Make the program of SESSION print TEXT; return when it has."
+  (claude-manager-host-eat-test--control session "say" text)
+  (should (claude-manager-test-wait-until
+           (lambda ()
+             (not (file-exists-p (expand-file-name "say" (cdr session)))))
+           15)))
+
+(defun claude-manager-host-eat-test--answer (session text &optional seconds)
+  "Arm SESSION to type TEXT on the prompt, for SECONDS (default 30)."
+  (claude-manager-host-answer-prompt
+   (car session) claude-manager-host-eat-test--prompt-regexp text
+   (or seconds 30)))
+
+(defun claude-manager-host-eat-test--input (session)
+  "The bytes typed so far into the terminal of SESSION."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally (expand-file-name "keys" (cdr session)))
+    (buffer-string)))
+
+(defun claude-manager-host-eat-test--typed-line (text)
+  "The bytes a terminal program gets when TEXT and Enter are typed."
+  (encode-coding-string (concat text "\r") 'utf-8))
+
+(defun claude-manager-host-eat-test--wait-input (session)
+  "Wait for something to be typed into SESSION, and for any more to arrive."
+  (should (claude-manager-test-wait-until
+           (lambda ()
+             (> (length (claude-manager-host-eat-test--input session)) 0))
+           5))
+  (claude-manager-test-settle 0.5)
+  (claude-manager-host-eat-test--input session))
+
+(defun claude-manager-host-eat-test--occurrences (buf text)
+  "How many times TEXT is in the buffer BUF."
+  (with-current-buffer buf
+    (save-excursion
+      (goto-char (point-min))
+      (let ((n 0))
+        (while (search-forward text nil t) (setq n (1+ n)))
+        n))))
+
+(defun claude-manager-host-eat-test--wait-drawn (session text &optional times)
+  "Wait until the buffer of SESSION shows TEXT TIMES times (default once)."
+  (should (claude-manager-test-wait-until
+           (lambda ()
+             (>= (claude-manager-host-eat-test--occurrences
+                  (claude-manager-host-buffer (car session)) text)
+                 (or times 1)))
+           15)))
+
+(defmacro claude-manager-host-eat-test--prompt-deftest (name doc &rest body)
+  "Define test NAME with DOC running BODY, with output drawn as it is read."
+  (declare (indent 2))
+  `(claude-manager-host-eat-test--deftest ,name ,doc
+     (let ((claude-manager-idle-output-interval nil))
+       ,@body)))
+
+(claude-manager-host-eat-test--prompt-deftest
+    claude-manager-host-eat-types-the-text-and-enter-once-when-the-prompt-appears
+    "The program gets the bytes of the text plus one Enter, also in a buffer not shown with output grouped."
+  (dolist (interval '(nil 60))
+    (ert-info ((format "idle output interval %S" interval))
+      (let ((claude-manager-idle-output-interval interval)
+            (text "p\u00e4ss \u00f1 \"q\" 'a' $HOME `x` $(y) \\n \\\\ \u65e5\u672c")
+            (s (claude-manager-host-eat-test--prompt-start)))
+        (should-not (get-buffer-window (claude-manager-host-buffer (car s)) t))
+        (claude-manager-host-eat-test--answer s text)
+        (claude-manager-test-settle 0.2)
+        (should (equal "" (claude-manager-host-eat-test--input s)))
+        (claude-manager-host-eat-test--print
+         s claude-manager-host-eat-test--prompt)
+        (should (equal (claude-manager-host-eat-test--typed-line text)
+                       (claude-manager-host-eat-test--wait-input s)))))))
+
+(claude-manager-host-eat-test--prompt-deftest
+    claude-manager-host-eat-answers-a-prompt-split-over-several-reads-after-much-output
+    "200 KiB of earlier output, then the prompt in three reads: nothing before it is whole, one answer after."
+  (let ((s (claude-manager-host-eat-test--prompt-start)))
+    (claude-manager-host-eat-test--answer s "secret")
+    (claude-manager-host-eat-test--print
+     s (concat (apply #'concat
+                      (make-list 3200 (concat (make-string 62 ?x) "\r\n")))
+               "EARLIER-END\r\n"))
+    (claude-manager-host-eat-test--wait-drawn s "EARLIER-END")
+    (claude-manager-host-eat-test--print s "pass")
+    (claude-manager-host-eat-test--wait-drawn s "pass")
+    (claude-manager-host-eat-test--print s "word to unlock def")
+    (claude-manager-host-eat-test--wait-drawn s "password to unlock def")
+    (claude-manager-test-settle 0.3)
+    (should (equal "" (claude-manager-host-eat-test--input s)))
+    (claude-manager-host-eat-test--print s "ault: ")
+    (should (equal (claude-manager-host-eat-test--typed-line "secret")
+                   (claude-manager-host-eat-test--wait-input s)))))
+
+(claude-manager-host-eat-test--prompt-deftest
+    claude-manager-host-eat-types-nothing-when-the-prompt-appears-again
+    "A second identical prompt gets nothing, also one read while the answer is being sent."
+  (let* ((s (claude-manager-host-eat-test--prompt-start))
+         (proc (get-buffer-process (claude-manager-host-buffer (car s))))
+         (again nil)
+         (feed (lambda (send process string)
+                 (when (and (eq process proc) (not again)
+                            (string-search "secret" string))
+                   (setq again t)
+                   (funcall (process-filter proc) proc
+                            (concat "\r\n" claude-manager-host-eat-test--prompt)))
+                 (funcall send process string))))
+    (claude-manager-host-eat-test--answer s "secret")
+    (unwind-protect
+        (progn
+          (advice-add 'process-send-string :around feed)
+          (claude-manager-host-eat-test--print
+           s claude-manager-host-eat-test--prompt)
+          (should (equal (claude-manager-host-eat-test--typed-line "secret")
+                         (claude-manager-host-eat-test--wait-input s)))
+          ;; The prompt did come back in the middle of the send.
+          (should again)
+          (claude-manager-host-eat-test--print
+           s (concat "\r\nAGAIN\r\n" claude-manager-host-eat-test--prompt))
+          (claude-manager-host-eat-test--wait-drawn s "AGAIN")
+          (claude-manager-test-settle 0.5)
+          (should (equal (claude-manager-host-eat-test--typed-line "secret")
+                         (claude-manager-host-eat-test--input s))))
+      (advice-remove 'process-send-string feed))))
+
+(claude-manager-host-eat-test--prompt-deftest
+    claude-manager-host-eat-forgets-the-text-when-the-prompt-does-not-appear-in-time
+    "A prompt just before the time ends is answered; once it ended, no prompt is."
+  (claude-manager-test-with-clock 1000.0
+    (let ((early (claude-manager-host-eat-test--prompt-start)))
+      (claude-manager-host-eat-test--answer early "secret" 30)
+      (claude-manager-test-advance-clock 29.9)
+      (claude-manager-host-eat-test--print
+       early claude-manager-host-eat-test--prompt)
+      (should (equal (claude-manager-host-eat-test--typed-line "secret")
+                     (claude-manager-host-eat-test--wait-input early))))
+    (let ((late (claude-manager-host-eat-test--prompt-start)))
+      (claude-manager-host-eat-test--answer late "secret" 30)
+      (claude-manager-test-advance-clock 30)
+      (dolist (times '(1 2))
+        (claude-manager-host-eat-test--print
+         late claude-manager-host-eat-test--prompt)
+        (claude-manager-host-eat-test--wait-drawn
+         late "password to unlock default:" times)
+        (claude-manager-test-settle 0.5)
+        (should (equal "" (claude-manager-host-eat-test--input late)))
+        (claude-manager-test-advance-clock 30)))))
+
+(claude-manager-host-eat-test--prompt-deftest
+    claude-manager-host-eat-end-of-the-process-drops-the-pending-answer-without-error
+    "The process ends before the prompt, right after it, after the answer or by a kill: no error, on-exit once, no timer left."
+  (claude-manager-test-with-clock 1000.0
+    (dolist (case '(before right-after-prompt after-answer killed))
+      (ert-info ((symbol-name case))
+        (claude-manager-core-test-capturing-messages messages
+          (let* ((snapshot (copy-sequence timer-list))
+                 (s (claude-manager-host-eat-test--prompt-start))
+                 (h (car s))
+                 (ends 0))
+            (claude-manager-host-on-exit h (lambda (_) (setq ends (1+ ends))))
+            (claude-manager-host-eat-test--answer s "secret" 30)
+            (pcase case
+              ('before
+               (claude-manager-host-eat-test--control s "exit" "7"))
+              ('right-after-prompt
+               (claude-manager-host-eat-test--control
+                s "last" claude-manager-host-eat-test--prompt)
+               ;; Blocks without reading: the program is gone when Emacs
+               ;; reads its prompt.
+               (call-process "sleep" nil nil nil "0.5"))
+              ('after-answer
+               (claude-manager-host-eat-test--print
+                s claude-manager-host-eat-test--prompt)
+               (claude-manager-host-eat-test--wait-input s)
+               (claude-manager-host-eat-test--control s "exit" "7"))
+              ('killed
+               (claude-manager-host-kill h)))
+            (should (claude-manager-test-wait-until (lambda () (> ends 0)) 10))
+            (claude-manager-test-settle 0.5)
+            (should (= 1 ends))
+            (unless (eq case 'killed)
+              (should (eql 7 (claude-manager-host-exit-status h))))
+            (should-not (claude-manager-test-fake-timers))
+            (should-not (claude-manager-host-eat-test--soon snapshot))
+            (should-not (cl-remove-if-not
+                         (lambda (m)
+                           (string-match-p
+                            "error in process\\|Error running\\|writing to process"
+                            m))
+                         messages))))))))
+
+(claude-manager-host-eat-test--prompt-deftest
+    claude-manager-host-eat-each-session-is-answered-with-its-own-text
+    "Two sessions armed with different texts each get only their own."
+  (let ((a (claude-manager-host-eat-test--prompt-start))
+        (b (claude-manager-host-eat-test--prompt-start)))
+    (claude-manager-host-eat-test--answer a "text of a")
+    (claude-manager-host-eat-test--answer b "text of b")
+    (claude-manager-host-eat-test--print b claude-manager-host-eat-test--prompt)
+    (should (equal (claude-manager-host-eat-test--typed-line "text of b")
+                   (claude-manager-host-eat-test--wait-input b)))
+    (should (equal "" (claude-manager-host-eat-test--input a)))
+    (claude-manager-host-eat-test--print a claude-manager-host-eat-test--prompt)
+    (should (equal (claude-manager-host-eat-test--typed-line "text of a")
+                   (claude-manager-host-eat-test--wait-input a)))
+    (should (equal (claude-manager-host-eat-test--typed-line "text of b")
+                   (claude-manager-host-eat-test--input b)))))
 
 (provide 'claude-manager-host-eat-test)
 ;;; claude-manager-host-eat-test.el ends here

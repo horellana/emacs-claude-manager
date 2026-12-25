@@ -15,8 +15,14 @@
 # thing) and it leads its own session and process group.  Killing the stub
 # does not reach the remote side.  The remote environment is built with
 # `env -i' from a whitelist: HOME, PATH=$SSH_STUB_PATH, SHELL
-# (default remote/login-shell), TERM and SSH_STUB_TTY=1 (with -t/-tt), LANG, every SSH_STUB_*
+# (default remote/login-shell), TERM and SSH_STUB_TTY (with -t/-tt), LANG, every SSH_STUB_*
 # variable and SSH_STUB_CONN (unique per call).  Nothing else leaks.
+#
+# Terminal: SSH_STUB_TTY is the path of the terminal that is the stdin of the
+# stub, or 1 when stdin is not a terminal.  The remote command reads that same
+# terminal as its stdin but, after `setsid', it is not its controlling
+# terminal, so /dev/tty does not open there: a fake that has to ask on the
+# terminal, as remote/security does, opens the path.
 #
 # -R S:L: S is created as a symlink to L before the command runs and is NEVER
 # removed (like the real ssh, spike S3).  S existing or its directory missing
@@ -139,7 +145,10 @@ conn="$$.$(date +%s%N 2>/dev/null)"
 
 set -- "HOME=$home" "PATH=${SSH_STUB_PATH:-}" "SHELL=$shell" \
        "LANG=${LANG:-C.UTF-8}" "SSH_STUB_CONN=$conn"
-if [ -n "$tty" ]; then set -- "$@" "TERM=${TERM:-dumb}" "SSH_STUB_TTY=1"; fi
+if [ -n "$tty" ]; then
+  term=$(tty <&3 2>/dev/null) || term=1
+  set -- "$@" "TERM=${TERM:-dumb}" "SSH_STUB_TTY=$term"
+fi
 for name in $(env | sed -n 's/^\(SSH_STUB_[A-Za-z0-9_]*\)=.*/\1/p'); do
   case $name in SSH_STUB_CONN|SSH_STUB_TTY) continue ;; esac
   eval "val=\${$name}"
