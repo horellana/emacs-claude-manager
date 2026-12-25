@@ -48,17 +48,23 @@
           (claude-manager-run-at 0 #'claude-manager-events--redraw))))
 
 (defun claude-manager-events--track (session event)
-  "Update the tool and subagents of SESSION for EVENT.
-Return non-nil if either changed.  A dead session ignores everything but its
+  "Update the tool, subagents and pending tasks of SESSION for EVENT.
+Return non-nil if any changed.  A dead session ignores everything but its
 process exit."
   (let ((name (plist-get event :name))
         (agent (plist-get event :agent-id))
         (tool (claude-manager-session-tool session))
-        (agents (claude-manager-session-subagents session)))
+        (agents (claude-manager-session-subagents session))
+        (tasks (claude-manager-session-pending-tasks session)))
     (when (or (eq name 'process-exit)
               (not (eq (claude-manager-session-state session) 'dead)))
       (when (or (eq name 'process-exit) (plist-get event :claude-id-changed))
-        (setq agents nil))
+        (setq agents nil
+              tasks nil))
+      ;; A SubagentStop carries the number too, but it is not the turn's end.
+      (when-let* (((member name '("Stop" "StopFailure")))
+                  (n (plist-get event :pending-tasks)))
+        (setq tasks (and (> n 0) n)))
       (cond
        ((member name '("UserPromptSubmit" "Stop" "StopFailure" "Interrupt"
                        "SessionEnd" process-exit))
@@ -70,9 +76,11 @@ process exit."
        ((and (equal name "SubagentStop") agent)
         (setq agents (remove agent agents))))
       (unless (and (equal tool (claude-manager-session-tool session))
-                   (equal agents (claude-manager-session-subagents session)))
+                   (equal agents (claude-manager-session-subagents session))
+                   (eql tasks (claude-manager-session-pending-tasks session)))
         (setf (claude-manager-session-tool session) tool
-              (claude-manager-session-subagents session) agents)
+              (claude-manager-session-subagents session) agents
+              (claude-manager-session-pending-tasks session) tasks)
         t))))
 
 (defun claude-manager-events--next (session event visible)
@@ -81,6 +89,11 @@ The session stays in `needs-permission' while anybody is; behind that, its
 state follows `claude-manager-state-next' (VISIBLE as there)."
   (let* ((name (plist-get event :name))
          (agent (plist-get event :agent-id))
+         ;; A form does not say who opened it, so it is not taken for one of
+         ;; the main conversation, whose turn may end before the answer.
+         (asker (cond (agent)
+                      ((member name '("Elicitation" "ElicitationResult")) 'form)
+                      (t 'main)))
          (old (claude-manager-session-state session))
          (waiting (eq old 'needs-permission))
          (askers (and waiting
@@ -93,19 +106,24 @@ state follows `claude-manager-state-next' (VISIBLE as there)."
            ((eq name 'work-resumed)
             (setq askers nil)
             (claude-manager-state-next old event))
-           ((equal name "PermissionRequest")
-            (cl-pushnew (or agent 'main) askers :test #'equal)
+           ((member name '("PermissionRequest" "Elicitation"))
+            (cl-pushnew asker askers :test #'equal)
             'needs-permission)
            ;; The notification does not say who asks.
            ((and (equal name "Notification")
-                 (equal (plist-get event :notification-type) "permission_prompt"))
+                 (member (plist-get event :notification-type)
+                         claude-manager-state-dialog-notifications))
             (setq askers (or askers '(unknown)))
             'needs-permission)
            (t
             (pcase name
               ((or "Interrupt" 'process-exit 'resume) (setq askers nil))
-              ((or "PreToolUse" "PostToolUse" "PostToolUseFailure")
-               (setq askers (remove 'unknown (remove (or agent 'main) askers))))
+              ;; While the title says idle a dialog is still open, and the
+              ;; tool may be another one; the change of the mark tells.
+              ((or "PreToolUse" "PostToolUse" "PostToolUseFailure"
+                   "ElicitationResult")
+               (unless (claude-manager-session-title-idle session)
+                 (setq askers (remove 'unknown (remove asker askers)))))
               ((or "Stop" "StopFailure" "UserPromptSubmit")
                (setq askers (remq 'unknown (remq 'main askers))))
               ("SubagentStop" (setq askers (remove agent askers))))
@@ -119,12 +137,14 @@ state follows `claude-manager-state-next' (VISIBLE as there)."
   "Apply EVENT (a plist, see `claude-manager-state') to SESSION.
 On a real state change, stamp it, notify subscribers and schedule a redraw.
 An EVENT with a non-nil `:claude-id-changed' notifies subscribers even
-without a state change, as does a Stop or StopFailure that leaves the session
-in `needs-permission'.  A change of tool or subagents only redraws.  A window
-size of the main conversation is kept without notifying or redrawing."
+without a state change, as does any Stop or StopFailure.  A change of tool,
+subagents or pending tasks only redraws.  A window size of the main
+conversation is kept without notifying or redrawing."
   (let* ((old (claude-manager-session-state session))
-         (visible (and (member (plist-get event :name) '("Stop" "StopFailure"))
-                       (funcall claude-manager-events-visible-function session)))
+         (visible
+          (and (or (member (plist-get event :name) '("Stop" "StopFailure"))
+                   (equal (plist-get event :notification-type) "idle_prompt"))
+               (funcall claude-manager-events-visible-function session)))
          (new (claude-manager-events--next session event visible))
          (tracked (claude-manager-events--track session event)))
     ;; A subagent may run on a model with another window.
@@ -139,8 +159,7 @@ size of the main conversation is kept without notifying or redrawing."
       (claude-manager-worktrees-note-event session))
     (when (or (not (eq old new)) (plist-get event :claude-id-changed)
               ;; The turn ended all the same: its transcript is to be read.
-              (and (eq new 'needs-permission)
-                   (member (plist-get event :name) '("Stop" "StopFailure"))))
+              (member (plist-get event :name) '("Stop" "StopFailure")))
       (run-hook-wrapped 'claude-manager-session-event-functions
                         (lambda (fn)
                           (ignore-errors (funcall fn session event))
@@ -200,6 +219,15 @@ It must be an absolute, single-line path ending in `.jsonl'."
        (<= 1 value claude-manager-events--max-window)
        value))
 
+(defconst claude-manager-events--max-pending 10000
+  "Largest number of pieces of background work taken as plausible.")
+
+(defun claude-manager-events--pending-count (value)
+  "Return VALUE if it can be a number of pieces of background work, else nil."
+  (and (integerp value)
+       (<= 0 value claude-manager-events--max-pending)
+       value))
+
 (defun claude-manager-events--decode-event (table)
   "Return the event plist of the hash TABLE of a message, or nil if invalid."
   (when (hash-table-p table)
@@ -222,7 +250,13 @@ It must be an absolute, single-line path ending in `.jsonl'."
                  :agent-id (car agent)
                  :context-window-size
                  (claude-manager-events--window-size
-                  (gethash "context_window_size" table)))))))
+                  (gethash "context_window_size" table))
+                 :pending-agents
+                 (claude-manager-events--pending-count
+                  (gethash "pending_agents" table))
+                 :pending-tasks
+                 (claude-manager-events--pending-count
+                  (gethash "pending_tasks" table)))))))
 
 (defun claude-manager-events-decode (line)
   "Decode and validate LINE, a message of the private event channel.

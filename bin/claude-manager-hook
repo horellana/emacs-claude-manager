@@ -49,6 +49,9 @@ fi
 # The window size is sent flat.  Only a number in range goes: a `context_window'
 # of another type must not fail the filter, and jq 1.8 writes a huge number as
 # one Emacs cannot parse.  Either would lose the event.
+#
+# Of `background_tasks' only two counts go, never the commands or descriptions:
+# the subagents and workflows, which end by themselves, and all other tasks.
 line=$("$jq" -c --arg id "$id" \
   '{v: 1, op: "event", emacs_id: $id,
     event: ({hook_event_name, session_id, notification_type, reason,
@@ -58,6 +61,14 @@ line=$("$jq" -c --arg id "$id" \
                 | if type == "object" then .context_window_size else null end
                 | if type == "number" and . >= 1 and . <= 100000000
                   then . else null end)}
+            + (.background_tasks
+               | if type == "array" then
+                   ([.[] | objects
+                     | select(.type == "subagent" or .type == "workflow")]
+                    | length) as $agents
+                   | {pending_agents: $agents,
+                      pending_tasks: (length - $agents)}
+                 else {} end)
             | with_entries(select(.value != null)))}' 2>/dev/null) || exit 0
 [ -n "$line" ] || exit 0
 

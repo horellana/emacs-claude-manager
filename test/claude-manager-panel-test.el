@@ -661,6 +661,42 @@ Buffer-local functions of BUFFER get the window, then the global ones the frame.
         (should (string-match-p (regexp-quote text)
                                 (or (get-text-property 0 'help-echo cell) "")))))))
 
+;;; Pending background work (show-pending-background-work)
+
+(ert-deftest claude-manager-panel-only-done-and-idle-show-the-number-of-pending-tasks ()
+  "B24: the other states, and no pending task, show the bare label."
+  (pcase-dolist (`(,state ,tasks ,label)
+                 '((done 2 "DONE +2") (idle 2 "IDLE +2")
+                   (needs-permission 2 "PERMISSION") (working 2 "WORKING")
+                   (dead 2 "DEAD")
+                   (done 0 "DONE") (idle 0 "IDLE")
+                   (done nil "DONE") (idle nil "IDLE")))
+    (ert-info ((format "%s with %s pending" state tasks))
+      (claude-manager-panel-test--with
+        (claude-manager-panel-test--mk "p" state 5 :pending-tasks tasks)
+        (claude-manager-panel-open)
+        (should (equal label (claude-manager-panel-test--state-cell "p")))))))
+
+(ert-deftest claude-manager-panel-an-operation-step-hides-the-number-of-pending-tasks ()
+  "B24."
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "p" 'idle 5 :pending-tasks 2)
+    (claude-manager-panel-open)
+    (claude-manager-panel-test--with-steps '("p")
+      (pcase-dolist (`(,step . ,label)
+                     '((starting . "STARTING") (resuming . "RESUMING")
+                       (stopping . "STOPPING") (confirm . "CONFIRM")))
+        (claude-manager-operation-set-step "p" step)
+        (should (equal label (claude-manager-panel-test--state-cell "p")))))))
+
+(ert-deftest claude-manager-panel-pending-tasks-do-not-change-the-row-order ()
+  "B26: two DONE rows sort by time, whichever has pending tasks."
+  (claude-manager-panel-test--with
+    (claude-manager-panel-test--mk "recent" 'done 60 :pending-tasks 2)
+    (claude-manager-panel-test--mk "old" 'done 600)
+    (claude-manager-panel-open)
+    (should (equal '("old" "recent") (claude-manager-panel-test--row-ids)))))
+
 (provide 'claude-manager-panel-test)
 ;;; claude-manager-panel-test.el ends here
 

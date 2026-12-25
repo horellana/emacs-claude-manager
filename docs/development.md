@@ -52,6 +52,58 @@ CLAUDE_MANAGER_TEST_SSH_HOST=mac guix shell --pure -m manifest.scm -- make test
 - A test file does not `require` another one. Shared code goes in
   `test/*-helper.el`; a test checks this.
 
+## Hook fields
+
+The package registers 14 hooks: `UserPromptSubmit`, `PreToolUse`, `PostToolUse`,
+`PostToolUseFailure`, `PermissionRequest`, `Notification`, `Stop`, `StopFailure`,
+`Interrupt`, `SessionEnd`, `SubagentStart`, `SubagentStop`, `Elicitation` and
+`ElicitationResult`. This table has the fields of the payloads captured in
+`test/fixtures/hooks/`, and `background_tasks` of `SubagentStop`, seen in a real
+session; there is no capture of `PostToolUseFailure` or `StopFailure`.
+`bin/claude-manager-hook` sends Emacs only what it lists, and
+`claude-manager-events.el` validates it.
+
+| Field | Events | Used for, or why it is ignored |
+|-------|--------|--------------------------------|
+| `hook_event_name` | all | The state of the session. |
+| `session_id` | all | The conversation that `R` resumes, and detecting a change of conversation. |
+| `transcript_path` | all | `Ctx`, and the fallback title. |
+| `cwd` | all | Not sent: not needed, the package already has the session's directory. |
+| `prompt_id` | all captured but `SubagentStart`, `SubagentStop` | Not sent: not needed, the package does not show it. |
+| `permission_mode` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`, `Interrupt`, `SubagentStart`, `SubagentStop` | Not sent: not needed, the package does not show it. |
+| `effort.level` | `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`, `Interrupt` | Not sent: not needed, the package does not show it. |
+| `model` | `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`, `Interrupt` | Not sent: the model used to pick a configured window is read from the transcript. |
+| `context_window.context_window_size` | `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`, `Interrupt`; also `SubagentStop`, though its capture lacks it | The window behind the `Ctx` percentage. Only that of the main conversation is kept. |
+| `agent_id` | `SubagentStart`, `SubagentStop`, and events that come from a subagent | `Sub`, and who is asking for a permission. |
+| `agent_type` | `SubagentStart`, `SubagentStop` | Not sent: not needed, the package does not show it. |
+| `tool_name` | `PreToolUse`, `PostToolUse`, `PermissionRequest` | The `Tool` column (from `PreToolUse` and `PermissionRequest`). |
+| `tool_input` | `PreToolUse`, `PostToolUse`, `PermissionRequest` | Not sent: not needed, the package does not show it. |
+| `tool_response` | `PostToolUse` | Not sent: not needed, the package does not show it. |
+| `tool_use_id` | `PreToolUse`, `PostToolUse` | Not sent: `PermissionRequest` lacks it (see below). |
+| `duration_ms` | `PostToolUse` | Not sent: not needed, the package does not show it. |
+| `permission_suggestions` | `PermissionRequest` | Not sent: not needed, you answer in the terminal. |
+| `prompt` | `UserPromptSubmit` | Not sent: not needed, the package does not show it. |
+| `notification_type` | `Notification` | `permission_prompt`, `elicitation_dialog` and `elicitation_url_dialog` mean `PERMISSION`; `idle_prompt` ends a `WORKING` left over; the others change nothing. |
+| `message` | `Notification`, `Elicitation` | Not sent: not needed, the package does not show it. |
+| `stop_hook_active` | `Stop` | Not sent: not needed, the package does not use it. |
+| `last_assistant_message` | `Stop` | Not sent: not needed, the package does not show it. |
+| `background_tasks` | `Stop`, `SubagentStop` (the one that ends is still in it) | Sent as two counts: `pending_agents` (`type` `subagent` or `workflow`) and `pending_tasks` (the rest). Only `Stop` and `StopFailure` use them. |
+| `background_tasks[].type` | as above | Decides which of the two counts the task adds to. |
+| `background_tasks[].id`, `status`, `description`, `command`, `agent_type` | as above | Not sent: the texts of the tasks are not needed, and the line stays short. |
+| `session_crons` | `Stop` | Not sent: a scheduled wake-up does not mean that something is running. |
+| `reason` | `Interrupt`, `SessionEnd` | Sent, but nothing reads it: the event alone decides. |
+| `source` | `Interrupt` | Not sent: not needed, the package does not use it. |
+| `via` | `Interrupt` | Not sent: not needed, the package does not use it. |
+| `mcp_server_name` | `Elicitation`, `ElicitationResult` | Not sent: not needed, the package does not show it. |
+| `mode` | `Elicitation`, `ElicitationResult` | Not sent: not needed, every mode is treated the same. |
+| `requested_schema` | `Elicitation` | Not sent: not needed, you fill in the form in the terminal. |
+| `action` | `ElicitationResult` | Not sent: accepting, declining and closing are treated the same. |
+| `content` | `ElicitationResult` | Not sent: not needed, the package does not show it. |
+
+`PermissionRequest` has no `tool_use_id`, which is why the dialogs of one
+conversation cannot be told apart by event. When Claude Code adds fields, capture
+the fixtures again and update this table.
+
 ## Performance
 
 The benchmark in `bench/` compares how much the package costs in two versions of the

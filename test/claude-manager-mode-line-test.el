@@ -484,5 +484,35 @@ indicator shows it waiting, then run BODY.  No redraw is scheduled by hand."
       (claude-manager-test-run-timers)
       (should (equal "" (claude-manager-mode-line-test--plain))))))
 
+;;; Pending background work (show-pending-background-work)
+
+(defun claude-manager-mode-line-test--end-turn (fixture)
+  "Create a working session nobody looks at and end its turn with FIXTURE.
+Return the session."
+  (claude-manager-startup)
+  (claude-manager-mode-line-test--enable)
+  (let ((s (claude-manager-core-test-create "proj")))
+    (set-window-buffer (selected-window) (get-buffer-create "*cm-other*"))
+    (claude-manager-core-test-hook s "user-prompt-submit")
+    (claude-manager-core-test-flush)
+    (claude-manager-core-test-hook s fixture)
+    (claude-manager-core-test-flush)
+    s))
+
+(ert-deftest claude-manager-mode-line-counts-a-finished-turn-with-a-command-running ()
+  "B27: guard."
+  :tags '(:integration)
+  (claude-manager-mode-line-test--with
+    (claude-manager-mode-line-test--end-turn "stop-with-shell")
+    (should (equal " Claude ✓1" (claude-manager-mode-line-test--plain)))))
+
+(ert-deftest claude-manager-mode-line-does-not-count-a-turn-with-a-subagent-running ()
+  "B27."
+  :tags '(:integration)
+  (claude-manager-mode-line-test--with
+    (let ((s (claude-manager-mode-line-test--end-turn "stop-with-subagent")))
+      (should (eq 'working (claude-manager-session-state s)))
+      (should (equal "" (claude-manager-mode-line-test--plain))))))
+
 (provide 'claude-manager-mode-line-test)
 ;;; claude-manager-mode-line-test.el ends here

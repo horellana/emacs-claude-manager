@@ -144,9 +144,9 @@ The system SHALL keep for each session one of these states: PERMISSION, DONE, WO
 - **THEN** the session stays in PERMISSION until the second one is answered
 
 #### Scenario: The waiting subagent ends
-- **GIVEN** a session in PERMISSION only because of a subagent, whose main turn already ended
+- **GIVEN** a session in PERMISSION only because of a subagent, whose main turn already ended without anything else in the background
 - **WHEN** the subagent ends without the permission having been granted
-- **THEN** the session moves to DONE
+- **THEN** the session leaves PERMISSION: to WORKING if Claude Code had said that the subagent was still running, and to DONE otherwise
 
 #### Scenario: Claude Code does not set the terminal title
 - **GIVEN** a session in PERMISSION whose terminal title never changes
@@ -1050,3 +1050,132 @@ The system SHALL use the function the user chose for the text of the name column
 #### Scenario: Nothing set
 - **WHEN** a user without any of these settings opens the panel and creates a session
 - **THEN** the name column shows the manual name, the title or the directory name, and the session runs in the default terminal
+
+### Requirement: An open dialog is never hidden by other tools
+While the terminal title of a session says that a dialog is open, the start or the end of other tools, of the same conversation or of a subagent, MUST NOT take the session out of PERMISSION.
+
+#### Scenario: Another tool of the same conversation ends
+- **GIVEN** a session in PERMISSION, whose title says that a dialog is open, and a second tool of the same conversation running
+- **WHEN** the second tool ends, also after Claude Code sent its reminder
+- **THEN** the session stays in PERMISSION
+
+#### Scenario: Another tool of the same conversation starts
+- **GIVEN** a session in PERMISSION whose title says that a dialog is open
+- **WHEN** the same conversation starts another tool, or one fails
+- **THEN** the session stays in PERMISSION
+
+#### Scenario: The dialog is answered
+- **GIVEN** the session of the previous scenarios
+- **WHEN** the user answers and the title says that Claude Code is working
+- **THEN** the session goes back to WORKING within at most 1 second
+
+### Requirement: Forms of MCP servers
+When an MCP server asks the user to fill in a form or to open an address, the session SHALL move to PERMISSION, and SHALL leave it when the user answers or closes the request.
+
+#### Scenario: Form opened
+- **GIVEN** a session in WORKING
+- **WHEN** an MCP server opens a form
+- **THEN** the session moves to PERMISSION within at most 1 second
+
+#### Scenario: Form answered or closed
+- **GIVEN** a session in PERMISSION because of a form
+- **WHEN** the user accepts it, declines it or closes it
+- **THEN** the session goes back to WORKING
+
+#### Scenario: Form of a background subagent
+- **GIVEN** a form opened by a subagent while the main conversation was still working
+- **WHEN** the turn of the main conversation ends
+- **THEN** the session stays in PERMISSION until the form is answered or closed
+
+#### Scenario: Only the reminder arrives
+- **GIVEN** a session in WORKING
+- **WHEN** Claude Code only reminds that a form or an address request is waiting
+- **THEN** the session moves to PERMISSION
+
+#### Scenario: The answer is left to the user
+- **WHEN** Claude Code runs the hook of a form
+- **THEN** the hook answers nothing and Claude Code shows the form
+
+### Requirement: Turn that ends with subagents still running
+When a turn ends and Claude Code reports subagents or workflows still running, the session SHALL be in WORKING, since Claude Code goes on by itself when they end, and MUST NOT count as finished in the indicator. The row SHALL update the title and the context used as at the end of any turn.
+
+#### Scenario: Subagent still running
+- **GIVEN** a session in WORKING
+- **WHEN** its turn ends with a subagent still running
+- **THEN** the session stays in WORKING, also if the user is looking at it
+- **AND** the context column shows the percentage of that turn
+
+#### Scenario: Claude Code finishes afterwards
+- **GIVEN** the session of the previous scenario
+- **WHEN** the subagent ends, Claude Code goes on and its turn ends with nothing running
+- **THEN** the session moves to DONE, without having gone through DONE before
+
+#### Scenario: Claude Code does not go on
+- **GIVEN** a session in WORKING whose subagents ended
+- **WHEN** Claude Code reports that it has been idle
+- **THEN** the session moves to DONE, or to IDLE if the user is looking at it
+
+### Requirement: Turn that ends with commands still running
+When a turn ends and Claude Code reports other tasks still running, such as commands, the session SHALL move to DONE or IDLE as at the end of any turn, and the state cell SHALL also show how many there are, with an explanation in its tooltip. The mark MUST NOT change the order, the color or what the indicator counts.
+
+#### Scenario: Command still running
+- **GIVEN** a session in WORKING that the user is not looking at
+- **WHEN** its turn ends with one command still running
+- **THEN** the row shows `DONE +1`
+- **AND** its tooltip says that a background task is still running
+
+#### Scenario: The user looks at the session
+- **GIVEN** a row with `DONE +1`
+- **WHEN** the user visits the session
+- **THEN** the row shows `IDLE +1`
+
+#### Scenario: The command ends
+- **GIVEN** a row with `DONE +1`
+- **WHEN** the command ends, Claude Code goes on and its turn ends with nothing running
+- **THEN** the row shows `WORKING` and then `DONE`
+
+#### Scenario: Claude Code does not report it
+- **GIVEN** a Claude Code version that does not say what is still running, or says it in a way that is not understood
+- **WHEN** a turn ends
+- **THEN** the session moves to DONE or IDLE as always
+
+#### Scenario: Subagent and command at once
+- **WHEN** a turn ends with a subagent and a command still running
+- **THEN** the row shows `WORKING`, without a number
+
+### Requirement: Go to the next session that needs the user
+The system SHALL offer a command, usable from any buffer and with a key in the panel, that shows the next session waiting for an answer or finished without having been looked at, in the order of the panel. Repeating it SHALL go through all of them before returning to one already visited. The system MUST NOT set a global key for it.
+
+#### Scenario: From another buffer
+- **GIVEN** a session in PERMISSION, another in DONE and a user editing a file
+- **WHEN** the user runs the command
+- **THEN** the terminal of the session in PERMISSION is shown in the selected window
+
+#### Scenario: Go through all of them
+- **GIVEN** a session in PERMISSION that the user does not answer and two in DONE
+- **WHEN** the user runs the command four times
+- **THEN** it shows the one in PERMISSION, each of the two in DONE, and again the one in PERMISSION
+
+#### Scenario: A session asks again
+- **GIVEN** a session in PERMISSION already visited, which was answered and asks for another permission, and another in PERMISSION already visited and not answered
+- **WHEN** the user runs the command from another buffer
+- **THEN** the one that asks again is shown
+
+#### Scenario: Paused operation
+- **GIVEN** a session in CONFIRM and no other that needs the user
+- **WHEN** the user runs the command
+- **THEN** the panel is shown with the cursor on its row
+
+#### Scenario: Nothing pending
+- **GIVEN** no session that needs the user
+- **WHEN** the user runs the command
+- **THEN** a message says so and the window does not change
+
+#### Scenario: Only the current one
+- **GIVEN** a user in the terminal of the only session that needs them
+- **WHEN** they run the command
+- **THEN** a message says that no other session needs them and the window does not change
+
+#### Scenario: From the panel
+- **WHEN** the user presses the key of the command in the panel
+- **THEN** the next session is shown, whatever the row of the cursor, and the menu of commands lists that key

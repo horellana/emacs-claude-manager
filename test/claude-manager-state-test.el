@@ -56,8 +56,6 @@
 
 (ert-deftest claude-manager-state-other-notifications-change-nothing ()
   (dolist (ev (list (claude-manager-state-test--hook
-                     "Notification" :notification-type "idle_prompt")
-                    (claude-manager-state-test--hook
                      "Notification" :notification-type "something_new")
                     (claude-manager-state-test--hook "Notification")))
     (dolist (state claude-manager-state-test--all)
@@ -157,11 +155,25 @@
              needs-permission needs-permission needs-permission needs-permission dead)
             ("Notification idle_prompt"
              ,(funcall h "Notification" :notification-type "idle_prompt")
-             needs-permission done working idle dead)
+             needs-permission done done idle dead)
             ("Notification no type" ,(funcall h "Notification")
              needs-permission done working idle dead)
             ("Stop" ,(funcall h "Stop") done done done done dead)
             ("StopFailure" ,(funcall h "StopFailure") done done done done dead)
+            ("Stop with agents" ,(funcall h "Stop" :pending-agents 1)
+             working working working working dead)
+            ("StopFailure with agents" ,(funcall h "StopFailure" :pending-agents 1)
+             working working working working dead)
+            ("Stop with no agents" ,(funcall h "Stop" :pending-agents 0)
+             done done done done dead)
+            ("StopFailure with no agents"
+             ,(funcall h "StopFailure" :pending-agents 0)
+             done done done done dead)
+            ("Stop with tasks only" ,(funcall h "Stop" :pending-tasks 1)
+             done done done done dead)
+            ("StopFailure with tasks only"
+             ,(funcall h "StopFailure" :pending-tasks 1)
+             done done done done dead)
             ("Interrupt permission_denied"
              ,(funcall h "Interrupt" :reason "permission_denied")
              idle idle idle idle dead)
@@ -188,6 +200,22 @@
             ("SubagentStop" ,(funcall h "SubagentStop")
              needs-permission done working idle dead)
             ("invented" ,(funcall h "Invented")
+             needs-permission done working idle dead)
+            ("Elicitation" ,(funcall h "Elicitation")
+             needs-permission needs-permission needs-permission needs-permission dead)
+            ("Notification elicitation_dialog"
+             ,(funcall h "Notification" :notification-type "elicitation_dialog")
+             needs-permission needs-permission needs-permission needs-permission dead)
+            ("Notification elicitation_url_dialog"
+             ,(funcall h "Notification" :notification-type "elicitation_url_dialog")
+             needs-permission needs-permission needs-permission needs-permission dead)
+            ("ElicitationResult" ,(funcall h "ElicitationResult")
+             working working working working dead)
+            ("Notification elicitation_response"
+             ,(funcall h "Notification" :notification-type "elicitation_response")
+             needs-permission done working idle dead)
+            ("Notification elicitation_complete"
+             ,(funcall h "Notification" :notification-type "elicitation_complete")
              needs-permission done working idle dead))))
     (dolist (row table)
       (cl-loop for state in claude-manager-state-test--all

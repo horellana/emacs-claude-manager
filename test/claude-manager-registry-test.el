@@ -492,7 +492,7 @@ that succeeds is done afterwards, so no \"unreadable\" state leaks out."
                   "r1" :claude-session-id "c1" :dir "/home/u/p" :tags '("p")
                   :created 1.0 :state 'working
                   :tool "Bash" :subagents '("a1") :context 40
-                  :context-window 200000))
+                  :context-window 200000 :pending-tasks 2))
            (file (claude-manager-registry-test--path))
            (other (expand-file-name "other.eld" (claude-manager-registry-test--dir))))
       (claude-manager-registry-save (list plain))
@@ -505,7 +505,8 @@ that succeeds is done afterwards, so no \"unreadable\" state leaks out."
         (should-not (claude-manager-session-tool loaded))
         (should-not (claude-manager-session-subagents loaded))
         (should-not (claude-manager-session-context loaded))
-        (should-not (claude-manager-session-context-window loaded))))))
+        (should-not (claude-manager-session-context-window loaded))
+        (should-not (claude-manager-session-pending-tasks loaded))))))
 
 ;;; claude-manager-registry-test.el ends here
 

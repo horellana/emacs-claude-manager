@@ -19,13 +19,15 @@
 LOST-CONNECTION is an in-memory mark, never persisted: non-nil when the
 session died because its host connection dropped.  TOOL (the tool in use),
 SUBAGENTS (the ids of the running ones), CONTEXT (percent of the context
-window used) and CONTEXT-WINDOW (size in tokens last reported by Claude Code)
-are in-memory too.  So are, for PERMISSION, ASKERS (who is waiting: `main', a
-subagent id or `unknown') and BEHIND (the state once nobody is), and
+window used), CONTEXT-WINDOW (size in tokens last reported by Claude Code)
+and PENDING-TASKS (how many tasks other than subagents and workflows were
+still running when the last turn ended) are in-memory too.  So are, for
+PERMISSION, ASKERS (who is waiting: `main', a subagent id, `form' for a form
+of an MCP server, or `unknown') and BEHIND (the state once nobody is), and
 TITLE-IDLE, non-nil when the last status mark of the terminal title was the
 idle one."
   id claude-session-id dir name title tags state changed-at handle created
-  lost-connection tool subagents context context-window
+  lost-connection tool subagents context context-window pending-tasks
   askers behind title-idle)
 
 (defvar claude-manager--registry (make-hash-table :test 'equal)
@@ -46,7 +48,7 @@ that follows the fake clock.")
 (defvar claude-manager-session-event-functions nil
   "Abnormal hook run with a SESSION and an EVENT.
 Run when the event changes the session's state or its Claude session id, and
-for a Stop or StopFailure that leaves it in `needs-permission'.")
+for every Stop or StopFailure.")
 
 (defun claude-manager-now ()
   "Return the current time as a float, from `claude-manager-clock-function'."
