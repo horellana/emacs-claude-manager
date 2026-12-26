@@ -73,7 +73,9 @@ local.
 Before creating or resuming a local session, the package checks that `claude`,
 `jq`, `timeout` and `nc` (with `-U`) are in `exec-path`. If any is missing, the
 action is rejected with an error that names the missing ones and nothing is
-launched.
+launched. Whether `nc` supports `-U` (`-u`, UDP, does not count) is checked in the
+background the first time, while the row shows `STARTING` or `RESUMING` (see
+[Operations in progress](docs/usage.md#operations-in-progress)).
 
 ## Installation
 

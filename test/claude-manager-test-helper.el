@@ -20,6 +20,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'ert)
 (require 'json)
 (require 'subr-x)
 
@@ -29,6 +30,9 @@
 (require 'claude-manager-host nil t)
 
 (defvar claude-manager-clock-function)
+
+(declare-function claude-manager-hooks-nc-record "claude-manager-hooks"
+                  (nc mtime exit output))
 
 (defconst claude-manager-test-dir
   (file-name-directory (or load-file-name buffer-file-name))
@@ -689,6 +693,126 @@ synchronous signal from FORM propagates unchanged."
          (ert-fail (format "claude-manager-test-launched: status %S, err %S"
                            (nth 0 ,result) (nth 2 ,result))))
        (nth 1 ,result))))
+
+;;; A fake local `nc'
+;;
+;; `nc -h' prints its help on stderr, as OpenBSD's does.  What it does is read
+;; at each run from a control file, so changing the mode keeps the modification
+;; time of the program:
+;;   `unix'     help that lists -U
+;;   `no-unix'  help without -U
+;;   `hang'     prints the help with -U, then waits on a child `sleep'
+;;   `gate'     waits until the gate is opened, then like `unix'
+;;   `killed'   prints the help without -U and is then killed by SIGKILL
+;; Every wait is bounded, so nothing outlives a failed test for long.
+
+(defconst claude-manager-test--nc-help-unix
+  "usage: nc [-46DdhklNnrStUuvz] [destination] [port]\n\t-U\t\tUse UNIX domain socket")
+
+(defconst claude-manager-test--nc-help-no-unix
+  "usage: nc [-46DdhklNnrStvz] [destination] [port]")
+
+(defun claude-manager-test-fake-nc-set-mode (fake mode)
+  "Make the fake nc FAKE behave as MODE from its next run on."
+  (write-region (format "%s\n" mode) nil (plist-get fake :control) nil 'silent))
+
+(defun claude-manager-test-make-fake-nc (mode)
+  "Create a fake `nc' behaving as MODE; return its description.
+It is a plist: `:dir' (to put first in `exec-path'; its name has a space and a
+quote) and `:nc', the program.  Must run inside `claude-manager-test-with-env'."
+  (let* ((dir (make-temp-file
+               (expand-file-name "fake nc'" claude-manager-test-root) t))
+         (at (lambda (name) (expand-file-name name dir)))
+         (fake (list :dir dir :nc (funcall at "nc") :log (funcall at "runs")
+                     :pids (funcall at "pids") :control (funcall at "mode")
+                     :gate (funcall at "gate")))
+         (q (lambda (key) (shell-quote-argument (plist-get fake key))))
+         (log (format "printf '%%s\\n' \"$*\" >> %s" (funcall q :log)))
+         (help (lambda (text)
+                 (format "printf '%%s\\n' %s >&2" (shell-quote-argument text)))))
+    (with-temp-file (plist-get fake :nc)
+      (insert "#!/bin/sh\n"
+              "echo $$ >> " (funcall q :pids) "\n"
+              "case $(cat " (funcall q :control) ") in\n"
+              "  unix) " log "\n    "
+              (funcall help claude-manager-test--nc-help-unix) " ;;\n"
+              "  no-unix) " log "\n    "
+              (funcall help claude-manager-test--nc-help-no-unix) " ;;\n"
+              "  killed) " log "\n    "
+              (funcall help claude-manager-test--nc-help-no-unix) "\n"
+              "    kill -9 $$ ;;\n"
+              "  hang) " (funcall help claude-manager-test--nc-help-unix) "\n"
+              "    sleep 30 &\n"
+              "    echo $! >> " (funcall q :pids) "\n"
+              "    " log "\n"
+              "    wait ;;\n"
+              "  gate) " log "\n"
+              "    i=0\n"
+              "    while [ ! -e " (funcall q :gate) " ] && [ $i -lt 1000 ]; do\n"
+              "      sleep 0.02; i=$((i + 1))\n"
+              "    done\n"
+              "    " (funcall help claude-manager-test--nc-help-unix) " ;;\n"
+              "esac\n"))
+    (set-file-modes (plist-get fake :nc) #o755)
+    (claude-manager-test-fake-nc-set-mode fake mode)
+    fake))
+
+(defun claude-manager-test--file-lines (file)
+  "The non-empty lines of FILE, or nil if there is no such file."
+  (and (file-exists-p file)
+       (with-temp-buffer
+         (insert-file-contents file)
+         (split-string (buffer-string) "\n" t))))
+
+(defun claude-manager-test-fake-nc-runs (fake)
+  "The arguments of each run of the fake nc FAKE, one string per run."
+  (claude-manager-test--file-lines (plist-get fake :log)))
+
+(defun claude-manager-test-fake-nc-alive (fake)
+  "Pids of the processes of the fake nc FAKE, children included, still alive."
+  (cl-remove-if-not
+   (lambda (pid)
+     (let ((attrs (process-attributes pid)))
+       (and attrs (not (equal (alist-get 'state attrs) "Z")))))
+   (mapcar #'string-to-number
+           (claude-manager-test--file-lines (plist-get fake :pids)))))
+
+(defun claude-manager-test-fake-nc-wait-runs (fake n)
+  "Wait until the fake nc FAKE logged N runs; fail after 10 seconds."
+  (should (claude-manager-test-wait-until
+           (lambda () (>= (length (claude-manager-test-fake-nc-runs fake)) n))
+           10)))
+
+(defun claude-manager-test-fake-nc-open (fake)
+  "Open the gate of the fake nc FAKE."
+  (write-region "" nil (plist-get fake :gate) nil 'silent))
+
+(defun claude-manager-test-fake-nc-touch (fake)
+  "Give the program of the fake nc FAKE a later modification time."
+  (let ((nc (plist-get fake :nc)))
+    (set-file-times nc (time-add (file-attribute-modification-time
+                                  (file-attributes nc))
+                                 100))))
+
+(defmacro claude-manager-test-with-fake-nc (spec &rest body)
+  "Run BODY with a fake nc first in `exec-path'.
+SPEC is (VAR MODE); VAR is bound to the description of the fake nc, see
+`claude-manager-test-make-fake-nc'."
+  (declare (indent 1))
+  `(let* ((,(car spec) (claude-manager-test-make-fake-nc ,(cadr spec)))
+          (exec-path (cons (plist-get ,(car spec) :dir) exec-path)))
+     (unwind-protect (progn ,@body)
+       (claude-manager-test-fake-nc-open ,(car spec)))))
+
+(defun claude-manager-test-record-nc (nc exit output)
+  "Record that `NC -h' ended with EXIT and OUTPUT, for NC as it is now."
+  (claude-manager-hooks-nc-record
+   nc (file-attribute-modification-time (file-attributes nc)) exit output))
+
+(defun claude-manager-test-nc-unusable-text (nc)
+  "The error that refuses NC, a program without Unix socket support."
+  (format "The program nc (%s) does not support Unix sockets (-U); install netcat-openbsd"
+          nc))
 
 (provide 'claude-manager-test-helper)
 ;;; claude-manager-test-helper.el ends here

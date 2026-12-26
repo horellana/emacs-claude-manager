@@ -152,7 +152,12 @@ gives (:error TEXT)."
 
 (defconst claude-manager-user-functions-test--create
   "(claude-manager-startup)
-   (claude-manager-create %S)
+   (let ((done nil)
+         (deadline (+ (float-time) 10)))
+     (claude-manager-create %S (lambda (&rest _) (setq done t)))
+     (while (and (not done) (< (float-time) deadline))
+       (accept-process-output nil 0.02))
+     (unless done (error \"The session was not created in 10 s\")))
    (list (eq claude-manager-default-backend-function #'cm-child-backend)
          cm-child-calls
          (type-of claude-manager-backend))"

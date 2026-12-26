@@ -227,6 +227,7 @@
                    (claude-manager-core--ssh-connect-timeout . 10)
                    (claude-manager-core--kill-grace . 12)
                    (claude-manager-core--agents-timeout . 5)
+                   (claude-manager-core--nc-timeout . 5)
                    (claude-manager-core--background-stop-wait . 10)
                    (claude-manager-core--background-poll . 0.5)
                    (claude-manager-remote--connect-timeout . 5)

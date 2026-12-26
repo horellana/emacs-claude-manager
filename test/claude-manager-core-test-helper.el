@@ -44,6 +44,7 @@
 (defvar claude-manager-session-event-functions)
 (defvar claude-manager--registry)
 (defvar claude-manager-channel--state)
+(defvar claude-manager-hooks--nc-cache)
 
 ;;; Spy backend: the fake backend that remembers what it was asked to start.
 
@@ -73,6 +74,13 @@
                (claude-manager-core-test-backend-handles claude-manager-backend)))
 
 ;;; Harness
+
+(defun claude-manager-core-test--know-nc ()
+  "Record the real `nc' as already checked and usable, so creating is immediate.
+Tests about the check itself put a fake `nc', not yet checked, in `exec-path'."
+  (when (fboundp 'claude-manager-hooks-nc-record)
+    (when-let* ((nc (executable-find "nc")))
+      (claude-manager-test-record-nc nc 0 "-U"))))
 
 (defun claude-manager-core-test--cleanup (timers-before)
   "Stop everything a test started; TIMERS-BEFORE are timers to keep."
@@ -113,9 +121,11 @@ Every global the production code may touch is rebound, so tests do not leak."
             (claude-manager-events--redraw-timer nil)
             (claude-manager-panel--tick-timer nil)
             (claude-manager-channel--state nil)
+            (claude-manager-hooks--nc-cache nil)
             (kill-buffer-query-functions nil))
        (unwind-protect
            (save-window-excursion
+             (claude-manager-core-test--know-nc)
              (claude-manager-test-with-clock 1000.0 ,@body))
          (claude-manager-core-test--cleanup timers-before)))))
 

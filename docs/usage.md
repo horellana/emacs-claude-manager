@@ -87,9 +87,10 @@ connection was lost and not because Claude exited (see
 
 ## Operations in progress
 
-Creating, resuming and killing a remote session, and resuming a local session,
-do not block Emacs: the command returns instantly and the row shows the step of
-the operation instead of the state.
+Creating, resuming and killing a remote session, resuming a local session, and
+creating a local one while `nc` is being checked, do not block Emacs: the command
+returns instantly and the row shows the step of the operation instead of the
+state.
 
 | Step         | Meaning                                                                  |
 |--------------|--------------------------------------------------------------------------|
@@ -101,6 +102,12 @@ the operation instead of the state.
 The step is not a state and is not saved in the registry: if Emacs is closed in
 the middle of an operation, the session is still `DEAD` and can be resumed.
 When creating, the row appears instantly and disappears if the creation fails.
+
+When you create or resume a local session with an `nc` not checked before, the
+package first checks in the background, for at most 5 s, that it supports `-U`
+(`k` cancels it). If it does not, or the check gets no answer, the echo area shows
+the same error in both cases and nothing is launched: a new row disappears and a
+resumed session stays `DEAD`. A definite answer is reused at once while the `nc` file does not change.
 
 A paused operation is shown as `CONFIRM` and its row moves up next to
 `PERMISSION`. It pauses when your decision is needed: a conversation alive in a
