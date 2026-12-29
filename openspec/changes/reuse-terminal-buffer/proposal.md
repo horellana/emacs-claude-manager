@@ -10,7 +10,7 @@ Resuming a session always creates a new terminal buffer and leaves the dead one 
 - The previous content is erased just before the new process starts, never while the resume is still being checked or waits for an answer.
 - A resume that fails to start does not destroy the buffer.
 - Opening a DEAD row shows its terminal buffer if it still exists.
-- Forgetting a session also kills its dead terminal buffer.
+- Forgetting a session also kills its dead terminal buffer, unless the user put it to another use.
 
 Killing a session does not change: it still closes its buffer. Out of scope: resuming from the terminal buffer itself (a later change), reconnecting without a user action, and cleaning up dead buffers left by earlier versions.
 

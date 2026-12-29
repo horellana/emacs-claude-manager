@@ -38,7 +38,7 @@ Resuming a session SHALL use the terminal buffer of its previous run if it still
 - **THEN** the session opens in a new buffer and the other one is not touched
 
 ### Requirement: Content of the previous run when resuming
-Resuming a session SHALL erase the content of its previous run just before starting Claude Code. Until then the buffer MUST NOT change, and a resume that ends without starting Claude Code MUST NOT erase or kill it.
+Resuming a session SHALL erase the content of its previous run just before starting Claude Code. Until then the buffer MUST NOT change, and a resume that ends before trying to start Claude Code MUST NOT erase or kill it.
 
 #### Scenario: Conversation not repeated
 - **GIVEN** a DEAD session whose buffer shows its conversation
