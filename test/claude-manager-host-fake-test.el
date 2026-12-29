@@ -34,4 +34,37 @@
         (advice-remove 'process-send-string record)
         (claude-manager-host-kill handle)))))
 
+;;; A backend with no methods of its own for reusing a terminal
+
+(ert-deftest claude-manager-host-fake-a-backend-without-its-own-restart-starts-as-usual ()
+  "reuse T3: no terminal once the process ended, and restart is a plain start."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let* ((backend (claude-manager-host-fake-create))
+           (dir (claude-manager-host-contract--workdir))
+           (args (list "--resume" "id"))
+           (old (claude-manager-host-start backend "id" dir nil))
+           (calls nil)
+           (returned nil)
+           (probe (lambda (start &rest arguments)
+                    (push arguments calls)
+                    (setq returned (apply start arguments))))
+           new)
+      (unwind-protect
+          (progn
+            (claude-manager-host-contract-finish backend old 0)
+            (should (claude-manager-test-wait-until
+                     (lambda () (not (claude-manager-host-live-p old)))))
+            (claude-manager-test-settle)
+            (should-not (claude-manager-host-last-buffer old))
+            (advice-add 'claude-manager-host-start :around probe)
+            (setq new (claude-manager-host-restart backend old "id" dir args))
+            (should (equal (list (list backend "id" dir args)) calls))
+            (should returned)
+            (should (eq returned new))
+            (should (claude-manager-host-live-p new)))
+        (advice-remove 'claude-manager-host-start probe)
+        (claude-manager-host-kill old)
+        (when new (claude-manager-host-kill new))))))
+
 ;;; claude-manager-host-fake-test.el ends here

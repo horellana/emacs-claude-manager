@@ -394,7 +394,7 @@
       (should (eq 'idle (claude-manager-session-state s))))))
 
 (ert-deftest claude-manager-visit-on-a-dead-row-starts-nothing ()
-  "T107: RET on a dead session does not relaunch it or show a buffer."
+  "T107: RET on a dead session without a buffer does not relaunch it."
   :tags '(:integration)
   (claude-manager-commands-test-with
     (let* ((s (claude-manager-core-test-create "proj"))
@@ -407,6 +407,47 @@
       (should (= 1 (length (claude-manager-core-test--starts))))
       (should (= 0 (claude-manager-core-test--live-count)))
       (should (eq 'dead (claude-manager-session-state s))))))
+
+;;; Opening a dead session without a terminal buffer
+
+(defun claude-manager-commands-test--should-say-how-to-resume (id)
+  "Press RET on the row of ID; it must only say that the session is dead."
+  (claude-manager-commands-test--goto id)
+  (let* ((shown (window-buffer (selected-window)))
+         (starts (length (claude-manager-core-test--starts)))
+         (err (should-error (claude-manager-core-test-command-on-row
+                             id #'claude-manager-visit)
+                            :type 'user-error))
+         (text (error-message-string err))
+         (case-fold-search nil))
+    (should (string-match-p "dead" text))
+    (should (string-match-p "\\_<R\\_>" text))
+    (should (eq shown (window-buffer (selected-window))))
+    (should (= starts (length (claude-manager-core-test--starts))))))
+
+(ert-deftest claude-manager-visit-on-a-dead-row-without-a-buffer-says-how-to-resume ()
+  "reuse T30: the process ended and its buffer is gone."
+  :tags '(:integration)
+  (claude-manager-commands-test-with
+    (let ((s (claude-manager-core-test-create "proj")))
+      (claude-manager-core-test-die s)
+      (claude-manager-core-test-flush)
+      (claude-manager-commands-test--should-say-how-to-resume
+       (claude-manager-session-id s)))))
+
+(ert-deftest claude-manager-visit-on-a-session-loaded-from-disk-says-how-to-resume ()
+  "reuse T30: a session loaded from the registry has no terminal at all."
+  :tags '(:integration)
+  (claude-manager-core-test-with
+    (let ((id (claude-manager-uuid)))
+      (claude-manager-registry-save
+       (list (make-claude-manager-session
+              :id id :claude-session-id id
+              :dir (claude-manager-core-test-mkdir "proj")
+              :created 1.0 :state 'idle)))
+      (claude-manager-startup)
+      (claude-manager-panel-open)
+      (claude-manager-commands-test--should-say-how-to-resume id))))
 
 ;;; T108 empty panel
 

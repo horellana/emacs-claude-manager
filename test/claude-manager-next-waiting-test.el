@@ -309,6 +309,27 @@
       (claude-manager-next-waiting-test--run)
       (claude-manager-next-waiting-test--should-be-on-row finished))))
 
+;;; A paused session whose terminal buffer is still there
+
+(ert-deftest claude-manager-next-waiting-shows-the-row-of-a-paused-session-with-a-dead-buffer ()
+  "reuse T31: a dead terminal is not one to go to, from elsewhere or from itself."
+  :tags '(:integration)
+  (claude-manager-core-test-with-eat
+    (claude-manager-startup)
+    (let* ((paused (claude-manager-core-test-create "paused"))
+           (buffer (claude-manager-core-test-buffer paused)))
+      (claude-manager-test-set-clock 1001.0)
+      (claude-manager-core-test-end paused)
+      (claude-manager-core-test-flush)
+      (should (buffer-live-p buffer))
+      (claude-manager-next-waiting-test-with-confirm paused
+        (claude-manager-next-waiting-test--edit)
+        (claude-manager-next-waiting-test--run)
+        (claude-manager-next-waiting-test--should-be-on-row paused)
+        (claude-manager-next-waiting-test--show buffer)
+        (claude-manager-next-waiting-test--run)
+        (claude-manager-next-waiting-test--should-be-on-row paused)))))
+
 ;;; J9 nothing pending
 
 (defun claude-manager-next-waiting-test--should-only-say (text)

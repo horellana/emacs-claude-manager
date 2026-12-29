@@ -353,7 +353,9 @@ Buffers are named `*claude-manager:<dir>* <name>` locally and
 where `<name>` is the session name (see [Names](#names)). Without a manual name or
 a title, the buffer is just `*claude-manager:<dir>*`. If one with that name
 already exists, Emacs adds a suffix such as `<2>`. A session that ended on its own
-keeps its buffer, so when you resume it the new buffer may have a suffix.
+keeps its buffer: `RET` on its `DEAD` row shows it, `R` reuses it and erases its
+previous content, and `x` kills it. A buffer in which you started another program
+or major mode is left alone.
 
 Keys specific to a session buffer; all others reach Claude Code as in a terminal:
 

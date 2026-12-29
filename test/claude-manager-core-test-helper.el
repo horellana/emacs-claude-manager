@@ -31,7 +31,11 @@
 (require 'claude-manager-channel nil t)
 (require 'claude-manager-panel nil t)
 (require 'claude-manager-core nil t)
+(require 'claude-manager-host-eat nil t)
 
+(declare-function claude-manager-host-eat-create "claude-manager-host-eat")
+
+(defvar claude-manager-idle-output-interval)
 (defvar claude-manager-backend nil)
 (defvar claude-manager-core--started nil)
 (defvar claude-manager-registry-file)
@@ -128,6 +132,53 @@ Every global the production code may touch is rebound, so tests do not leak."
              (claude-manager-core-test--know-nc)
              (claude-manager-test-with-clock 1000.0 ,@body))
          (claude-manager-core-test--cleanup timers-before)))))
+
+(defmacro claude-manager-core-test-with-eat (&rest body)
+  "Like `claude-manager-core-test-with', on the eat backend running `term-stub'.
+Output is drawn as it is read, and no terminal buffer is left behind."
+  (declare (indent 0))
+  `(claude-manager-core-test-with
+     (let ((claude-manager-backend
+            (claude-manager-host-eat-create
+             :program (expand-file-name "term-stub" claude-manager-test-bin-dir)))
+           (claude-manager-idle-output-interval nil))
+       (claude-manager-test-kill-terminal-buffers)
+       (unwind-protect (progn ,@body)
+         (claude-manager-test-kill-terminal-buffers)))))
+
+(defun claude-manager-core-test-buffer (session)
+  "Return the live terminal buffer of SESSION."
+  (let ((buffer (claude-manager-host-buffer
+                 (claude-manager-session-handle session))))
+    (should (buffer-live-p buffer))
+    buffer))
+
+(defun claude-manager-core-test-end (session &optional code)
+  "Let the `term-stub' of SESSION exit with CODE (default 0); wait for DEAD.
+Unlike `claude-manager-core-test-die', the terminal buffer stays."
+  (let ((rec (expand-file-name
+              (format "stub-rec/%d"
+                      (process-id (get-buffer-process
+                                   (claude-manager-core-test-buffer session))))
+              (getenv "HOME"))))
+    (should (claude-manager-test-wait-until
+             (lambda () (file-directory-p rec)) 10))
+    (let ((tmp (expand-file-name "exit.tmp" rec)))
+      (write-region (number-to-string (or code 0)) nil tmp nil 'silent)
+      (rename-file tmp (expand-file-name "exit" rec) t))
+    (should (claude-manager-core-test-wait-state session 'dead 10))))
+
+(defun claude-manager-core-test-print (session text)
+  "Hand TEXT to the process filter of SESSION, as if Emacs had just read it."
+  (let ((proc (get-buffer-process (claude-manager-core-test-buffer session))))
+    (funcall (process-filter proc) proc text)))
+
+(defun claude-manager-core-test-text (buffer)
+  "Return the whole text of BUFFER, widened, without properties."
+  (with-current-buffer buffer
+    (save-restriction
+      (widen)
+      (buffer-substring-no-properties (point-min) (point-max)))))
 
 (defmacro claude-manager-core-test-capturing-messages (var &rest body)
   "Run BODY collecting every `message' text into VAR (newest first)."

@@ -269,10 +269,15 @@ Ignored when SESSION is gone or HANDLE is not its current, live process."
 
 (defun claude-manager-core--start (session backend dir args)
   "Start SESSION's process with BACKEND in DIR with ARGS and wire its exit.
+A session started before is restarted, so its terminal buffer is reused.
 Signal `user-error' if it cannot start."
   (let* ((id (claude-manager-session-id session))
+         (previous (claude-manager-session-handle session))
          (handle (condition-case err
-                     (claude-manager-host-start backend id dir args)
+                     (if previous
+                         (claude-manager-host-restart
+                          backend previous id dir args)
+                       (claude-manager-host-start backend id dir args))
                    (error (user-error "Cannot start claude: %s"
                                       (error-message-string err))))))
     (setf (claude-manager-session-handle session) handle
@@ -1207,6 +1212,9 @@ paused."
   (let ((session (claude-manager-core--session id)))
     (when (claude-manager-core--live-p session)
       (user-error "Session is still running; kill it first"))
+    ;; Its dead terminal goes with it.
+    (when-let* ((handle (claude-manager-session-handle session)))
+      (claude-manager-host-kill handle))
     (claude-manager-session-remove id)
     (claude-manager-core--save)
     (claude-manager-events-schedule-redraw)))
