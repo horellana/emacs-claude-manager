@@ -10,7 +10,8 @@
 ;; `*claude-manager:<label or directory name>*'.  While the user does not
 ;; interact with a session, its output is drawn in groups, see
 ;; `claude-manager-idle-output-interval'.  A secret asked for by a prompt of
-;; the program is typed once, see `claude-manager-host-answer-prompt'.
+;; the program is typed once, see `claude-manager-host-answer-prompt'.  A
+;; restart takes over the buffer of the previous run, without its content.
 
 ;;; Code:
 
@@ -38,7 +39,7 @@ sessions already open."
 (cl-defstruct (claude-manager-host-eat-handle
                (:constructor claude-manager-host-eat-handle--create))
   process buffer exited exit-code on-exit-fns title-fns
-  last-input resync-timers answer)
+  last-input resync-timers answer kill-hook)
 
 (cl-defstruct (claude-manager-host-eat-answer
                (:constructor claude-manager-host-eat-answer--create))
@@ -84,7 +85,7 @@ entry in `minor-mode-overriding-map-alist' puts our keymap in its place."
                                      (copy-sequence
                                       minor-mode-overriding-map-alist)))))
 
-;;; Size
+;;; Size and position
 
 (defun claude-manager-host-eat--sync-size ()
   "Make the size of the process of the current buffer that of eat's terminal."
@@ -94,14 +95,32 @@ entry in `minor-mode-overriding-map-alist' puts our keymap in its place."
     (let ((size (eat-term-size eat-terminal)))
       (set-process-window-size proc (cdr size) (car size)))))
 
+(defvar-local claude-manager-host-eat--stale-windows nil
+  "Windows whose remembered position in this buffer is of an earlier run.")
+
+(defun claude-manager-host-eat--windows-that-left (buf)
+  "Return the windows that showed BUF and now show another buffer."
+  (cl-remove-if-not (lambda (window)
+                      (and (not (eq (window-buffer window) buf))
+                           (assq buf (window-prev-buffers window))))
+                    (window-list-1 nil 'nomini t)))
+
 (defun claude-manager-host-eat--on-window-change (window-or-frame)
   "Sync the process size when a window shows the session buffer.
+The first time a window shows it again after a restart, move to the cursor.
 WINDOW-OR-FRAME is the argument of `window-buffer-change-functions'."
   (when (and (windowp window-or-frame)
              (window-live-p window-or-frame))
     (with-current-buffer (window-buffer window-or-frame)
       (when (derived-mode-p 'eat-mode)
-        (claude-manager-host-eat--sync-size)))))
+        (claude-manager-host-eat--sync-size)
+        (when (memq window-or-frame claude-manager-host-eat--stale-windows)
+          (setq claude-manager-host-eat--stale-windows
+                (delq window-or-frame claude-manager-host-eat--stale-windows))
+          (set-window-point window-or-frame
+                            (if eat-terminal
+                                (eat-term-display-cursor eat-terminal)
+                              (point-max))))))))
 
 (defconst claude-manager-host-eat--resync-delays '(0.3 2)
   "Seconds after the start at which the process size is synced again.")
@@ -257,6 +276,42 @@ pending output."
           (when (and (boundp var) (timerp (symbol-value var)))
             (cancel-timer (symbol-value var))))))))
 
+;;; Reusing the buffer
+
+(defun claude-manager-host-eat--stop-terminal (handle)
+  "Leave the buffer of HANDLE with no terminal of its run.
+Its process is detached from the buffer, not ended."
+  (claude-manager-host-eat--cancel-timers handle)
+  ;; Its end may not be handled yet: without a buffer, the sentinel of eat
+  ;; does not touch this one.
+  (when-let* ((proc (claude-manager-host-eat-handle-process handle)))
+    (set-process-buffer proc nil))
+  (with-current-buffer (claude-manager-host-eat-handle-buffer handle)
+    (when eat-terminal
+      (let ((inhibit-read-only t))
+        (eat-term-delete eat-terminal))
+      (setq eat-terminal nil))))
+
+(defun claude-manager-host-eat--release (handle)
+  "Make HANDLE let go of its buffer, so that it cannot act on it again."
+  (with-current-buffer (claude-manager-host-eat-handle-buffer handle)
+    (remove-hook 'kill-buffer-hook
+                 (claude-manager-host-eat-handle-kill-hook handle) t))
+  (setf (claude-manager-host-eat-handle-buffer handle) nil))
+
+(defun claude-manager-host-eat--abort-start (handle)
+  "Turn the buffer of HANDLE, whose start failed, into a dead terminal."
+  (claude-manager-host-eat--stop-terminal handle)
+  (when-let* ((proc (claude-manager-host-eat-handle-process handle)))
+    (delete-process proc))
+  (with-current-buffer (claude-manager-host-eat-handle-buffer handle)
+    (eat-mode)
+    (let ((inhibit-read-only t))
+      (erase-buffer))
+    ;; As the sentinel of eat leaves a dead terminal.
+    (setq buffer-read-only nil))
+  (claude-manager-host-eat--release handle))
+
 ;;; Backend
 
 (defun claude-manager-host-eat--buffer-name (backend dir)
@@ -265,16 +320,20 @@ pending output."
           (or (claude-manager-host-eat-label backend)
               (file-name-nondirectory (directory-file-name dir)))))
 
-(cl-defmethod claude-manager-host-start
-  ((backend claude-manager-host-eat) _id dir args)
+(defun claude-manager-host-eat--start (backend dir args previous)
+  "Run the program of BACKEND with ARGS in DIR; return its handle.
+The buffer of the handle PREVIOUS is used if it is still a dead terminal."
   (let* ((dir (file-name-as-directory dir))
-         (default-directory dir)
          (locale-coding-system 'utf-8-unix)
          (process-adaptive-read-buffering nil)
          (handle (claude-manager-host-eat-handle--create))
-         (buf (generate-new-buffer
-               (generate-new-buffer-name
-                (claude-manager-host-eat--buffer-name backend dir))))
+         (reused (and previous
+                      (not (claude-manager-host-live-p previous))
+                      (claude-manager-host-last-buffer previous)))
+         (buf (or reused
+                  (generate-new-buffer
+                   (generate-new-buffer-name
+                    (claude-manager-host-eat--buffer-name backend dir)))))
          ;; Hooked as soon as the process exists: a process that dies at once
          ;; may finish before `eat-exec' returns.
          (eat-exec-hook
@@ -309,10 +368,22 @@ pending output."
                   (setf (claude-manager-host-eat-handle-resync-timers handle)
                         (claude-manager-host-eat--resync-later (process-buffer proc))))
                 eat-exec-hook)))
-    (setf (claude-manager-host-eat-handle-buffer handle) buf)
+    (setf (claude-manager-host-eat-handle-buffer handle) buf
+          (claude-manager-host-eat-handle-kill-hook handle)
+          (lambda () (claude-manager-host-eat--cancel-timers handle)))
+    (when reused
+      (claude-manager-host-eat--stop-terminal previous))
     (condition-case err
         (with-current-buffer buf
+          ;; Not bound around: BUF may be the current buffer, and the binding
+          ;; would undo this.
+          (setq default-directory dir)
+          (widen)
           (eat-mode)
+          (let ((inhibit-read-only t))
+            (erase-buffer))
+          (setq claude-manager-host-eat--stale-windows
+                (claude-manager-host-eat--windows-that-left buf))
           (setq-local eat-term-name "xterm-256color")
           (setq-local eat-term-scrollback-size nil)
           (setq-local eat-enable-directory-tracking nil)
@@ -323,7 +394,7 @@ pending output."
           (add-hook 'window-buffer-change-functions
                     #'claude-manager-host-eat--on-window-change nil t)
           (add-hook 'kill-buffer-hook
-                    (lambda () (claude-manager-host-eat--cancel-timers handle))
+                    (claude-manager-host-eat-handle-kill-hook handle)
                     nil t)
           ;; With the CLAUDE_JOB_DIR of an Emacs opened from a fork, the hook
           ;; would take the session for that fork and drop its events.
@@ -333,10 +404,23 @@ pending output."
             (eat-exec buf (buffer-name buf)
                       (claude-manager-host-eat-program backend) nil args))
           (claude-manager-host-eat--install-keys))
-      ;; A failed start leaves no orphan buffer behind.
-      (error (let ((kill-buffer-query-functions nil)) (kill-buffer buf))
+      ;; A failed start leaves no orphan buffer behind, and keeps the one of
+      ;; PREVIOUS for the next start.
+      (error (if reused
+                 (claude-manager-host-eat--abort-start handle)
+               (let ((kill-buffer-query-functions nil)) (kill-buffer buf)))
              (signal (car err) (cdr err))))
+    (when reused
+      (claude-manager-host-eat--release previous))
     handle))
+
+(cl-defmethod claude-manager-host-start
+  ((backend claude-manager-host-eat) _id dir args)
+  (claude-manager-host-eat--start backend dir args nil))
+
+(cl-defmethod claude-manager-host-restart
+  ((backend claude-manager-host-eat) previous _id dir args)
+  (claude-manager-host-eat--start backend dir args previous))
 
 (cl-defmethod claude-manager-host-buffer
   ((h claude-manager-host-eat-handle))
@@ -345,18 +429,28 @@ pending output."
          (buffer-live-p (process-buffer p))
          (process-buffer p))))
 
+(cl-defmethod claude-manager-host-last-buffer
+  ((h claude-manager-host-eat-handle))
+  (let ((buf (claude-manager-host-eat-handle-buffer h)))
+    (and (buffer-live-p buf)
+         (or (claude-manager-host-live-p h)
+             ;; The user may have put the dead buffer to another use.
+             (with-current-buffer buf
+               (and (derived-mode-p 'eat-mode)
+                    (not (process-live-p (get-buffer-process buf))))))
+         buf)))
+
 (cl-defmethod claude-manager-host-live-p
   ((h claude-manager-host-eat-handle))
   (and (process-live-p (claude-manager-host-eat-handle-process h)) t))
 
 (cl-defmethod claude-manager-host-kill
   ((h claude-manager-host-eat-handle))
-  (let ((buf (claude-manager-host-eat-handle-buffer h)))
-    (when (buffer-live-p buf)
-      (with-current-buffer buf
-        (ignore-errors (eat-kill-process)))
-      (let ((kill-buffer-query-functions nil))
-        (ignore-errors (kill-buffer buf))))))
+  (when-let* ((buf (claude-manager-host-last-buffer h)))
+    (with-current-buffer buf
+      (ignore-errors (eat-kill-process)))
+    (let ((kill-buffer-query-functions nil))
+      (ignore-errors (kill-buffer buf)))))
 
 (cl-defmethod claude-manager-host-on-exit
   ((h claude-manager-host-eat-handle) fn)
