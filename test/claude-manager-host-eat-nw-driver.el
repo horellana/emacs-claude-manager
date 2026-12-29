@@ -39,6 +39,8 @@
   "Terminal buffer of the first run of the session.")
 (defvar claude-manager-host-eat-nw--windows nil
   "Windows remembered by a scenario.")
+(defvar claude-manager-host-eat-nw--configuration nil
+  "Window configuration saved by a scenario.")
 
 (defun claude-manager-host-eat-nw--record (&rest plist)
   "Append PLIST as one line to the results file."
@@ -185,6 +187,17 @@ WINDOWS is a function returning them; by default, the selected window."
          (lambda ()
            (claude-manager-host-eat-nw-restart claude-manager-host-eat-nw--flood)))
         (claude-manager-host-eat-nw--wait-flood)))
+
+(defun claude-manager-host-eat-nw--leave-from-the-top ()
+  "Return the steps that scroll to the beginning, leave the buffer and return."
+  (list (claude-manager-host-eat-nw--sync
+         (lambda ()
+           (claude-manager-host-eat-nw--place (selected-window) 1)))
+        (claude-manager-host-eat-nw--positions-step "top")
+        (claude-manager-host-eat-nw--sync
+         (lambda () (switch-to-buffer "*scratch*")))
+        (claude-manager-host-eat-nw--sync #'claude-manager-host-eat-nw--show)
+        (claude-manager-host-eat-nw--positions-step "back")))
 
 (defun claude-manager-host-eat-nw--hidden (restarts display)
   "Return the steps of a session restarted RESTARTS times while hidden.
@@ -416,6 +429,84 @@ DISPLAY is a function that shows the session buffer again."
                                  (cadr claude-manager-host-eat-nw--windows))
                                 (claude-manager-host-eat-nw--show)))
                 (claude-manager-host-eat-nw--positions-step "second")))))
+      ;; Restarted while its buffer is only in a tab that is not the current one.
+      ('other-tab
+       (append
+        (claude-manager-host-eat-nw--start-flooded)
+        (list (claude-manager-host-eat-nw--end-process)
+              (claude-manager-host-eat-nw--positions-step "dead")
+              (funcall sync (lambda ()
+                              (require 'tab-bar)
+                              (tab-bar-new-tab)
+                              (switch-to-buffer "*scratch*"))))
+        (claude-manager-host-eat-nw--restart-flooded)
+        (list (funcall sync #'tab-bar-switch-to-recent-tab)
+              (claude-manager-host-eat-nw--positions-step "back"))))
+      ;; Restarted while its window is only in a saved window configuration.
+      ('saved-configuration
+       (let ((w (lambda () claude-manager-host-eat-nw--windows)))
+         (append
+          (claude-manager-host-eat-nw--start-flooded)
+          (list (funcall sync (lambda ()
+                                (let ((other (selected-window)))
+                                  (select-window (split-window-below))
+                                  (with-selected-window other
+                                    (switch-to-buffer "*scratch*")))
+                                (setq claude-manager-host-eat-nw--windows
+                                      (list (selected-window)))))
+                (claude-manager-host-eat-nw--end-process)
+                (claude-manager-host-eat-nw--positions-step "dead" w)
+                (funcall sync (lambda ()
+                                (setq claude-manager-host-eat-nw--configuration
+                                      (current-window-configuration))
+                                (delete-window
+                                 (car claude-manager-host-eat-nw--windows)))))
+          (claude-manager-host-eat-nw--restart-flooded)
+          (list (funcall sync (lambda ()
+                                (set-window-configuration
+                                 claude-manager-host-eat-nw--configuration)))
+                (claude-manager-host-eat-nw--positions-step "back" w)))))
+      ;; Shown after a restart and, in the same command, moved to line 10: in a
+      ;; window that never showed it and in one that showed the earlier run.
+      ('chosen-position
+       (let ((show-at-10 (lambda ()
+                           (claude-manager-host-eat-nw--show)
+                           (claude-manager-host-eat-nw--place
+                            (selected-window) 10))))
+         (append
+          (claude-manager-host-eat-nw--start-flooded)
+          (list (claude-manager-host-eat-nw--end-process)
+                (funcall sync (lambda () (switch-to-buffer "*scratch*"))))
+          (claude-manager-host-eat-nw--restart-flooded)
+          (list (funcall sync (lambda ()
+                                (setq claude-manager-host-eat-nw--windows
+                                      (list (selected-window)))
+                                (select-window (split-window-below))
+                                (funcall show-at-10)))
+                (claude-manager-host-eat-nw--positions-step "new-window")
+                (funcall sync (lambda ()
+                                (select-window
+                                 (car claude-manager-host-eat-nw--windows))
+                                (funcall show-at-10)))
+                (claude-manager-host-eat-nw--positions-step "old-window")))))
+      ;; The window that shows the buffer at the restart is scrolled to the
+      ;; beginning, leaves it and comes back.
+      ('top-of-visible
+       (append
+        (claude-manager-host-eat-nw--start-flooded)
+        (list (claude-manager-host-eat-nw--end-process))
+        (claude-manager-host-eat-nw--restart-flooded)
+        (claude-manager-host-eat-nw--leave-from-the-top)))
+      ;; The same in a window that first shows the new run after the restart.
+      ('top-of-reopened
+       (append
+        (claude-manager-host-eat-nw--start-flooded)
+        (list (claude-manager-host-eat-nw--end-process)
+              (funcall sync (lambda () (switch-to-buffer "*scratch*"))))
+        (claude-manager-host-eat-nw--restart-flooded)
+        (list (funcall sync #'claude-manager-host-eat-nw--show)
+              (claude-manager-host-eat-nw--positions-step "first"))
+        (claude-manager-host-eat-nw--leave-from-the-top)))
       (_ (error "Unknown scenario %S" name)))))
 
 (defun claude-manager-host-eat-nw-run (name &optional before)

@@ -222,6 +222,69 @@ the first line."
      (claude-manager-host-eat-nw-test--restart-run "hidden-ended")
      "shown-again")))
 
+;;; Positions remembered outside the live windows, and positions to respect
+
+(defun claude-manager-host-eat-nw-test--position (results label)
+  "Return the only position of the record of RESULTS labelled LABEL."
+  (let ((positions (plist-get (claude-manager-host-eat-nw-test--record
+                               results label)
+                              :positions)))
+    (should (= 1 (length positions)))
+    (car positions)))
+
+(defun claude-manager-host-eat-nw-test--on-line (results label line)
+  "Fail unless the window of record LABEL shows the session with point on LINE."
+  (let ((p (claude-manager-host-eat-nw-test--position results label)))
+    (ert-info ((format "%s: %S" label p))
+      (should (plist-get p :shows-session))
+      (should (plist-get p :same-buffer))
+      (should (equal line (plist-get p :line))))))
+
+(ert-deftest claude-manager-host-eat-nw-a-buffer-in-another-tab-reopens-at-the-cursor ()
+  "reuse T34: restarted from another tab, going back shows the cursor, not line 1."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((r (claude-manager-host-eat-nw-test--restart-run "other-tab")))
+      (should (> (plist-get (claude-manager-host-eat-nw-test--position r "dead")
+                            :line)
+                 1))
+      (claude-manager-host-eat-nw-test--at-cursor r "back"))))
+
+(ert-deftest claude-manager-host-eat-nw-a-window-of-a-saved-configuration-reopens-at-the-cursor ()
+  "reuse T35: its window was deleted at the restart; restoring it shows the cursor."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((r (claude-manager-host-eat-nw-test--restart-run "saved-configuration")))
+      (should (> (plist-get (claude-manager-host-eat-nw-test--position r "dead")
+                            :line)
+                 1))
+      (claude-manager-host-eat-nw-test--at-cursor r "back"))))
+
+(ert-deftest claude-manager-host-eat-nw-a-first-display-away-from-the-beginning-is-not-moved ()
+  "reuse T36: shown after a restart at line 10, a new window and an old one stay there."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((r (claude-manager-host-eat-nw-test--restart-run "chosen-position")))
+      (claude-manager-host-eat-nw-test--on-line r "new-window" 10)
+      (claude-manager-host-eat-nw-test--on-line r "old-window" 10))))
+
+(ert-deftest claude-manager-host-eat-nw-a-window-that-kept-the-buffer-returns-to-the-beginning-it-left ()
+  "reuse T36: visible at the restart, scrolled to line 1, left and shown again."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((r (claude-manager-host-eat-nw-test--restart-run "top-of-visible")))
+      (claude-manager-host-eat-nw-test--on-line r "top" 1)
+      (claude-manager-host-eat-nw-test--on-line r "back" 1))))
+
+(ert-deftest claude-manager-host-eat-nw-a-reopened-window-returns-to-the-beginning-it-left ()
+  "reuse T36: first shown after the restart, scrolled to line 1, left and shown again."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((r (claude-manager-host-eat-nw-test--restart-run "top-of-reopened")))
+      (claude-manager-host-eat-nw-test--at-cursor r "first")
+      (claude-manager-host-eat-nw-test--on-line r "top" 1)
+      (claude-manager-host-eat-nw-test--on-line r "back" 1))))
+
 ;;; T28
 
 (ert-deftest claude-manager-host-eat-nw-height-changes-are-followed-with-the-old-package-loaded-and-in-use ()

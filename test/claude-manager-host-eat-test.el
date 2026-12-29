@@ -8,7 +8,7 @@
 ;; the choice of backend (T30, T31) and the run without the old terminal
 ;; package (T37), how output is grouped while the user does not interact
 ;; (batch-idle T1-T27) and the answer to a prompt of the program (at the end).
-;; It ends with restarting a session in its buffer (reuse T4-T15).
+;; It ends with restarting a session in its buffer (reuse T4-T15, T37).
 ;; The program is test/bin/term-stub (or key-recorder, or prompt-stub), never
 ;; the real `claude'.  The backend is built with
 ;; (claude-manager-host-eat-create :program PATH [:label LABEL]).
@@ -2768,6 +2768,52 @@ Return a function giving those caught.  Uncaught, one would end a batch Emacs."
                        (mapcar (lambda (c) (car (funcall c))) counters)))
         (should-not (claude-manager-test-fake-timers))
         (should-not (claude-manager-host-eat-test--new-timers snapshot))))))
+
+(defun claude-manager-host-eat-test--undo-everything (buf)
+  "Undo in BUF, as the user would, until there is nothing left to undo."
+  (with-current-buffer buf
+    (let ((inhibit-read-only t)
+          (last-command nil)
+          (steps 0))
+      (condition-case nil
+          (while (< steps 200)
+            (undo)
+            (setq last-command 'undo
+                  steps (1+ steps)))
+        (error nil)))))
+
+(defun claude-manager-host-eat-test--should-have-forgotten (buf text)
+  "Fail if the undo history of BUF holds TEXT, or if undoing brings it back."
+  (with-current-buffer buf
+    (let ((print-circle t)
+          (print-length nil)
+          (print-level nil))
+      (should-not (and (string-search text (prin1-to-string buffer-undo-list))
+                       t))))
+  (claude-manager-host-eat-test--undo-everything buf)
+  (should-not (and (string-search text (claude-manager-core-test-text buf)) t)))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-undo-does-not-bring-back-the-previous-run
+    "reuse T37: neither after a restart nor after the new run ends is the old text undoable."
+  (let ((claude-manager-idle-output-interval nil))
+    (dolist (moment '(running ended))
+      (ert-info ((format "new run: %s" moment))
+        (pcase-let ((`(,old . ,buf)
+                     (claude-manager-host-eat-test--dead-run
+                      "OLD-CONVERSATION\r\n")))
+          (should (string-search "OLD-CONVERSATION"
+                                 (claude-manager-core-test-text buf)))
+          (let ((new (claude-manager-host-eat-test--restart
+                      (claude-manager-host-eat-test--make) old)))
+            (should (eq buf (claude-manager-host-buffer new)))
+            (should (claude-manager-host-eat-test--rec-file new "args" 10))
+            (claude-manager-host-eat-test--read buf "NEW-RUN\r\n")
+            (when (eq moment 'ended)
+              (claude-manager-host-eat-test--end new))
+            (claude-manager-host-eat-test--should-have-forgotten
+             buf "OLD-CONVERSATION")
+            (claude-manager-host-kill new)))))))
 
 (provide 'claude-manager-host-eat-test)
 ;;; claude-manager-host-eat-test.el ends here
