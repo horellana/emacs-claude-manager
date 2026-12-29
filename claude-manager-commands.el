@@ -74,9 +74,11 @@ by `claude-manager-create' (locally, or by the remote preflight)."
   (claude-manager-panel-refresh))
 
 (defun claude-manager-visit ()
-  "Show the terminal buffer of the session on this line."
+  "Show the terminal buffer of the session on this line, also a dead one."
   (interactive)
-  (let ((buffer (claude-manager--terminal (claude-manager--row-session))))
+  (let ((buffer (when-let* ((handle (claude-manager-session-handle
+                                     (claude-manager--row-session))))
+                  (claude-manager-host-last-buffer handle))))
     (unless buffer
       (user-error "Session is dead; resume it with R"))
     (switch-to-buffer buffer)))

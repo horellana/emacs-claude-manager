@@ -19,6 +19,20 @@ ARGS is a list of command-line arguments.  Return an opaque handle.")
 (cl-defgeneric claude-manager-host-buffer (handle)
   "Return the live terminal buffer of HANDLE, or nil if there is none.")
 
+(cl-defgeneric claude-manager-host-last-buffer (handle)
+  "Return the terminal buffer of HANDLE, live or dead, or nil.
+nil when the buffer is gone or, once the process ended, was put to
+another use.  Optional: by default only a live terminal has one."
+  (claude-manager-host-buffer handle))
+
+(cl-defgeneric claude-manager-host-restart (backend previous id dir args)
+  "Start like `claude-manager-host-start', in the buffer of PREVIOUS if possible.
+PREVIOUS is the handle of an earlier run of session ID.  On success it no
+longer acts on a buffer that was taken over.  Optional: by default it is a
+plain start with BACKEND, DIR and ARGS."
+  (ignore previous)
+  (claude-manager-host-start backend id dir args))
+
 (cl-defgeneric claude-manager-host-live-p (handle)
   "Return non-nil if the process of HANDLE is still running.")
 

@@ -8,6 +8,7 @@
 ;; the choice of backend (T30, T31) and the run without the old terminal
 ;; package (T37), how output is grouped while the user does not interact
 ;; (batch-idle T1-T27) and the answer to a prompt of the program (at the end).
+;; It ends with restarting a session in its buffer (reuse T4-T15, T37).
 ;; The program is test/bin/term-stub (or key-recorder, or prompt-stub), never
 ;; the real `claude'.  The backend is built with
 ;; (claude-manager-host-eat-create :program PATH [:label LABEL]).
@@ -2317,6 +2318,502 @@ Return a function giving those caught.  Uncaught, one would end a batch Emacs."
           (claude-manager-test-settle 0.5)
           (should (equal "ab" (claude-manager-host-eat-test--input s)))
           (should (= 0 left)))))))
+
+;;; Restarting in the same buffer (reuse-terminal-buffer)
+
+(defvar eat-exec-hook)
+(defvar eat-terminal)
+
+(defun claude-manager-host-eat-test--restart (backend previous &optional dir args)
+  "Restart PREVIOUS with BACKEND in DIR with ARGS; remember it for cleanup."
+  (claude-manager-host-contract--restart
+   backend previous "id" (or dir (claude-manager-host-contract--workdir)) args))
+
+(defun claude-manager-host-eat-test--end (handle)
+  "Let the stub of HANDLE exit and wait until Emacs handled its end."
+  (let ((exited (claude-manager-host-eat-test--exit-flag handle)))
+    (claude-manager-host-contract-finish
+     (claude-manager-host-eat-test--make) handle 0)
+    (should (claude-manager-test-wait-until exited 10))))
+
+(defun claude-manager-host-eat-test--run (&optional output)
+  "Start a session, hand it OUTPUT once its stub waits; return (HANDLE . BUFFER)."
+  (let* ((h (claude-manager-host-eat-test--start
+             (claude-manager-host-eat-test--make) "id"
+             (claude-manager-host-contract--workdir) nil))
+         (buf (claude-manager-host-buffer h)))
+    (should (claude-manager-host-eat-test--rec-file h "args" 10))
+    (when output (claude-manager-host-eat-test--read buf output))
+    (cons h buf)))
+
+(defun claude-manager-host-eat-test--dead-run (&optional output)
+  "Like `claude-manager-host-eat-test--run', with the process already ended."
+  (let ((run (claude-manager-host-eat-test--run output)))
+    (claude-manager-host-eat-test--end (car run))
+    (should (buffer-live-p (cdr run)))
+    run))
+
+(defun claude-manager-host-eat-test--session-buffers ()
+  "The buffers named like a session."
+  (cl-remove-if-not
+   (lambda (b) (string-prefix-p "*claude-manager:" (buffer-name b)))
+   (buffer-list)))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-restarting-several-times-keeps-one-buffer
+    "reuse T4: three restarts, always the same buffer under the same name."
+  (let* ((backend (claude-manager-host-eat-test--make))
+         (run (claude-manager-host-eat-test--run))
+         (h (car run))
+         (first (cdr run))
+         (name (buffer-name first)))
+    (dotimes (round 3)
+      (ert-info ((format "restart %d" (1+ round)))
+        (claude-manager-host-eat-test--end h)
+        (setq h (claude-manager-host-eat-test--restart backend h))
+        (should (eq first (claude-manager-host-buffer h)))
+        (should (eq first (claude-manager-host-last-buffer h)))
+        (should (equal name (buffer-name first)))
+        (should (equal (list first) (claude-manager-host-eat-test--session-buffers)))
+        (should (process-live-p (get-buffer-process first)))
+        (should (claude-manager-host-eat-test--rec-file h "args" 10))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-restart-leaves-only-the-output-of-the-new-run
+    "reuse T5: untouched, narrowed, read-only or typed in, the dead buffer ends up as a fresh one."
+  (let* ((claude-manager-idle-output-interval nil)
+         (backend (claude-manager-host-eat-test--make))
+         (fresh (claude-manager-host-eat-test--run "NEW-RUN\r\n")))
+    ;; Control: the fresh terminal shows what it was handed.
+    (should (string-search "NEW-RUN"
+                           (claude-manager-core-test-text (cdr fresh))))
+    (dolist (change '(untouched narrowed read-only typed))
+      (ert-info ((format "dead buffer: %s" change))
+        (pcase-let ((`(,old . ,buf)
+                     (claude-manager-host-eat-test--dead-run
+                      "OLD-CONVERSATION\r\nsecond line\r\n")))
+          (should (string-search "OLD-CONVERSATION"
+                                 (claude-manager-core-test-text buf)))
+          (with-current-buffer buf
+            (pcase change
+              ('narrowed
+               (goto-char (point-min))
+               (narrow-to-region (point) (line-end-position)))
+              ('read-only (read-only-mode 1))
+              ('typed
+               (goto-char (point-max))
+               (insert "typed by the user"))))
+          (let ((new (claude-manager-host-eat-test--restart backend old)))
+            (should (eq buf (claude-manager-host-buffer new)))
+            (should (claude-manager-host-eat-test--rec-file new "args" 10))
+            (claude-manager-host-eat-test--read buf "NEW-RUN\r\n")
+            (should (equal (claude-manager-core-test-text (cdr fresh))
+                           (claude-manager-core-test-text buf)))
+            (should-not (string-search "Process "
+                                       (claude-manager-core-test-text buf)))
+            (claude-manager-host-kill new)))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-restarted-terminal-keeps-directory-term-and-history
+    "reuse T6: after `cd' in the dead buffer, the new run has its own directory, TERM and history."
+  (let* ((run (claude-manager-host-eat-test--dead-run))
+         (buf (cdr run))
+         (dir (claude-manager-host-contract--workdir))
+         (elsewhere (claude-manager-host-contract--workdir "elsewhere")))
+    (with-current-buffer buf (cd elsewhere))
+    (let* ((process-environment (cons "CM_STUB_FLOOD=3000" process-environment))
+           (new (claude-manager-host-eat-test--restart
+                 (claude-manager-host-eat-test--make) (car run) dir)))
+      (should (eq buf (claude-manager-host-buffer new)))
+      (should (equal (file-name-as-directory dir)
+                     (file-name-as-directory
+                      (buffer-local-value 'default-directory buf))))
+      (should (equal "xterm-256color"
+                     (claude-manager-host-eat-test--rec-file new "term" 10)))
+      (should (claude-manager-host-eat-test--wait-for-text buf "L03000 "))
+      (should (string-search "L00001 "
+                             (claude-manager-host-eat-test--buffer-text buf))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-restarted-terminal-has-the-session-keys
+    "reuse T6: S-RET and C-g reach the program of the new run."
+  (let* ((run (claude-manager-host-eat-test--dead-run))
+         (new (claude-manager-host-eat-test--restart
+               (claude-manager-host-eat-create
+                :program claude-manager-host-eat-test-key-recorder)
+               (car run))))
+    (should (eq (cdr run) (claude-manager-host-buffer new)))
+    (should (claude-manager-host-eat-test--rec-file new "ready" 10))
+    (claude-manager-host-eat-test--send-keys (cdr run) "S-<return> C-g")
+    (should (equal "1b0d1b" (claude-manager-host-eat-test--keys-received new)))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-restarted-process-does-not-get-claude-job-dir
+    "reuse T6: the CLAUDE_JOB_DIR of Emacs does not reach the new run either."
+  (let* ((run (claude-manager-host-eat-test--dead-run))
+         (out (expand-file-name "environment-seen" (getenv "HOME")))
+         (process-environment (cons "CLAUDE_JOB_DIR=/tmp/jobs/abc"
+                                    process-environment))
+         (new (claude-manager-host-eat-test--restart
+               (claude-manager-host-eat-create :program "sh") (car run) nil
+               (list "-c"
+                     (concat "printf %s \"${CLAUDE_JOB_DIR-unset}\" >\"$1.tmp\""
+                             " && mv \"$1.tmp\" \"$1\"; exec sleep 60")
+                     "sh" out))))
+    (should (eq (cdr run) (claude-manager-host-buffer new)))
+    (should (claude-manager-test-wait-until (lambda () (file-exists-p out))))
+    (should (equal "unset" (with-temp-buffer
+                             (insert-file-contents out)
+                             (buffer-string))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-last-buffer-outlives-the-process-but-not-the-buffer
+    "reuse T7: a dead terminal is still the last buffer until it is killed, by hand or by host-kill."
+  (pcase-let ((`(,h . ,buf) (claude-manager-host-eat-test--dead-run)))
+    (should-not (claude-manager-host-buffer h))
+    (should (eq buf (claude-manager-host-last-buffer h)))
+    (kill-buffer buf)
+    (should-not (claude-manager-host-last-buffer h)))
+  (pcase-let ((`(,h . ,buf) (claude-manager-host-eat-test--dead-run)))
+    (claude-manager-host-kill h)
+    (should-not (buffer-live-p buf))
+    (should-not (claude-manager-host-last-buffer h))))
+
+(defun claude-manager-host-eat-test--state (buf)
+  "What must not change in a buffer that is not the session's."
+  (list (claude-manager-core-test-text buf)
+        (buffer-local-value 'major-mode buf)
+        (buffer-name buf)
+        (let ((p (get-buffer-process buf)))
+          (and p (process-live-p p) p))))
+
+(defun claude-manager-host-eat-test--repurpose (buf use)
+  "Put BUF, a dead terminal, to another USE: `text-mode' or `program'."
+  (with-current-buffer buf
+    (pcase use
+      ('text-mode
+       (let ((inhibit-read-only t))
+         (text-mode)
+         (goto-char (point-max))
+         (insert "a note of the user")))
+      ('program
+       (make-process :name "cm-cat" :buffer buf :command '("cat"))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-dead-buffer-put-to-another-use-is-no-longer-the-sessions
+    "reuse T7: in another mode or with another program, host-kill leaves it alone and it is no last buffer."
+  (dolist (use '(text-mode program))
+    (ert-info ((format "other use: %s" use))
+      (pcase-let ((`(,h . ,buf) (claude-manager-host-eat-test--dead-run)))
+        (claude-manager-host-eat-test--repurpose buf use)
+        (let ((before (claude-manager-host-eat-test--state buf)))
+          (claude-manager-host-kill h)
+          (should (buffer-live-p buf))
+          (should (equal before (claude-manager-host-eat-test--state buf)))
+          (should-not (claude-manager-host-last-buffer h)))
+        (kill-buffer buf)))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-buffer-that-cannot-be-reused-is-left-alone
+    "reuse T8: killed, in another mode, running another program or still live: the restart uses another buffer."
+  (let ((backend (claude-manager-host-eat-test--make)))
+    (dolist (case '(killed text-mode program still-live))
+      (ert-info ((format "previous buffer: %s" case))
+        (pcase-let ((`(,old . ,buf)
+                     (if (eq case 'still-live)
+                         (claude-manager-host-eat-test--run "PREVIOUS\r\n")
+                       (claude-manager-host-eat-test--dead-run "PREVIOUS\r\n"))))
+          (pcase case
+            ('killed (kill-buffer buf))
+            ((or 'text-mode 'program)
+             (claude-manager-host-eat-test--repurpose buf case)))
+          (let* ((before (and (buffer-live-p buf)
+                              (claude-manager-host-eat-test--state buf)))
+                 (new (claude-manager-host-eat-test--restart backend old))
+                 (new-buf (claude-manager-host-buffer new)))
+            (should (buffer-live-p new-buf))
+            (should-not (eq buf new-buf))
+            (should (claude-manager-host-live-p new))
+            (should (claude-manager-host-eat-test--rec-file new "args" 10))
+            (unless (eq case 'killed)
+              (should (buffer-live-p buf))
+              (should (equal before (claude-manager-host-eat-test--state buf))))
+            (when (eq case 'still-live)
+              (should (claude-manager-host-live-p old)))
+            (claude-manager-host-kill new))
+          (when (buffer-live-p buf) (kill-buffer buf)))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-renamed-buffer-is-reused-with-its-name
+    "reuse T9: the backend reuses a buffer the user renamed and does not name it."
+  (pcase-let ((`(,old . ,buf) (claude-manager-host-eat-test--dead-run)))
+    (with-current-buffer buf (rename-buffer "mine"))
+    (unwind-protect
+        (let ((new (claude-manager-host-eat-test--restart
+                    (claude-manager-host-eat-test--make) old)))
+          (should (eq buf (claude-manager-host-buffer new)))
+          (should (equal "mine" (buffer-name buf))))
+      (when (buffer-live-p buf) (kill-buffer buf)))))
+
+(defun claude-manager-host-eat-test--type (buf)
+  "Type a key in BUF; an error it causes is signalled."
+  (save-window-excursion
+    (switch-to-buffer buf)
+    (execute-kbd-macro (kbd "a"))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-restart-that-signals-keeps-the-buffer-for-the-next-one
+    "reuse T10: whether or not the process got to exist, the buffer stays as a dead terminal."
+  (claude-manager-test-with-clock 1000.0
+    (let ((backend (claude-manager-host-eat-test--make)))
+      (dolist (failure '(missing-directory after-the-process-exists))
+        (ert-info ((format "failure: %s" failure))
+          (let ((snapshot (copy-sequence timer-list)))
+            (pcase-let ((`(,old . ,buf)
+                         (claude-manager-host-eat-test--dead-run "OLD\r\n")))
+              ;; Control: a key in a normal dead terminal signals nothing.
+              (claude-manager-host-eat-test--type buf)
+              (if (eq failure 'missing-directory)
+                  (should-error
+                   (claude-manager-host-eat-test--restart
+                    backend old (expand-file-name "missing" (getenv "HOME")))
+                   :type 'file-error)
+                (let ((eat-exec-hook
+                       (list (lambda (_proc) (error "Refused after the start")))))
+                  (should (equal '(error "Refused after the start")
+                                 (should-error
+                                  (claude-manager-host-eat-test--restart
+                                   backend old))))))
+              (claude-manager-test-settle 0.3)
+              (should (buffer-live-p buf))
+              (should (eq buf (claude-manager-host-last-buffer old)))
+              (should-not (claude-manager-host-buffer old))
+              (should-not (let ((p (get-buffer-process buf)))
+                            (and p (process-live-p p))))
+              (should-not (buffer-local-value 'eat-terminal buf))
+              (claude-manager-host-eat-test--type buf)
+              (should-not (claude-manager-test-fake-timers))
+              (should-not (claude-manager-host-eat-test--new-timers snapshot))
+              (let ((new (claude-manager-host-eat-test--restart backend old)))
+                (should (eq buf (claude-manager-host-buffer new)))
+                (should (claude-manager-host-live-p new))
+                (claude-manager-host-kill new)))))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-failed-plain-start-leaves-no-buffer
+    "reuse T11: a start that signals leaves no session buffer behind."
+  (should-error (claude-manager-host-eat-test--start
+                 (claude-manager-host-eat-test--make) "id"
+                 (expand-file-name "missing" (getenv "HOME")) nil)
+                :type 'file-error)
+  (should-not (claude-manager-host-eat-test--session-buffers)))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-failed-restart-in-a-new-buffer-leaves-only-the-old-one
+    "reuse T11: the old buffer has another use and the new start fails: only the new buffer is killed."
+  (pcase-let ((`(,old . ,buf) (claude-manager-host-eat-test--dead-run)))
+    (claude-manager-host-eat-test--repurpose buf 'text-mode)
+    (let ((before (claude-manager-host-eat-test--state buf)))
+      (should-error (claude-manager-host-eat-test--restart
+                     (claude-manager-host-eat-test--make) old
+                     (expand-file-name "missing" (getenv "HOME")))
+                    :type 'file-error)
+      (should (equal (list buf) (claude-manager-host-eat-test--session-buffers)))
+      (should (equal before (claude-manager-host-eat-test--state buf))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-a-restart-with-a-missing-program-ends-with-127-and-stays-reusable
+    "reuse T12: no error is signalled; the shell says what failed, in the same buffer."
+  (pcase-let ((`(,old . ,buf) (claude-manager-host-eat-test--dead-run)))
+    (let* ((new (claude-manager-host-eat-test--restart
+                 (claude-manager-host-eat-create :program "/nonexistent/claude")
+                 old))
+           (ends 0))
+      (claude-manager-host-on-exit new (lambda (_) (cl-incf ends)))
+      (should (claude-manager-test-wait-until (lambda () (> ends 0)) 10))
+      (claude-manager-test-settle 0.3)
+      (should (= 1 ends))
+      (should (eql 127 (claude-manager-host-exit-status new)))
+      (should (eq buf (claude-manager-host-last-buffer new)))
+      (should (string-search "/nonexistent/claude"
+                             (claude-manager-core-test-text buf)))
+      (let ((again (claude-manager-host-eat-test--restart
+                    (claude-manager-host-eat-test--make) new)))
+        (should (eq buf (claude-manager-host-buffer again)))
+        (should (claude-manager-host-live-p again))))))
+
+(defun claude-manager-host-eat-test--filter-errors (buf)
+  "Catch the errors of the process filter of BUF from now on.
+Return a function giving those caught.  Uncaught, one would end a batch Emacs."
+  (let ((errors nil))
+    (add-function :around (process-filter (get-buffer-process buf))
+                  (lambda (filter &rest args)
+                    (condition-case err
+                        (apply filter args)
+                      (error (push err errors)))))
+    (lambda () errors)))
+
+(claude-manager-host-eat-test--prompt-deftest
+    claude-manager-host-eat-the-late-end-of-the-old-process-does-not-touch-the-new-one
+    "reuse T13: restarted before Emacs handled the end of the old process."
+  (claude-manager-test-with-clock 1000.0
+    (let* ((backend (claude-manager-host-eat-create
+                     :program claude-manager-host-eat-test-prompt-stub))
+           (fresh-snapshot (copy-sequence timer-list))
+           (fresh (claude-manager-host-eat-test--prompt-start))
+           (timers (lambda (snapshot)
+                     (list (length (claude-manager-test-fake-timers))
+                           (length (claude-manager-host-eat-test--new-timers
+                                    snapshot)))))
+           fresh-timers)
+      (claude-manager-test-settle 0.3)
+      (setq fresh-timers (funcall timers fresh-snapshot))
+      (claude-manager-host-kill (car fresh))
+      (claude-manager-test-settle 0.3)
+      (let* ((snapshot (copy-sequence timer-list))
+             (s (claude-manager-host-eat-test--prompt-start))
+             (old (car s))
+             (buf (claude-manager-host-buffer old))
+             (errors (claude-manager-host-eat-test--sentinel-errors buf))
+             (old-ends nil)
+             (new-ends nil))
+        (claude-manager-host-on-exit old (lambda (h) (push h old-ends)))
+        (claude-manager-host-eat-test--answer s "secret" 30)
+        (signal-process (get-buffer-process buf) 'SIGKILL)
+        ;; Blocks without reading: the process is dead, its sentinel pending.
+        (call-process "sleep" nil nil nil "0.5")
+        ;; Control: Emacs has not handled the end yet.
+        (should-not old-ends)
+        (let* ((new (claude-manager-host-eat-test--restart backend old))
+               (filter-errors
+                (progn (should (eq buf (claude-manager-host-buffer new)))
+                       (claude-manager-host-eat-test--filter-errors buf))))
+          (claude-manager-host-on-exit new (lambda (h) (push h new-ends)))
+          (should (claude-manager-host-eat-test--rec-file new "ready" 10))
+          (claude-manager-test-settle 0.5)
+          (should-not (funcall errors))
+          (should-not (funcall filter-errors))
+          ;; The new terminal is still there.
+          (should (buffer-local-value 'eat-terminal buf))
+          (should (claude-manager-host-live-p new))
+          (should (equal (list old) old-ends))
+          (should-not new-ends)
+          (should (equal fresh-timers (funcall timers snapshot)))
+          (let ((session (cons new (claude-manager-host-eat-test--rec-dir new))))
+            (claude-manager-host-eat-test--print
+             session (concat "LATER\r\n" claude-manager-host-eat-test--prompt))
+            (claude-manager-host-eat-test--wait-drawn session "LATER")
+            (claude-manager-host-eat-test--wait-drawn
+             session "password to unlock default:")
+            (claude-manager-test-settle 0.5)
+            (should (equal "" (claude-manager-host-eat-test--input session)))
+            (should-not (string-search
+                         "Process " (claude-manager-core-test-text buf)))))))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-killing-the-old-handle-does-not-kill-the-new-run
+    "reuse T14: the old handle has let go of the buffer that the new run uses."
+  (pcase-let ((`(,old . ,buf) (claude-manager-host-eat-test--dead-run)))
+    (let ((new (claude-manager-host-eat-test--restart
+                (claude-manager-host-eat-test--make) old)))
+      (should (eq buf (claude-manager-host-buffer new)))
+      (should (claude-manager-host-eat-test--rec-file new "args" 10))
+      (claude-manager-host-kill old)
+      (claude-manager-host-kill old)
+      (claude-manager-test-settle 0.3)
+      (should (claude-manager-host-live-p new))
+      (should (buffer-live-p buf))
+      (should (eq buf (claude-manager-host-buffer new)))
+      (should-not (claude-manager-host-last-buffer old))
+      (should-not (claude-manager-host-buffer old))
+      (should-not (claude-manager-host-live-p old))
+      (claude-manager-host-kill new)
+      (should-not (buffer-live-p buf)))))
+
+(defun claude-manager-host-eat-test--leftover-counts (buf snapshot)
+  "Count the cleanups of BUF, the fake timers and the timers since SNAPSHOT."
+  (list :cleanups (length (buffer-local-value 'kill-buffer-hook buf))
+        :fake-timers (length (claude-manager-test-fake-timers))
+        :timers (length (claude-manager-host-eat-test--new-timers snapshot))))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-restarts-do-not-accumulate-cleanups-or-timers
+    "reuse T15: after three restarts a buffer holds what a fresh one does, and killing it ends only the last run."
+  (claude-manager-test-with-clock 1000.0
+    (let* ((backend (claude-manager-host-eat-test--make))
+           (snapshot (copy-sequence timer-list))
+           (fresh (claude-manager-host-eat-test--run))
+           (expected (claude-manager-host-eat-test--leftover-counts
+                      (cdr fresh) snapshot))
+           (counters nil))
+      (claude-manager-host-kill (car fresh))
+      (claude-manager-test-settle 0.3)
+      (setq snapshot (copy-sequence timer-list))
+      (pcase-let ((`(,h . ,buf) (claude-manager-host-eat-test--run)))
+        (push (claude-manager-host-contract--counter h) counters)
+        (dotimes (_ 3)
+          (claude-manager-host-eat-test--end h)
+          (setq h (claude-manager-host-eat-test--restart backend h))
+          (should (eq buf (claude-manager-host-buffer h)))
+          (should (claude-manager-host-eat-test--rec-file h "args" 10))
+          (push (claude-manager-host-contract--counter h) counters))
+        (claude-manager-test-settle 0.3)
+        (should (equal expected (claude-manager-host-eat-test--leftover-counts
+                                 buf snapshot)))
+        (kill-buffer buf)
+        (should (claude-manager-test-wait-until
+                 (lambda () (= 1 (car (funcall (car counters)))))))
+        (claude-manager-test-settle 0.3)
+        (should (equal '(1 1 1 1)
+                       (mapcar (lambda (c) (car (funcall c))) counters)))
+        (should-not (claude-manager-test-fake-timers))
+        (should-not (claude-manager-host-eat-test--new-timers snapshot))))))
+
+(defun claude-manager-host-eat-test--undo-everything (buf)
+  "Undo in BUF, as the user would, until there is nothing left to undo."
+  (with-current-buffer buf
+    (let ((inhibit-read-only t)
+          (last-command nil)
+          (steps 0))
+      (condition-case nil
+          (while (< steps 200)
+            (undo)
+            (setq last-command 'undo
+                  steps (1+ steps)))
+        (error nil)))))
+
+(defun claude-manager-host-eat-test--should-have-forgotten (buf text)
+  "Fail if the undo history of BUF holds TEXT, or if undoing brings it back."
+  (with-current-buffer buf
+    (let ((print-circle t)
+          (print-length nil)
+          (print-level nil))
+      (should-not (and (string-search text (prin1-to-string buffer-undo-list))
+                       t))))
+  (claude-manager-host-eat-test--undo-everything buf)
+  (should-not (and (string-search text (claude-manager-core-test-text buf)) t)))
+
+(claude-manager-host-eat-test--deftest
+    claude-manager-host-eat-undo-does-not-bring-back-the-previous-run
+    "reuse T37: neither after a restart nor after the new run ends is the old text undoable."
+  (let ((claude-manager-idle-output-interval nil))
+    (dolist (moment '(running ended))
+      (ert-info ((format "new run: %s" moment))
+        (pcase-let ((`(,old . ,buf)
+                     (claude-manager-host-eat-test--dead-run
+                      "OLD-CONVERSATION\r\n")))
+          (should (string-search "OLD-CONVERSATION"
+                                 (claude-manager-core-test-text buf)))
+          (let ((new (claude-manager-host-eat-test--restart
+                      (claude-manager-host-eat-test--make) old)))
+            (should (eq buf (claude-manager-host-buffer new)))
+            (should (claude-manager-host-eat-test--rec-file new "args" 10))
+            (claude-manager-host-eat-test--read buf "NEW-RUN\r\n")
+            (when (eq moment 'ended)
+              (claude-manager-host-eat-test--end new))
+            (claude-manager-host-eat-test--should-have-forgotten
+             buf "OLD-CONVERSATION")
+            (claude-manager-host-kill new)))))))
 
 (provide 'claude-manager-host-eat-test)
 ;;; claude-manager-host-eat-test.el ends here

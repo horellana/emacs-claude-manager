@@ -309,6 +309,40 @@ The remote script is generated at create time, so BODY must contain the creates.
         (claude-manager-remote-pipeline-test--should-authenticated)
         (claude-manager-remote-pipeline-test--should-one-answered-prompt)))))
 
+(ert-deftest claude-manager-a-resume-in-a-reused-buffer-types-the-keychain-password-once ()
+  "reuse T33: nothing of the first run answers or repeats in the second, in the same buffer."
+  :tags '(:integration)
+  (claude-manager-remote-pipeline-test-with-password nil
+    (let* ((claude-manager-idle-output-interval nil)
+           (s (claude-manager-remote-core-test-create "proj"))
+           (id (claude-manager-session-id s))
+           (buffer (claude-manager-core-test-buffer s))
+           answered)
+      (claude-manager-remote-pipeline-test--should-authenticated)
+      (claude-manager-remote-core-test-finish-claude)
+      (should (claude-manager-core-test-wait-state s 'dead 10))
+      (setq answered (length (claude-manager-remote-pipeline-test--tty-lines)))
+      (should (= 1 answered))
+      ;; Locked again.
+      (dolist (marker (directory-files
+                       (claude-manager-remote-test-file ".stub-keychain")
+                       t "\\`unlocked-"))
+        (delete-file marker))
+      (claude-manager-remote-core-test-reset-pipe)
+      (should (eq 'ok (car (claude-manager-core-test-await-answering
+                             (claude-manager-resume id)))))
+      (claude-manager-remote-pipeline-test--should-authenticated)
+      (claude-manager-test-settle 0.5)
+      (let ((lines (claude-manager-remote-pipeline-test--tty-lines)))
+        (should (= (1+ answered) (length lines)))
+        (should (string-match-p claude-manager-remote-pipeline-test--tty-match
+                                (car (last lines)))))
+      (should (eq buffer (claude-manager-core-test-buffer s)))
+      ;; Only whether it shows: a failure report must not carry the password.
+      (should-not (and (string-search claude-manager-remote-core-test--password
+                                      (claude-manager-core-test-text buffer))
+                       t)))))
+
 ;; A backend of the user's own: the required operations, on top of the eat one,
 ;; and no `claude-manager-host-answer-prompt'.
 
