@@ -22,6 +22,11 @@ Resuming a session SHALL use the terminal buffer of its previous run if it still
 - **WHEN** the user resumes it and then shows its buffer again in that window
 - **THEN** the window shows the cursor of the terminal, not the beginning of the buffer
 
+#### Scenario: The dead buffer is in another tab
+- **GIVEN** a DEAD session whose buffer is shown in a tab of Emacs that is not the current one
+- **WHEN** the user resumes it and then goes back to that tab
+- **THEN** the window shows the cursor of the terminal, not the beginning of the buffer
+
 #### Scenario: The user killed the dead buffer
 - **GIVEN** a DEAD session whose buffer the user killed
 - **WHEN** the user resumes it
@@ -44,6 +49,7 @@ Resuming a session SHALL erase the content of its previous run just before start
 - **GIVEN** a DEAD session whose buffer shows its conversation
 - **WHEN** the user resumes it and Claude Code draws the conversation
 - **THEN** the buffer contains only what the new run has written
+- **AND** undoing in that buffer does not bring the previous content back
 
 #### Scenario: The resume waits for an answer
 - **GIVEN** a DEAD session whose resume is paused in CONFIRM
