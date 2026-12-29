@@ -15,6 +15,10 @@
 ;; test/bin/size-reporter), the size of eat's terminal and the size of the
 ;; window.  The child writes (:done t) and exits when the scenario ends, or
 ;; (:error MESSAGE) and exits when anything fails.
+;;
+;; The restart scenarios also end the process and restart the session from its
+;; current handle, and record, per window, which buffer it shows and where its
+;; point is with respect to the cursor of the terminal.
 
 ;;; Code:
 
@@ -30,6 +34,11 @@
 (defvar claude-manager-host-eat-nw--buffer nil "Terminal buffer of the session.")
 (defvar claude-manager-host-eat-nw--handle nil "Host handle of the session.")
 (defvar claude-manager-host-eat-nw--count 0 "Number of size questions asked.")
+(defvar claude-manager-host-eat-nw--backend nil "Backend of the session.")
+(defvar claude-manager-host-eat-nw--first-buffer nil
+  "Terminal buffer of the first run of the session.")
+(defvar claude-manager-host-eat-nw--windows nil
+  "Windows remembered by a scenario.")
 
 (defun claude-manager-host-eat-nw--record (&rest plist)
   "Append PLIST as one line to the results file."
@@ -63,6 +72,7 @@
                    :program (or program
                                 (claude-manager-host-eat-nw--bin "size-reporter")))))
     (make-directory dir t)
+    (setq claude-manager-host-eat-nw--backend backend)
     (setq claude-manager-host-eat-nw--handle
           (claude-manager-host-start backend "nw-id" dir nil))
     (setq claude-manager-host-eat-nw--buffer
@@ -70,7 +80,126 @@
               (cl-find-if (lambda (b) (string-prefix-p "*claude-manager:" (buffer-name b)))
                           (buffer-list))))
     (unless (buffer-live-p claude-manager-host-eat-nw--buffer)
-      (error "The session has no terminal buffer"))))
+      (error "The session has no terminal buffer"))
+    (setq claude-manager-host-eat-nw--first-buffer
+          claude-manager-host-eat-nw--buffer)))
+
+(defun claude-manager-host-eat-nw-restart (&optional env)
+  "Restart the session from its current handle, with ENV added."
+  (let ((process-environment (append env process-environment)))
+    (setq claude-manager-host-eat-nw--handle
+          (claude-manager-host-restart
+           claude-manager-host-eat-nw--backend
+           claude-manager-host-eat-nw--handle
+           "nw-id" (expand-file-name "proj" (getenv "HOME")) nil))
+    (setq claude-manager-host-eat-nw--buffer
+          (or (claude-manager-host-buffer claude-manager-host-eat-nw--handle)
+              (error "The restarted session has no terminal buffer")))))
+
+(defconst claude-manager-host-eat-nw--flood '("CM_STUB_FLOOD=150")
+  "Environment that makes the size reporter print more than 100 lines first.")
+
+(defun claude-manager-host-eat-nw--wait (predicate what next)
+  "Call NEXT once PREDICATE returns non-nil; fail after 8 s waiting for WHAT."
+  (let ((deadline (+ (float-time) 8))
+        poll)
+    (setq poll
+          (lambda ()
+            (claude-manager-host-eat-nw--guard
+             (lambda ()
+               (cond ((funcall predicate) (funcall next))
+                     ((> (float-time) deadline) (error "Timed out: %s" what))
+                     (t (run-with-timer 0.1 nil poll)))))))
+    (funcall poll)))
+
+(defun claude-manager-host-eat-nw--wait-flood ()
+  "Return a step that waits until the flood is in the terminal buffer."
+  (lambda (next)
+    (claude-manager-host-eat-nw--wait
+     (lambda ()
+       (with-current-buffer claude-manager-host-eat-nw--buffer
+         (save-excursion
+           (goto-char (point-min))
+           (search-forward "FLOOD-END" nil t))))
+     "the flood" next)))
+
+(defun claude-manager-host-eat-nw--end-process ()
+  "Return a step that terminates the process and waits until that was handled."
+  (lambda (next)
+    (let ((ended nil))
+      (claude-manager-host-on-exit claude-manager-host-eat-nw--handle
+                                   (lambda (_) (setq ended t)))
+      (signal-process
+       (get-buffer-process claude-manager-host-eat-nw--buffer) 'SIGTERM)
+      (claude-manager-host-eat-nw--wait (lambda () ended) "the end" next))))
+
+(defun claude-manager-host-eat-nw--position (window)
+  "Describe what WINDOW shows and where its point is."
+  (let ((buffer (window-buffer window)))
+    (with-current-buffer buffer
+      (let* ((live (process-live-p (get-buffer-process buffer)))
+             (cursor (if (and live (bound-and-true-p eat-terminal))
+                         (eat-term-display-cursor eat-terminal)
+                       (point-max)))
+             (point (window-point window)))
+        (list :shows-session (eq buffer claude-manager-host-eat-nw--buffer)
+              :same-buffer (eq buffer claude-manager-host-eat-nw--first-buffer)
+              :line (line-number-at-pos point t)
+              :at-cursor (= point cursor)
+              :visible (and (pos-visible-in-window-p point window) t))))))
+
+(defun claude-manager-host-eat-nw--positions-step (label &optional windows)
+  "Return a step recording under LABEL the positions of WINDOWS.
+WINDOWS is a function returning them; by default, the selected window."
+  (claude-manager-host-eat-nw--sync
+   (lambda ()
+     (claude-manager-host-eat-nw--record
+      :label label
+      :positions (mapcar #'claude-manager-host-eat-nw--position
+                         (if windows (funcall windows) (list (selected-window))))
+      :errors (with-current-buffer (get-buffer-create "*Messages*")
+                (cl-remove-if-not
+                 (lambda (l) (string-match-p "Error in" l))
+                 (split-string (buffer-string) "\n" t)))))))
+
+(defun claude-manager-host-eat-nw--place (window line)
+  "Put the point of WINDOW on LINE, with the first line at its top."
+  (with-selected-window window
+    (goto-char (point-min))
+    (forward-line (1- line))
+    (set-window-start window (point-min))
+    (set-window-point window (point))))
+
+(defun claude-manager-host-eat-nw--start-flooded ()
+  "Return the steps that start the session, show it and wait for the flood."
+  (list (claude-manager-host-eat-nw--sync
+         (lambda ()
+           (claude-manager-host-eat-nw-start
+            nil claude-manager-host-eat-nw--flood)))
+        (claude-manager-host-eat-nw--sync #'claude-manager-host-eat-nw--show)
+        (claude-manager-host-eat-nw--wait-flood)))
+
+(defun claude-manager-host-eat-nw--restart-flooded ()
+  "Return the steps that restart the session and wait for the flood."
+  (list (claude-manager-host-eat-nw--sync
+         (lambda ()
+           (claude-manager-host-eat-nw-restart claude-manager-host-eat-nw--flood)))
+        (claude-manager-host-eat-nw--wait-flood)))
+
+(defun claude-manager-host-eat-nw--hidden (restarts display)
+  "Return the steps of a session restarted RESTARTS times while hidden.
+DISPLAY is a function that shows the session buffer again."
+  (append
+   (claude-manager-host-eat-nw--start-flooded)
+   (list (claude-manager-host-eat-nw--end-process)
+         (claude-manager-host-eat-nw--sync
+          (lambda () (switch-to-buffer "*scratch*"))))
+   (claude-manager-host-eat-nw--restart-flooded)
+   (when (= restarts 2)
+     (cons (claude-manager-host-eat-nw--end-process)
+           (claude-manager-host-eat-nw--restart-flooded)))
+   (list (claude-manager-host-eat-nw--sync display)
+         (claude-manager-host-eat-nw--positions-step "shown-again"))))
 
 (defun claude-manager-host-eat-nw--show ()
   (switch-to-buffer claude-manager-host-eat-nw--buffer))
@@ -207,6 +336,86 @@
                                 (cl-remove-if-not
                                  (lambda (l) (string-match-p "Error in" l))
                                  (split-string (buffer-string) "\n" t))))))))
+      ;; Restart with the buffer in the selected window.
+      ('restart-visible
+       (let ((w (lambda () claude-manager-host-eat-nw--windows)))
+         (append
+          (claude-manager-host-eat-nw--start-flooded)
+          (list (funcall sync (lambda ()
+                                (setq claude-manager-host-eat-nw--windows
+                                      (list (selected-window)))
+                                (claude-manager-host-eat-nw--place
+                                 (selected-window) 1)))
+                (claude-manager-host-eat-nw--positions-step "scrolled" w)
+                (claude-manager-host-eat-nw--end-process))
+          (claude-manager-host-eat-nw--restart-flooded)
+          (list (claude-manager-host-eat-nw--positions-step "restarted" w)
+                (funcall m "restarted-size")))))
+      ;; Restart with the buffer in two windows, at different positions.
+      ('restart-two-windows
+       (let ((w (lambda () claude-manager-host-eat-nw--windows)))
+         (append
+          (claude-manager-host-eat-nw--start-flooded)
+          (list (funcall sync (lambda ()
+                                (setq claude-manager-host-eat-nw--windows
+                                      (list (selected-window)
+                                            (split-window-below)))))
+                (claude-manager-host-eat-nw--end-process)
+                (funcall sync
+                         (lambda ()
+                           (claude-manager-host-eat-nw--place
+                            (car claude-manager-host-eat-nw--windows) 1)
+                           (claude-manager-host-eat-nw--place
+                            (cadr claude-manager-host-eat-nw--windows) 8)))
+                (claude-manager-host-eat-nw--positions-step "scrolled" w))
+          (claude-manager-host-eat-nw--restart-flooded)
+          (list (claude-manager-host-eat-nw--positions-step "restarted" w)
+                (funcall m "restarted-size")))))
+      ('hidden-switch
+       (claude-manager-host-eat-nw--hidden 2 #'claude-manager-host-eat-nw--show))
+      ('hidden-previous
+       (claude-manager-host-eat-nw--hidden 2 #'previous-buffer))
+      ;; The new run ends before its buffer is shown again.
+      ('hidden-ended
+       (let ((steps (claude-manager-host-eat-nw--hidden
+                     1 #'claude-manager-host-eat-nw--show)))
+         (append (butlast steps 2)
+                 (list (claude-manager-host-eat-nw--end-process))
+                 (last steps 2))))
+      ;; Two windows that showed the buffer show it again one after the other.
+      ('hidden-two-windows
+       (let ((first (lambda ()
+                      (select-window (car claude-manager-host-eat-nw--windows))))
+             (scratch (lambda () (switch-to-buffer "*scratch*"))))
+         (append
+          (claude-manager-host-eat-nw--start-flooded)
+          (list (funcall sync (lambda ()
+                                (setq claude-manager-host-eat-nw--windows
+                                      (list (selected-window)
+                                            (split-window-below)))))
+                (claude-manager-host-eat-nw--end-process)
+                (funcall sync
+                         (lambda ()
+                           (dolist (w claude-manager-host-eat-nw--windows)
+                             (with-selected-window w
+                               (switch-to-buffer "*scratch*"))))))
+          (claude-manager-host-eat-nw--restart-flooded)
+          (list (funcall sync (lambda ()
+                                (funcall first)
+                                (claude-manager-host-eat-nw--show)))
+                (claude-manager-host-eat-nw--positions-step "first")
+                (funcall sync (lambda ()
+                                (claude-manager-host-eat-nw--place
+                                 (selected-window) 6)))
+                (claude-manager-host-eat-nw--positions-step "moved")
+                (funcall sync scratch)
+                (funcall sync #'claude-manager-host-eat-nw--show)
+                (claude-manager-host-eat-nw--positions-step "back")
+                (funcall sync (lambda ()
+                                (select-window
+                                 (cadr claude-manager-host-eat-nw--windows))
+                                (claude-manager-host-eat-nw--show)))
+                (claude-manager-host-eat-nw--positions-step "second")))))
       (_ (error "Unknown scenario %S" name)))))
 
 (defun claude-manager-host-eat-nw-run (name &optional before)

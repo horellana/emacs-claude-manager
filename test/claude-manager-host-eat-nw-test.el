@@ -124,6 +124,104 @@ Return their sizes, in order."
       (should (plist-get m :alive))
       (should-not (plist-get m :errors)))))
 
+;;; Restarting a session in its buffer
+
+(defun claude-manager-host-eat-nw-test--restart-run (scenario)
+  "Run SCENARIO in a child Emacs; return its results."
+  (car (claude-manager-host-eat-nw-test--run
+        "claude-manager-host-eat-nw-driver.el" scenario)))
+
+(defun claude-manager-host-eat-nw-test--record (results label)
+  "Return the record of RESULTS labelled LABEL."
+  (or (cl-find label results :key (lambda (f) (plist-get f :label)) :test #'equal)
+      (ert-fail (list "No record" label results))))
+
+(defun claude-manager-host-eat-nw-test--at-cursor (results label &optional windows)
+  "Fail unless the WINDOWS (default 1) of record LABEL are at the cursor.
+Each must show the buffer the session started with, with its point on the
+cursor of the terminal (the end once the process ended), visible and not on
+the first line."
+  (let* ((record (claude-manager-host-eat-nw-test--record results label))
+         (positions (plist-get record :positions)))
+    (should (= (or windows 1) (length positions)))
+    (dolist (p positions)
+      (ert-info ((format "%s: %S" label p))
+        (should (plist-get p :shows-session))
+        (should (plist-get p :same-buffer))
+        (should (plist-get p :at-cursor))
+        (should (plist-get p :visible))
+        (should (> (plist-get p :line) 1))))
+    (should-not (plist-get record :errors))))
+
+(ert-deftest claude-manager-host-eat-nw-a-restart-in-a-visible-window-stays-there-at-the-cursor ()
+  "reuse T16: scrolled to the top of the dead buffer, the window follows the new run."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((r (claude-manager-host-eat-nw-test--restart-run "restart-visible")))
+      (should (equal 1 (plist-get (car (plist-get
+                                        (claude-manager-host-eat-nw-test--record
+                                         r "scrolled")
+                                        :positions))
+                                  :line)))
+      (claude-manager-host-eat-nw-test--at-cursor r "restarted")
+      (let ((sizes (claude-manager-host-eat-nw-test--sizes r '("restarted-size"))))
+        (should-not (equal '(24 80) (car sizes)))))))
+
+(ert-deftest claude-manager-host-eat-nw-a-restart-keeps-every-window-that-showed-the-buffer ()
+  "reuse T17: two windows at different positions both show the new run at the cursor."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((r (claude-manager-host-eat-nw-test--restart-run "restart-two-windows")))
+      (should (equal '(1 8)
+                     (mapcar (lambda (p) (plist-get p :line))
+                             (plist-get (claude-manager-host-eat-nw-test--record
+                                         r "scrolled")
+                                        :positions))))
+      (claude-manager-host-eat-nw-test--at-cursor r "restarted" 2)
+      ;; eat picks one size for both windows.
+      (let ((m (claude-manager-host-eat-nw-test--record r "restarted-size")))
+        (should (plist-get m :reporter))
+        (should (equal (plist-get m :reporter) (plist-get m :eat)))
+        (should-not (equal '(24 80) (plist-get m :reporter)))))))
+
+(ert-deftest claude-manager-host-eat-nw-a-hidden-buffer-reopens-at-the-cursor-with-switch-to-buffer ()
+  "reuse T18: restarted twice while hidden, `switch-to-buffer' shows the cursor, not line 1."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-host-eat-nw-test--at-cursor
+     (claude-manager-host-eat-nw-test--restart-run "hidden-switch")
+     "shown-again")))
+
+(ert-deftest claude-manager-host-eat-nw-a-hidden-buffer-reopens-at-the-cursor-with-previous-buffer ()
+  "reuse T19: the same with `previous-buffer', which must still find the session."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-host-eat-nw-test--at-cursor
+     (claude-manager-host-eat-nw-test--restart-run "hidden-previous")
+     "shown-again")))
+
+(ert-deftest claude-manager-host-eat-nw-a-position-chosen-after-the-first-display-is-respected ()
+  "reuse T20: only the first display of each window is moved to the cursor."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (let ((r (claude-manager-host-eat-nw-test--restart-run "hidden-two-windows")))
+      (claude-manager-host-eat-nw-test--at-cursor r "first")
+      (dolist (label '("moved" "back"))
+        (ert-info (label)
+          (let ((p (car (plist-get (claude-manager-host-eat-nw-test--record r label)
+                                   :positions))))
+            (should (plist-get p :shows-session))
+            (should (equal 6 (plist-get p :line))))))
+      (claude-manager-host-eat-nw-test--at-cursor r "second"))))
+
+(ert-deftest claude-manager-host-eat-nw-a-hidden-buffer-whose-new-run-already-ended-reopens-at-the-end ()
+  "reuse T21: the new run ended while hidden: the window shows the end of the buffer."
+  :tags '(:integration)
+  (claude-manager-test-with-env
+    (claude-manager-host-eat-nw-test--at-cursor
+     (claude-manager-host-eat-nw-test--restart-run "hidden-ended")
+     "shown-again")))
+
 ;;; T28
 
 (ert-deftest claude-manager-host-eat-nw-height-changes-are-followed-with-the-old-package-loaded-and-in-use ()

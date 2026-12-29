@@ -629,6 +629,57 @@ T97: the forwarded socket is the channel socket of this Emacs, not the Emacs ser
       (should (claude-manager-remote-core-test-wait-label id "IDLE"))
       (should (equal "api" (nth 1 (claude-manager-core-test-row id)))))))
 
+;;; The terminal buffer of a resumed remote session
+
+(ert-deftest claude-manager-resuming-after-a-lost-connection-reuses-the-buffer ()
+  "reuse T32: intact while the resume fails, asks or is declined; then reused, without the old text."
+  :tags '(:integration)
+  (claude-manager-remote-core-test-with
+    (claude-manager-remote-core-test-boot)
+    (let* ((claude-manager-idle-output-interval nil)
+           (answer nil)
+           (dir (claude-manager-remote-core-test-dir "proj"))
+           (s (claude-manager-remote-core-test-create-at
+               (claude-manager-remote-core-test-tramp dir)))
+           (id (claude-manager-session-id s))
+           (buffer (claude-manager-core-test-buffer s))
+           before)
+      (should (claude-manager-remote-core-test-wait-ready))
+      (claude-manager-core-test-print s "OLD-CONVERSATION\r\n")
+      (claude-manager-remote-core-test--cut-connection s)
+      (should (claude-manager-core-test-wait-state s 'dead 10))
+      (setq before (claude-manager-core-test-text buffer))
+      (should (string-search "OLD-CONVERSATION" before))
+      (claude-manager-remote-core-test-ui nil answer
+        ;; The preflight fails: the directory is gone.
+        (delete-directory dir t)
+        (claude-manager-core-test-late-error (claude-manager-resume id))
+        (should (buffer-live-p buffer))
+        (should (equal before (claude-manager-core-test-text buffer)))
+        (make-directory dir t)
+        ;; The remote claude is still alive: the resume asks, and is declined.
+        (let ((h (claude-manager-test-start (claude-manager-resume id))))
+          (claude-manager-remote-core-test-wait-confirm id 10)
+          (should (equal before (claude-manager-core-test-text buffer)))
+          (claude-manager-remote-core-test-press "R" id)
+          (claude-manager-test-await-handle h)
+          (should (eq 'declined (car (car (plist-get h :calls))))))
+        (claude-manager-test-settle 0.3)
+        (should (buffer-live-p buffer))
+        (should (equal before (claude-manager-core-test-text buffer)))
+        ;; Accepted.
+        (setq answer t)
+        (claude-manager-remote-core-test-reset-pipe)
+        (should (eq 'ok (car (claude-manager-core-test-await-answering
+                               (claude-manager-resume id))))))
+      (should (claude-manager-remote-core-test-wait-ready))
+      (should (claude-manager-remote-core-test-wait-label id "IDLE"))
+      (should-not (claude-manager-session-lost-connection s))
+      (should (eq buffer (claude-manager-core-test-buffer s)))
+      (should (equal "*claude-manager:testhost:proj*" (buffer-name buffer)))
+      (should-not (string-search "OLD-CONVERSATION"
+                                 (claude-manager-core-test-text buffer))))))
+
 ;;; T105-T111 remote title
 
 (defconst claude-manager-remote-core-test--transcript-name "transcript.jsonl")

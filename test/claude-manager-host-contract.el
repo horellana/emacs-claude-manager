@@ -40,6 +40,12 @@ Titles emitted one after the other reach the registered functions in order.")
     (push h claude-manager-host-contract--started)
     h))
 
+(defun claude-manager-host-contract--restart (backend previous id dir args)
+  "Restart via BACKEND from PREVIOUS and remember the handle for cleanup."
+  (let ((h (claude-manager-host-restart backend previous id dir args)))
+    (push h claude-manager-host-contract--started)
+    h))
+
 (defun claude-manager-host-contract--workdir (&optional name)
   "Create and return a directory (with a space in its name) inside the temp HOME."
   (let ((d (expand-file-name (or name "work dir") (getenv "HOME"))))
@@ -362,7 +368,63 @@ MAKE-BACKEND-FORM evaluates to a fresh backend object."
                 (calls 0))
            (claude-manager-host-on-title h (lambda (_title) (cl-incf calls)))
            (claude-manager-test-settle 0.3)
-           (should (= 0 calls)))))))
+           (should (= 0 calls))))
+
+       (claude-manager-host-contract--test ,n "last-buffer-of-a-live-session-is-its-terminal-buffer"
+           "reuse T1: last-buffer is the terminal buffer of a live session, nil once it was killed."
+         (let* ((backend ,make-backend-form)
+                (h (claude-manager-host-contract--start
+                    backend "id-1" (claude-manager-host-contract--workdir) nil))
+                (buf (claude-manager-host-buffer h)))
+           (should (buffer-live-p buf))
+           (should (eq buf (claude-manager-host-last-buffer h)))
+           (claude-manager-host-kill h)
+           (should (claude-manager-test-wait-until
+                    (lambda () (null (claude-manager-host-last-buffer h)))))))
+
+       (claude-manager-host-contract--test ,n "restart-after-exit-runs-a-new-independent-process"
+           "reuse T2: a restart runs in its own directory with its own args, apart from the previous run."
+         (let* ((backend ,make-backend-form)
+                (dir-a (claude-manager-host-contract--workdir "dir a"))
+                (dir-b (claude-manager-host-contract--workdir "dir b"))
+                (args-b (list "--resume" "id-b" "two  words"))
+                (old (claude-manager-host-contract--start
+                      backend "id-1" dir-a (list "--session-id" "id-a")))
+                (old-count (claude-manager-host-contract--counter old))
+                (old-titles nil)
+                (new-titles nil))
+           (claude-manager-host-on-title old (lambda (title) (push title old-titles)))
+           (should (claude-manager-host-contract-recorded backend old))
+           (claude-manager-host-contract-finish backend old 3)
+           (should (claude-manager-test-wait-until
+                    (lambda () (= 1 (car (funcall old-count))))))
+           (let* ((new (claude-manager-host-contract--restart
+                        backend old "id-1" dir-b args-b))
+                  (new-count (claude-manager-host-contract--counter new))
+                  (rec (claude-manager-host-contract-recorded backend new)))
+             (claude-manager-host-on-title new (lambda (title) (push title new-titles)))
+             (should-not (eq old new))
+             (should (claude-manager-host-live-p new))
+             (should-not (claude-manager-host-live-p old))
+             (should rec)
+             (should (equal (file-truename dir-b)
+                            (file-truename (plist-get rec :cwd))))
+             (should (equal args-b (plist-get rec :args)))
+             (should (eql 3 (claude-manager-host-exit-status old)))
+             (should (= 1 (car (funcall old-count))))
+             (claude-manager-host-contract-emit-title backend new "NEW")
+             (should (claude-manager-test-wait-until (lambda () new-titles)))
+             (claude-manager-test-settle)
+             (should (equal '("NEW") new-titles))
+             (should-not old-titles)
+             (claude-manager-host-contract-finish backend new 0)
+             (should (claude-manager-test-wait-until
+                      (lambda () (= 1 (car (funcall new-count))))))
+             (claude-manager-test-settle)
+             (should (= 1 (car (funcall new-count))))
+             (should (eq new (car (cadr (funcall new-count)))))
+             (should (eql 0 (claude-manager-host-exit-status new)))
+             (should (= 1 (car (funcall old-count))))))))))
 
 (provide 'claude-manager-host-contract)
 ;;; claude-manager-host-contract.el ends here
