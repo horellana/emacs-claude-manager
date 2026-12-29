@@ -95,32 +95,36 @@ entry in `minor-mode-overriding-map-alist' puts our keymap in its place."
     (let ((size (eat-term-size eat-terminal)))
       (set-process-window-size proc (cdr size) (car size)))))
 
-(defvar-local claude-manager-host-eat--stale-windows nil
-  "Windows whose remembered position in this buffer is of an earlier run.")
+(defvar-local claude-manager-host-eat--seen-windows nil
+  "Windows that have shown this buffer since its restart, as keys of a table.
+nil in a buffer that was not restarted.")
 
-(defun claude-manager-host-eat--windows-that-left (buf)
-  "Return the windows that showed BUF and now show another buffer."
-  (cl-remove-if-not (lambda (window)
-                      (and (not (eq (window-buffer window) buf))
-                           (assq buf (window-prev-buffers window))))
-                    (window-list-1 nil 'nomini t)))
+(defun claude-manager-host-eat--windows-showing (buf)
+  "Return the windows that show BUF now, as keys of a table."
+  ;; Weak, so a deleted window lives only while a configuration holds it.
+  (let ((table (make-hash-table :test #'eq :weakness 'key)))
+    (dolist (window (get-buffer-window-list buf 'nomini t) table)
+      (puthash window t table))))
 
 (defun claude-manager-host-eat--on-window-change (window-or-frame)
   "Sync the process size when a window shows the session buffer.
-The first time a window shows it again after a restart, move to the cursor.
+Erasing the buffer on a restart left remembered positions at its beginning,
+so a window that first shows it there afterwards is moved to the cursor.
 WINDOW-OR-FRAME is the argument of `window-buffer-change-functions'."
   (when (and (windowp window-or-frame)
              (window-live-p window-or-frame))
     (with-current-buffer (window-buffer window-or-frame)
       (when (derived-mode-p 'eat-mode)
         (claude-manager-host-eat--sync-size)
-        (when (memq window-or-frame claude-manager-host-eat--stale-windows)
-          (setq claude-manager-host-eat--stale-windows
-                (delq window-or-frame claude-manager-host-eat--stale-windows))
-          (set-window-point window-or-frame
-                            (if eat-terminal
-                                (eat-term-display-cursor eat-terminal)
-                              (point-max))))))))
+        (when (and claude-manager-host-eat--seen-windows
+                   (not (gethash window-or-frame
+                                 claude-manager-host-eat--seen-windows)))
+          (puthash window-or-frame t claude-manager-host-eat--seen-windows)
+          (when (= (window-point window-or-frame) (point-min))
+            (set-window-point window-or-frame
+                              (if eat-terminal
+                                  (eat-term-display-cursor eat-terminal)
+                                (point-max)))))))))
 
 (defconst claude-manager-host-eat--resync-delays '(0.3 2)
   "Seconds after the start at which the process size is synced again.")
@@ -278,6 +282,13 @@ pending output."
 
 ;;; Reusing the buffer
 
+(defun claude-manager-host-eat--erase ()
+  "Erase the current buffer, leaving no way to undo that."
+  (let ((inhibit-read-only t))
+    (erase-buffer))
+  (unless (eq buffer-undo-list t)
+    (setq buffer-undo-list nil)))
+
 (defun claude-manager-host-eat--stop-terminal (handle)
   "Leave the buffer of HANDLE with no terminal of its run.
 Its process is detached from the buffer, not ended."
@@ -306,8 +317,7 @@ Its process is detached from the buffer, not ended."
     (delete-process proc))
   (with-current-buffer (claude-manager-host-eat-handle-buffer handle)
     (eat-mode)
-    (let ((inhibit-read-only t))
-      (erase-buffer))
+    (claude-manager-host-eat--erase)
     ;; As the sentinel of eat leaves a dead terminal.
     (setq buffer-read-only nil))
   (claude-manager-host-eat--release handle))
@@ -380,10 +390,10 @@ The buffer of the handle PREVIOUS is used if it is still a dead terminal."
           (setq default-directory dir)
           (widen)
           (eat-mode)
-          (let ((inhibit-read-only t))
-            (erase-buffer))
-          (setq claude-manager-host-eat--stale-windows
-                (claude-manager-host-eat--windows-that-left buf))
+          (claude-manager-host-eat--erase)
+          (when reused
+            (setq claude-manager-host-eat--seen-windows
+                  (claude-manager-host-eat--windows-showing buf)))
           (setq-local eat-term-name "xterm-256color")
           (setq-local eat-term-scrollback-size nil)
           (setq-local eat-enable-directory-tracking nil)
