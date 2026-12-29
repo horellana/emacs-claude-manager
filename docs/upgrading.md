@@ -72,6 +72,19 @@ followed by Return, the first time a prompt that matches `REGEXP` appears, and f
 it after `SECONDS`. It is optional: without it, you type the password in the terminal
 when macOS asks.
 
+## Version 0.1.5
+
+There is nothing to configure. Restart Emacs after upgrading: buffers left by
+sessions resumed with an earlier version are not cleaned up otherwise. Resuming now
+erases the previous content of the session buffer, and forgetting a session kills
+that buffer (see [Session buffers](usage.md#session-buffers)).
+
+If you configured your own backend, you can implement
+`claude-manager-host-last-buffer` (`HANDLE`), which returns the terminal buffer also
+when the process has ended, and `claude-manager-host-restart`
+(`BACKEND PREVIOUS ID DIR ARGS`), which starts in the buffer of the handle
+`PREVIOUS`. Both are optional: without them, every start creates its own buffer.
+
 ## Breaking change: own backend instead of `claude-code.el`
 
 Sessions used to run through `claude-code.el`; now the package has its own
