@@ -16,4 +16,4 @@
 ## 3. Closing
 
 - [x] 3.1 Run `nice -n 20 make compile`, `lint` and `make -j4 test` inside `guix shell --pure -m manifest.scm` and verify that they pass.
-- [ ] 3.2 Resume a real session twice in a graphical Emacs, one of them after dropping a real SSH connection, and verify that there is one buffer, in the same window and without a repeated conversation.
+- [x] 3.2 Resume a real session twice in a graphical Emacs, one of them after dropping a real SSH connection, and verify that there is one buffer, in the same window and without a repeated conversation.
