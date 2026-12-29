@@ -1,0 +1,42 @@
+# Design
+
+## Context
+
+See proposal.md for the motivation. `claude-manager-host-start` creates a buffer on every start, and creating and resuming share `claude-manager-core--start`. A handle remembers its buffer after its process ends, but `claude-manager-host-buffer` returns only live terminals. Only `claude-manager-host-eat.el` may name symbols of eat.
+
+A spike with eat 0.9.4 in a terminal Emacs, restarting in the same buffer, showed:
+
+- `eat-mode` followed by `eat-exec` works again in a used buffer: keys, local variables, windows and process size are right, also when restarting from the exit of the old process.
+- `kill-buffer-hook` survives `eat-mode`, so each restart adds one more function.
+- `claude-manager-host-kill` on the old handle kills the new process, because both handles share the buffer.
+- A window that showed the buffer before it was hidden goes back to line 1 when it shows it again; with a new buffer this does not happen.
+- `claude --resume` draws the conversation again, so keeping the old content repeats it on every resume. In full-screen mode the buffer held little more than the last screen.
+
+Not tried: a real SSH drop, a graphical Emacs, a compacted conversation.
+
+## Goals / Non-Goals
+
+**Goals:** one buffer per session with no new state to keep in sync; nothing of an earlier run can reach the current one.
+
+**Non-Goals:** keys or hints in the dead buffer; keeping the output of earlier runs.
+
+## Decisions
+
+1. **Erase the previous content.** Rejected: keeping it above the new terminal, which repeats the conversation on every resume. The user accepted losing the last error message of ssh; the row already tells a lost connection apart.
+2. **Two optional generics in the interface.**
+   - `claude-manager-host-last-buffer HANDLE` returns the terminal buffer of HANDLE, live or dead, or nil. By default, what `claude-manager-host-buffer` returns, whose meaning does not change.
+   - `claude-manager-host-restart BACKEND PREVIOUS ID DIR ARGS` starts like `claude-manager-host-start`, in the buffer of the handle PREVIOUS if it can. By default it calls `claude-manager-host-start`.
+   - Rejected: an optional argument in `claude-manager-host-start`, which every backend would have to accept.
+3. **`core` restarts whenever the session has a handle.** After an Emacs restart there is none, and it starts normally. The eat backend decides whether the buffer is reusable: alive, still in `eat-mode` and without a live process. Otherwise it creates one, as today, so a buffer the user put to another use is left alone. A renamed buffer is reused, and the existing name sync names it again.
+4. **Erase inside the restart, right before starting the process.** The preflight, the questions and the `nc` check have all ended by then, so failing or cancelling any of them leaves the buffer intact. The buffer is widened first.
+5. **The old handle lets go of the buffer only when the start succeeds.** Its timers are cancelled, its function is removed from `kill-buffer-hook` and its buffer slot is cleared, so it can no longer act on the buffer. If the start signals an error, the buffer is kept in the state of a dead terminal and the old handle keeps it, so the next resume reuses it. A start in a new buffer that fails still kills that buffer.
+6. **Correct old window positions on first display.** On restart, the handle notes the windows that have the buffer in their `window-prev-buffers` and do not show it. The first time one of them shows it, `claude-manager-host-eat--on-window-change` moves its point to the cursor of the terminal, or to the end if the process has already died, and forgets the window. Later positions are respected.
+   - Rejected after trying them: `switch-to-buffer-preserve-window-point` set to nil in the buffer does not cover `previous-buffer`; dropping the entries from `window-prev-buffers` makes `previous-buffer` skip the session.
+7. **Forgetting calls `claude-manager-host-kill` on the handle.** It is idempotent and already kills the buffer of a dead process.
+8. **Opening a row uses `claude-manager-host-last-buffer`.** The other callers, which look for a live terminal, keep `claude-manager-host-buffer`.
+
+## Risks / Trade-offs
+
+- [Text the user typed in the dead buffer, which is editable, is lost on resume] → Accepted: it is a terminal, and its content is erased by design.
+- [Starting `claude` or `ssh` may fail after the erase, by exiting at once] → The buffer shows the new error and stays reusable; the conversation is not in the buffer but in Claude Code.
+- [Decision 6 was not tried in the spike] → A test in a real terminal Emacs covers `switch-to-buffer` and `previous-buffer` before the rest is built on it.
